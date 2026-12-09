@@ -4,6 +4,7 @@ import com.cat.common.model.Cascade;
 import com.cat.common.model.SelectOption;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
+import com.cat.simple.system.config.ApiPathScanner;
 import com.cat.simple.system.model.dto.ApiPathQueryDTO;
 import com.cat.simple.system.model.dto.ApiPathSaveDTO;
 import com.cat.simple.system.model.dto.ApiPathUpdateDTO;
@@ -36,6 +37,13 @@ import java.util.List;
 public class ApiPathController {
 
     private final ApiPathService apiPathService;
+    private final ApiPathScanner apiPathScanner;
+
+    @Operation(summary = "扫描并同步当前服务API路径")
+    @PostMapping("/sync")
+    public HttpResult<Integer> sync() {
+        return HttpResult.back(apiPathScanner.syncCurrentServer());
+    }
 
     @Operation(summary = "全量保存API路径")
     @PostMapping("/saveBatch")

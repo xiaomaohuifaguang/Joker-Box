@@ -105,6 +105,8 @@ cat:
     exclude-paths:
       - /webLog/**
       - /auth/avatar
+  api-path-sync:
+    enabled: false                          # 启动自动同步开关（需要全量同步时设为 true，或调用 POST /apiPath/sync）
 
 knife4j:
   enable: true

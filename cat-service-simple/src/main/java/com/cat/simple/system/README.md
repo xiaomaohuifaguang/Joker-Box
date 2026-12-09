@@ -7,6 +7,7 @@
 - **主表**：`cat_user`、`cat_user_extend`、`cat_role`、`cat_menu`、`cat_org`、`cat_api_path`
 - **关联表**：`cat_user_role`、`cat_org_user`、`cat_role_menu`、`cat_role_api_path`、`cat_menu_api_path`
 - **路由前缀**：`/user`、`/role`、`/menu`、`/org`、`/apiPath`（Knife4j 分组：`01-系统管理`）
+- **API 自动同步配置（`cat.api-path-sync`）**：`ApiPathScanner` + `ApiPathSyncRunner` 支持通过 `cat.api-path-sync.enabled=true` 在启动时自动扫描同步（默认 `false`），或调用 `POST /apiPath/sync` 手动触发当前服务全量同步；支持通过 `base-packages` 限定扫描包前缀（默认 `["com.cat"]`），白名单自动对齐 `cat.security.whitelist`。
 
 ## 缓存 Key 清单（均自动拼接 `joker-box:` 前缀）
 
