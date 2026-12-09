@@ -1,5 +1,7 @@
 package com.cat.simple.system.service.impl;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.support.TestSecuritySupport;
@@ -7,6 +9,7 @@ import com.cat.simple.system.constant.MenuConstants;
 import com.cat.simple.system.constant.RoleConstants;
 import com.cat.simple.system.mapper.ApiPathMapper;
 import com.cat.simple.system.mapper.MenuMapper;
+import com.cat.simple.system.model.dto.MenuCreateDTO;
 import com.cat.simple.system.model.dto.MenuSaveDTO;
 import com.cat.simple.system.model.dto.MenuUpdateDTO;
 import com.cat.simple.system.model.entity.MenuDO;
@@ -14,6 +17,7 @@ import com.cat.simple.system.model.vo.ApiPathBindVO;
 import com.cat.simple.system.model.vo.ApiPathGroupVO;
 import com.cat.simple.system.model.vo.ApiPathServerTreeVO;
 import com.cat.simple.system.model.vo.MenuTreeVO;
+import com.cat.simple.system.model.vo.MenuVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -169,6 +174,60 @@ class MenuServiceImplTest {
         assertThat(tree.get(0).getId()).isEqualTo(1);
         assertThat(tree.get(0).getChildren()).extracting(MenuTreeVO::getId).containsExactly(2);
         assertThat(paths).containsExactly("/system", "/system/user");
+    }
+
+    @Test
+    @DisplayName("新增菜单、普通多角色合并菜单树、已选菜单与 API 关系树应正常工作")
+    void addMultiRoleMergeChooseAndApiTreeShouldWork() {
+        TestSecuritySupport.setCurrentUser(TestSecuritySupport.user(1001, "alice", "爱丽丝", List.of(2, 3), List.of(), false));
+
+        // 1. 新增菜单默认后台根 -1
+        MenuCreateDTO createDto = new MenuCreateDTO();
+        createDto.setName("看板");
+        createDto.setPath("/board");
+        doAnswer(inv -> {
+            MenuDO m = inv.getArgument(0);
+            m.setId(50);
+            return 1;
+        }).when(menuMapper).insert(any(MenuDO.class));
+        assertThat(menuService.add(createDto)).isEqualTo(50);
+        verify(cacheService).delete(MenuConstants.ALL_MENUS);
+
+        // 2. 详情与分页
+        when(menuMapper.selectById(50)).thenReturn(buildMenu(50, -1, "/board", "看板"));
+        assertThat(menuService.info(50).getName()).isEqualTo("看板");
+
+        MenuVO pageItem = new MenuVO();
+        pageItem.setId(50);
+        Page<MenuVO> mpPage = new Page<>(1, 10, 1);
+        mpPage.setRecords(List.of(pageItem));
+        when(menuMapper.selectMenuPage(any(IPage.class), any())).thenReturn(mpPage);
+        assertThat(menuService.queryPage(null).getTotal()).isEqualTo(1L);
+
+        // 3. 普通用户多角色菜单合并（角色 2 命中缓存，角色 3 未命中回源并设 TTL）
+        String hashKey = MenuConstants.ROLE_MENUS.prefix();
+        MenuDO m1 = buildMenu(1, -1, "/a", "A");
+        MenuDO m2 = buildMenu(2, -1, "/b", "B");
+        when(cacheService.hGet(hashKey, "2", MenuServiceImpl.MenuListCache.class))
+                .thenReturn(new MenuServiceImpl.MenuListCache(List.of(m1)));
+        when(cacheService.hGet(hashKey, "3", MenuServiceImpl.MenuListCache.class)).thenReturn(null);
+        when(menuMapper.queryAllByAuth(List.of(3), false)).thenReturn(List.of(m1, m2));
+        when(cacheService.getExpire(hashKey)).thenReturn(-1L);
+
+        List<MenuTreeVO> userTree = menuService.queryAllByAuth(-1);
+        assertThat(userTree).extracting(MenuTreeVO::getId).containsExactly(1, 2);
+        verify(cacheService).expire(hashKey, MenuConstants.ROLE_MENUS.ttl());
+
+        // 4. 角色已选菜单 ID 集合 & API 路径树
+        when(cacheService.getListOrLoad(eq(MenuConstants.ALL_MENUS), eq(MenuDO.class), any()))
+                .thenReturn(List.of(m1, m2));
+        when(menuMapper.queryAllByAuth(List.of(2), false)).thenReturn(List.of(m2));
+        assertThat(menuService.queryMenuChoose(2, -1)).containsExactly(2);
+
+        when(apiPathMapper.selectServers()).thenReturn(List.of("joker-box"));
+        when(apiPathMapper.selectGroups("joker-box")).thenReturn(List.of("菜单管理"));
+        when(apiPathMapper.selectListByMenuId(50, "joker-box", "菜单管理")).thenReturn(List.of(new ApiPathBindVO()));
+        assertThat(menuService.apiPathTree(50)).hasSize(1);
     }
 
     private static MenuDO buildMenu(Integer id, Integer parentId, String path, String name) {

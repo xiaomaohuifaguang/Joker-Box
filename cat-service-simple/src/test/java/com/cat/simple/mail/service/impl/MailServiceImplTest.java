@@ -154,4 +154,24 @@ class MailServiceImplTest {
         verify(cacheService).delete(MailConstants.MAIL_CODE, "alice@example.com");
     }
 
+    @Test
+    @DisplayName("发送通知邮件应渲染 notification.ftl、默认空昵称为用户并异步投递落库")
+    void sendNotificationShouldRenderAndSendAsync() {
+        StringTemplateLoader loader = new StringTemplateLoader();
+        loader.putTemplate("mail/notification.ftl", "Hi ${nickname}: ${content}");
+        Configuration fmConfig = new Configuration(Configuration.DEFAULT_INCOMPATIBLE_IMPROVEMENTS);
+        fmConfig.setTemplateLoader(loader);
+
+        when(mailSenderProvider.getIfAvailable()).thenReturn(mailSender);
+        when(freeMarkerConfigurer.getConfiguration()).thenReturn(fmConfig);
+        when(mailSender.createMimeMessage()).thenReturn(new MimeMessage((Session) null));
+
+        mailService.sendNotification("Alice@Example.com", "", "系统通知内容");
+
+        verify(mailSender).send(any(MimeMessage.class));
+        ArgumentCaptor<MailInfoDO> captor = ArgumentCaptor.forClass(MailInfoDO.class);
+        verify(mailInfoService).save(captor.capture());
+        assertThat(captor.getValue().getContent()).isEqualTo("Hi 用户: 系统通知内容");
+    }
+
 }

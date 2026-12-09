@@ -1,7 +1,11 @@
 package com.cat.simple.system.service.impl;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.SelectOption;
+import com.cat.common.model.page.PageResult;
 import com.cat.simple.system.constant.MenuConstants;
 import com.cat.simple.system.constant.RoleConstants;
 import com.cat.simple.system.mapper.ApiPathMapper;
@@ -10,10 +14,12 @@ import com.cat.simple.system.mapper.RoleMapper;
 import com.cat.simple.system.model.dto.RoleSaveDTO;
 import com.cat.simple.system.model.dto.RoleUpdateDTO;
 import com.cat.simple.system.model.entity.ApiPathDO;
+import com.cat.simple.system.model.entity.MenuDO;
 import com.cat.simple.system.model.entity.RoleDO;
 import com.cat.simple.system.model.vo.ApiPathBindVO;
 import com.cat.simple.system.model.vo.ApiPathGroupVO;
 import com.cat.simple.system.model.vo.ApiPathServerTreeVO;
+import com.cat.simple.system.model.vo.RoleVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -28,11 +34,13 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -244,6 +252,90 @@ class RoleServiceImplTest {
             verify(cacheService).delete(RoleConstants.ALL_ROLES);
             verify(cacheService).hDelete(MenuConstants.ROLE_MENUS.prefix(), "3");
             verify(cacheService).delete(RoleConstants.API_PATH_AUTH);
+        }
+    }
+
+    @Nested
+    @DisplayName("角色新增复制、查询与缓存选择器")
+    class AddAndQueryTests {
+
+        @Test
+        @DisplayName("新增角色传入 withRole 时应复制来源角色的菜单与 API 权限并清理缓存")
+        void addWithSourceRoleShouldCopyMenusAndApis() {
+            when(roleMapper.selectCount(any())).thenReturn(0L);
+            doAnswer(inv -> {
+                RoleDO r = inv.getArgument(0);
+                r.setId(9);
+                return 1;
+            }).when(roleMapper).insert(any(RoleDO.class));
+
+            RoleDO sourceRole = buildRole(2, "默认角色");
+            when(roleMapper.selectById(2)).thenReturn(sourceRole);
+
+            MenuDO menu = new MenuDO();
+            menu.setId(100);
+            when(menuMapper.queryAllByAuth(List.of(2), false)).thenReturn(List.of(menu));
+
+            ApiPathDO api = new ApiPathDO();
+            api.setServer("joker-box");
+            api.setPath("/user/userInfo");
+            when(apiPathMapper.selectAllByRoleId(2)).thenReturn(List.of(api));
+
+            RoleVO created = roleService.add("  审核员  ", 2);
+
+            assertThat(created.getId()).isEqualTo(9);
+            assertThat(created.getName()).isEqualTo("审核员");
+            verify(roleMapper).insertRoleMenuRelation(eq(9), eq(List.of(100)), any(LocalDateTime.class));
+            verify(roleMapper).insertRoleApiRelation(eq(9), any(), any(LocalDateTime.class));
+            verify(cacheService).delete(RoleConstants.ALL_ROLES);
+            verify(cacheService).delete(RoleConstants.API_PATH_AUTH);
+        }
+
+        @Test
+        @DisplayName("新增角色重名或名称为空应报错")
+        void addShouldRejectBlankOrDuplicateName() {
+            assertThatThrownBy(() -> roleService.add("  ", null))
+                    .isInstanceOf(BaseBusinessException.class)
+                    .hasMessage("角色名称不能为空");
+
+            when(roleMapper.selectCount(any())).thenReturn(1L);
+            assertThatThrownBy(() -> roleService.add("运营", null))
+                    .isInstanceOf(BaseBusinessException.class)
+                    .hasMessage("角色名称已存在");
+        }
+
+        @Test
+        @DisplayName("分页、详情、API权限树、选择器与按ID查角色列表应正确返回")
+        void queryPageInfoTreeSelectorAndListByIdsShouldWork() {
+            RoleVO vo = new RoleVO();
+            vo.setId(2);
+            vo.setName("默认角色");
+            Page<RoleVO> mpPage = new Page<>(1, 10, 1);
+            mpPage.setRecords(List.of(vo));
+            when(roleMapper.selectRolePage(any(IPage.class), any())).thenReturn(mpPage);
+            PageResult<RoleVO> page = roleService.queryPage(null);
+            assertThat(page.getTotal()).isEqualTo(1L);
+
+            when(roleMapper.selectById(2)).thenReturn(buildRole(2, "默认角色"));
+            assertThat(roleService.info(2).getName()).isEqualTo("默认角色");
+
+            when(apiPathMapper.selectServers()).thenReturn(List.of("joker-box"));
+            when(apiPathMapper.selectGroups("joker-box")).thenReturn(List.of("用户管理"));
+            when(apiPathMapper.selectListByRoleId(2, "joker-box", "用户管理")).thenReturn(List.of(new ApiPathBindVO()));
+            assertThat(roleService.apiPathTree(2)).hasSize(1);
+
+            when(roleMapper.selectList(any())).thenReturn(List.of(buildRole(1, "超管"), buildRole(2, "默认角色")));
+            when(cacheService.getListOrLoad(eq(RoleConstants.ALL_ROLES), eq(RoleVO.class), any()))
+                    .thenAnswer(inv -> {
+                        Supplier<List<RoleVO>> loader = inv.getArgument(2);
+                        return loader.get();
+                    });
+
+            List<SelectOption> options = roleService.selector();
+            List<RoleVO> byIds = roleService.listByIds(List.of(2));
+            assertThat(options).hasSize(2);
+            assertThat(byIds).extracting(RoleVO::getId).containsExactly(2);
+            assertThat(roleService.listByIds(Collections.emptyList())).isEmpty();
         }
     }
 
