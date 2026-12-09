@@ -1,0 +1,21 @@
+# cat-common
+
+`cat-common` 是 Joker-Box 仓库的公共基础设施 Starter 聚合模块，为所有同级 `cat-service-*` 业务服务提供统一、零业务耦合的底座能力。
+
+## 子模块一览
+
+| 模块 | 职责定位 | 配置前缀 | 详细文档 |
+|---|---|---|---|
+| `cat-common-core` | 异常、统一响应 `HttpResult`、分页与通用下拉/级联模型 | 无 | [README](./cat-common-core/README.md) |
+| `cat-common-mybatis-plus` | 分页/防全表拦截器、字段自动填充、分页与事务回调工具 | 无 | [README](./cat-common-mybatis-plus/README.md) |
+| `cat-common-cache` | 统一缓存抽象、多服务前缀隔离、防击穿/穿透/雪崩与熔断降级 | `cat.cache` | [README](./cat-common-cache/README.md) |
+| `cat-common-s3` | 基于 AWS SDK v2 的 S3/MinIO 对象存储封装 | `cat.s3` | [README](./cat-common-s3/README.md) |
+| `cat-common-web` | 全局异常、CORS、`X-Trace-Id` 链路追踪、Jackson 序列化与请求工具 | 无 | [README](./cat-common-web/README.md) |
+| `cat-common-doc` | OpenAPI 3.1 / Knife4j Next 自动配置与 Schema 序列化对齐 | `cat.doc` | [README](./cat-common-doc/README.md) |
+| `cat-common-security` | 无状态 Bearer/API-Key 认证与动态路径授权 SPI 底座 | `cat.security` | [README](./cat-common-security/README.md) |
+
+## 模块约束
+
+- 严禁依赖任何 `cat-service-*` 或硬编码具体业务表、角色 ID 与业务逻辑。
+- 各 Starter 均通过 `AutoConfiguration.imports` 自动装配，支持按需引入、条件关闭与 `@ConditionalOnMissingBean` 覆写。
+- 详细架构规则见 [01-架构总览与模块边界](../docs/开发规范/01-架构总览与模块边界.md)。

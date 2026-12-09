@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.system.mapper.RoleMapper">
+
+    <select id="selectRolePage" resultType="com.cat.simple.system.model.vo.RoleVO">
+        SELECT
+            id,
+            name,
+            admin,
+            create_time,
+            update_time
+        FROM cat_role
+        <where>
+            deleted = '0'
+            <if test="query.search != null and query.search != ''">
+                AND name LIKE CONCAT('%', #{query.search}, '%')
+            </if>
+        </where>
+        ORDER BY id ASC
+    </select>
+
+    <select id="getRolesByUserId" resultType="com.cat.simple.system.model.entity.RoleDO">
+        SELECT
+            r.id,
+            r.name,
+            r.admin,
+            r.deleted,
+            r.create_time,
+            r.update_time
+        FROM cat_role r
+        INNER JOIN cat_user_role ur ON r.id = ur.role_id
+        WHERE r.deleted = '0'
+          AND ur.user_id = #{userId}
+    </select>
+
+    <select id="getRoleByPath" resultType="com.cat.simple.system.model.entity.RoleDO">
+        SELECT DISTINCT
+            id,
+            name,
+            admin,
+            deleted,
+            create_time,
+            update_time
+        FROM (
+            SELECT
+                role.id,
+                role.name,
+                role.admin,
+                role.deleted,
+                role.create_time,
+                role.update_time
+            FROM cat_role role
+            INNER JOIN cat_role_api re ON role.id = re.role_id
+            INNER JOIN cat_api_path api ON re.api_path = api.path AND re.server = api.server
+            WHERE role.deleted = '0'
+              AND api.server = #{server}
+              AND api.path = #{apiPath}
+            UNION ALL
+            SELECT
+                role.id,
+                role.name,
+                role.admin,
+                role.deleted,
+                role.create_time,
+                role.update_time
+            FROM cat_role role
+            INNER JOIN cat_role_menu crm ON role.id = crm.role_id
+            INNER JOIN cat_menu cm ON crm.menu_id = cm.id
+            INNER JOIN cat_menu_api cma ON cm.id = cma.menu_id
+            INNER JOIN cat_api_path api ON cma.api_path = api.path AND cma.server = api.server
+            WHERE role.deleted = '0'
+              AND api.server = #{server}
+              AND api.path = #{apiPath}
+        ) total
+    </select>
+
+    <select id="countActiveUsersByRoleId" resultType="long">
+        SELECT COUNT(1)
+        FROM cat_user_role cur
+        INNER JOIN cat_user cu ON cu.id = cur.user_id
+        WHERE cur.role_id = #{roleId}
+          AND cu.deleted = '0'
+    </select>
+
+    <select id="countApiByRoleId" resultType="long">
+        SELECT COUNT(1)
+        FROM cat_role_api
+        WHERE role_id = #{roleId}
+    </select>
+
+    <insert id="bindDefaultRole">
+        INSERT INTO cat_user_role
+        SELECT id, 2, NOW()
+        FROM cat_user
+        WHERE id = #{userId}
+          AND deleted = '0'
+    </insert>
+
+    <delete id="deleteUserRoleByRoleId">
+        DELETE FROM cat_user_role
+        WHERE role_id = #{roleId}
+    </delete>
+
+    <delete id="deleteRoleApiRelation">
+        DELETE FROM cat_role_api
+        WHERE role_id = #{roleId}
+    </delete>
+
+    <delete id="deleteRoleMenuRelation">
+        DELETE FROM cat_role_menu
+        WHERE role_id = #{roleId}
+    </delete>
+
+    <insert id="insertRoleApiRelation">
+        INSERT INTO cat_role_api
+        SELECT *
+        FROM (
+            SELECT
+                #{roleId},
+                path,
+                server,
+                #{updateTime}
+            FROM cat_api_path
+            WHERE white_list = '0'
+            <foreach collection="relations" item="relation" open=" AND (" separator=" OR " close=")">
+                (server = #{relation.server} AND path = #{relation.apiPath})
+            </foreach>
+        ) insertTmp
+    </insert>
+
+    <insert id="insertRoleMenuRelation">
+        INSERT INTO cat_role_menu
+        SELECT *
+        FROM (
+            SELECT
+                #{roleId},
+                id,
+                #{updateTime}
+            FROM cat_menu
+            WHERE id IN
+            <foreach collection="menuIds" item="menuId" open="(" separator="," close=")">
+                #{menuId}
+            </foreach>
+        ) insertTmp
+    </insert>
+
+</mapper>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.mail.mapper.MailInfoMapper">
+
+    <select id="selectMailInfoPage" resultType="com.cat.simple.mail.model.vo.MailInfoVO">
+        SELECT id, to_mail, subject, send_time
+        FROM cat_mail_info
+        <where>
+            <if test="query != null and query.toMail != null and query.toMail != ''">
+                AND to_mail LIKE CONCAT('%', #{query.toMail}, '%')
+            </if>
+            <if test="query != null and query.subject != null and query.subject != ''">
+                AND subject LIKE CONCAT('%', #{query.subject}, '%')
+            </if>
+            <if test="query != null and query.search != null and query.search != ''">
+                AND (
+                    to_mail LIKE CONCAT('%', #{query.search}, '%')
+                    OR subject LIKE CONCAT('%', #{query.search}, '%')
+                    OR content LIKE CONCAT('%', #{query.search}, '%')
+                    OR variable LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY send_time DESC, id DESC
+    </select>
+
+</mapper>

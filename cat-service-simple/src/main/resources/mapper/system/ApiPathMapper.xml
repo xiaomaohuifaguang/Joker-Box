@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.system.mapper.ApiPathMapper">
+
+    <select id="selectApiPathPage" resultType="com.cat.simple.system.model.vo.ApiPathVO">
+        SELECT DISTINCT
+            cap.path,
+            cap.server,
+            cap.white_list,
+            cap.name,
+            cap.group_name,
+            cap.create_time,
+            cap.update_time
+        FROM cat_api_path cap
+        LEFT JOIN cat_role_api cra ON cap.server = cra.server AND cap.path = cra.api_path
+        <where>
+            <if test="query.search != null and query.search != ''">
+                AND (
+                    cap.server LIKE CONCAT('%', #{query.search}, '%')
+                    OR cap.group_name LIKE CONCAT('%', #{query.search}, '%')
+                    OR cap.name LIKE CONCAT('%', #{query.search}, '%')
+                    OR cap.path LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+            <if test="query.roleId != null and query.roleId != 1">
+                AND (cra.role_id = #{query.roleId} OR cap.white_list = '1')
+            </if>
+            <if test="query.server != null and query.server != ''">
+                AND cap.server = #{query.server}
+            </if>
+            <if test="query.groupName != null and query.groupName != ''">
+                AND cap.group_name = #{query.groupName}
+            </if>
+        </where>
+        ORDER BY cap.server, cap.group_name, cap.name, cap.path
+    </select>
+
+    <select id="selectServers" resultType="java.lang.String">
+        SELECT DISTINCT IFNULL(server, '未命名服务') AS server
+        FROM cat_api_path
+        ORDER BY IFNULL(server, '未命名服务')
+    </select>
+
+    <select id="selectGroups" resultType="java.lang.String">
+        SELECT DISTINCT IFNULL(group_name, '未命名分组') AS group_name
+        FROM cat_api_path
+        WHERE server = #{server}
+        ORDER BY IFNULL(group_name, '未命名分组')
+    </select>
+
+    <select id="selectListByRoleId" resultType="com.cat.simple.system.model.vo.ApiPathBindVO">
+        SELECT
+            cpp.path,
+            cpp.server,
+            cpp.white_list,
+            IFNULL(cpp.name, cpp.path) AS name,
+            cpp.group_name,
+            cpp.create_time,
+            cpp.update_time,
+            IF(IF(#{roleId} = 1, 1, crp.api_path) IS NULL, 0, 1) AS role_bind
+        FROM cat_api_path cpp
+        LEFT JOIN (
+            SELECT api_path
+            FROM cat_role_api
+            WHERE role_id = #{roleId}
+              AND server = #{server}
+        ) crp ON cpp.path = crp.api_path
+        WHERE cpp.server = #{server}
+          AND cpp.group_name = #{groupName}
+        ORDER BY cpp.path
+    </select>
+
+    <select id="selectListByMenuId" resultType="com.cat.simple.system.model.vo.ApiPathBindVO">
+        SELECT
+            cpp.path,
+            cpp.server,
+            cpp.white_list,
+            IFNULL(cpp.name, cpp.path) AS name,
+            cpp.group_name,
+            cpp.create_time,
+            cpp.update_time,
+            IF(cmp.api_path IS NULL, 0, 1) AS role_bind
+        FROM cat_api_path cpp
+        LEFT JOIN (
+            SELECT api_path
+            FROM cat_menu_api
+            WHERE menu_id = #{menuId}
+              AND server = #{server}
+        ) cmp ON cpp.path = cmp.api_path
+        WHERE cpp.server = #{server}
+          AND cpp.group_name = #{groupName}
+        ORDER BY cpp.path
+    </select>
+
+    <select id="selectAllByRoleId" resultType="com.cat.simple.system.model.entity.ApiPathDO">
+        SELECT
+            capp.server,
+            capp.path
+        FROM cat_api_path capp
+        INNER JOIN cat_role_api cra
+            ON capp.path = cra.api_path
+           AND capp.server = cra.server
+        WHERE cra.role_id = #{roleId}
+    </select>
+
+    <delete id="deleteStaleRoleApi">
+        DELETE FROM cat_role_api
+        WHERE server = #{server}
+          AND api_path NOT IN
+        <foreach collection="paths" item="path" open="(" separator="," close=")">
+            #{path}
+        </foreach>
+    </delete>
+
+    <delete id="deleteStaleMenuApi">
+        DELETE FROM cat_menu_api
+        WHERE server = #{server}
+          AND api_path NOT IN
+        <foreach collection="paths" item="path" open="(" separator="," close=")">
+            #{path}
+        </foreach>
+    </delete>
+
+</mapper>

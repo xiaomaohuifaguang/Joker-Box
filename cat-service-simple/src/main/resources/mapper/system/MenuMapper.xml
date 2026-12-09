@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.system.mapper.MenuMapper">
+
+    <select id="selectMenuPage" resultType="com.cat.simple.system.model.vo.MenuVO">
+        SELECT
+            id,
+            parent_id,
+            path,
+            name,
+            description,
+            user_id,
+            icon,
+            sort,
+            menu_type,
+            white_list,
+            create_time,
+            update_time
+        FROM cat_menu
+        <where>
+            <if test="query.search != null and query.search != ''">
+                AND (
+                    path LIKE CONCAT('%', #{query.search}, '%')
+                    OR name LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+            <if test="query.menuType != null">
+                AND menu_type = #{query.menuType}
+            </if>
+        </where>
+        ORDER BY sort DESC, id ASC
+    </select>
+
+    <select id="queryAllByAuth" resultType="com.cat.simple.system.model.entity.MenuDO">
+        SELECT DISTINCT
+            cm.id,
+            cm.parent_id,
+            cm.path,
+            cm.name,
+            cm.description,
+            cm.create_time,
+            cm.update_time,
+            cm.user_id,
+            cm.icon,
+            cm.sort,
+            cm.menu_type,
+            cm.white_list
+        FROM cat_menu cm
+        <if test="!isAdmin">
+            LEFT JOIN cat_role_menu crm ON cm.id = crm.menu_id
+            <where>
+                <if test="roleIds != null and roleIds.size() > 0">
+                    crm.role_id IN
+                    <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
+                        #{roleId}
+                    </foreach>
+                    OR
+                </if>
+                cm.white_list = '1'
+            </where>
+        </if>
+        ORDER BY cm.sort ASC, cm.create_time ASC
+    </select>
+
+    <delete id="deleteMenuApiRelation">
+        DELETE FROM cat_menu_api
+        WHERE menu_id = #{menuId}
+    </delete>
+
+    <delete id="deleteRoleMenuByMenuId">
+        DELETE FROM cat_role_menu
+        WHERE menu_id = #{menuId}
+    </delete>
+
+    <insert id="insertMenuApiRelation">
+        INSERT INTO cat_menu_api
+        SELECT *
+        FROM (
+            SELECT
+                #{menuId},
+                path,
+                server,
+                #{updateTime}
+            FROM cat_api_path
+            WHERE white_list = '0'
+            <foreach collection="relations" item="relation" open=" AND (" separator=" OR " close=")">
+                (server = #{relation.server} AND path = #{relation.apiPath})
+            </foreach>
+        ) insertTmp
+    </insert>
+
+</mapper>

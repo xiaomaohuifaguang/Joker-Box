@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: joker-box-test
+  web:
+    resources:
+      add-mappings: false
+  # L2 联调测试（@CatMapperIT / @CatCacheIT）默认继承 dev 配置；
+  # 如需切换独立测试库或测试 Redis DB，直接在此处按需覆写对应配置即可（不影响 L1 离线单测）：
+  # datasource:
+  #   url: jdbc:mysql://...
+  # data:
+  #   redis:
+  #     database: 14
+
+cat:
+  security:
+    enabled: true
+    whitelist:
+      - /auth/getToken
+      - /auth/register
+      - /auth/mailCode
+      - /auth/avatar

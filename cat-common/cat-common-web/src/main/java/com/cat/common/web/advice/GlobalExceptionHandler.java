@@ -1,0 +1,132 @@
+package com.cat.common.web.advice;
+
+import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.response.HttpResult;
+import com.cat.common.model.response.HttpResultStatus;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.BindException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import java.util.stream.Collectors;
+
+/**
+ * 全局异常处理器：统一将控制器异常转为 {@link HttpResult}，原始堆栈仅落日志不暴露给前端
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /**
+     * 业务异常（预期内异常，打 warn 不刷 error 堆栈）
+     */
+    @ExceptionHandler(BaseBusinessException.class)
+    public HttpResult<?> handleBusiness(BaseBusinessException e, HttpServletRequest request) {
+        log.warn("[{} {}] 业务异常: {}", request.getMethod(), request.getRequestURI(), e.getMessage());
+        return HttpResult.back(e.getCode(), null, e.getMessage());
+    }
+
+    /**
+     * 请求体 / 表单参数校验失败（@Valid / @Validated，含 MethodArgumentNotValidException）
+     */
+    @ExceptionHandler(BindException.class)
+    public HttpResult<?> handleBind(BindException e, HttpServletRequest request, HttpServletResponse response) {
+        String detail = e.getBindingResult().getFieldErrors().stream()
+                .map(GlobalExceptionHandler::formatFieldError)
+                .collect(Collectors.joining("; "));
+        log.warn("[{} {}] 参数校验失败: {}", request.getMethod(), request.getRequestURI(), detail);
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "参数校验失败: " + detail);
+    }
+
+    /**
+     * 方法参数级校验失败（@Validated 标注在 Controller 上校验 @RequestParam / @PathVariable）
+     */
+    @ExceptionHandler(ConstraintViolationException.class)
+    public HttpResult<?> handleConstraintViolation(ConstraintViolationException e, HttpServletRequest request, HttpServletResponse response) {
+        String detail = e.getConstraintViolations().stream()
+                .map(ConstraintViolation::getMessage)
+                .collect(Collectors.joining("; "));
+        log.warn("[{} {}] 参数校验失败: {}", request.getMethod(), request.getRequestURI(), detail);
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "参数校验失败: " + detail);
+    }
+
+    /**
+     * 缺少必填请求参数
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public HttpResult<?> handleMissingParam(MissingServletRequestParameterException e, HttpServletRequest request, HttpServletResponse response) {
+        log.warn("[{} {}] 缺少参数: {}", request.getMethod(), request.getRequestURI(), e.getParameterName());
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "缺少必填参数: " + e.getParameterName());
+    }
+
+    /**
+     * 参数类型不匹配
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public HttpResult<?> handleTypeMismatch(MethodArgumentTypeMismatchException e, HttpServletRequest request, HttpServletResponse response) {
+        log.warn("[{} {}] 参数类型不匹配: {}", request.getMethod(), request.getRequestURI(), e.getName());
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "参数类型不匹配: " + e.getName());
+    }
+
+    /**
+     * 请求体不可读（JSON 格式错误等）
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public HttpResult<?> handleNotReadable(HttpMessageNotReadableException e, HttpServletRequest request, HttpServletResponse response) {
+        log.warn("[{} {}] 请求体解析失败: {}", request.getMethod(), request.getRequestURI(), e.getMessage());
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "请求体格式错误");
+    }
+
+    /**
+     * 404：无匹配处理器或静态资源不存在
+     */
+    @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
+    public HttpResult<?> handleNotFound(Exception e, HttpServletRequest request, HttpServletResponse response) {
+        log.warn("[{} {}] 资源不存在", request.getMethod(), request.getRequestURI());
+        response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+        return HttpResult.back(HttpResultStatus.NOT_FOUND);
+    }
+
+    /**
+     * 405：请求方法不支持
+     */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public HttpResult<?> handleMethodNotSupported(HttpRequestMethodNotSupportedException e, HttpServletRequest request, HttpServletResponse response) {
+        log.warn("[{} {}] 方法不支持: {}", request.getMethod(), request.getRequestURI(), e.getMethod());
+        response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+        return HttpResult.back(HttpResultStatus.ERROR.code(), null, "请求方法不支持: " + e.getMethod());
+    }
+
+    /**
+     * 兜底异常：不向外暴露原始错误消息，避免泄露内部实现细节
+     */
+    @ExceptionHandler(Exception.class)
+    public HttpResult<?> handleException(Exception e, HttpServletRequest request, HttpServletResponse response) {
+        log.error("[{} {}] 系统异常", request.getMethod(), request.getRequestURI(), e);
+        response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        return HttpResult.back(HttpResultStatus.INTERNAL_ERROR.code(), null, "系统异常，请联系管理员");
+    }
+
+    private static String formatFieldError(FieldError fe) {
+        return fe.getField() + " " + (fe.getDefaultMessage() == null ? "不合法" : fe.getDefaultMessage());
+    }
+
+}

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.system.mapper.OrgMapper">
+
+    <select id="selectOrgPage" resultType="com.cat.simple.system.model.vo.OrgVO">
+        SELECT
+            o.id,
+            o.parent_id,
+            CASE
+                WHEN o.parent_id = -1 THEN '全部'
+                ELSE p.name
+            END AS parent_name,
+            o.name,
+            o.create_time,
+            o.update_time
+        FROM cat_org o
+        LEFT JOIN cat_org p ON o.parent_id = p.id AND p.deleted = '0'
+        <where>
+            o.deleted = '0'
+            <if test="query.parentId != null">
+                AND o.parent_id = #{query.parentId}
+            </if>
+            <if test="query.search != null and query.search != ''">
+                AND o.name LIKE CONCAT('%', #{query.search}, '%')
+            </if>
+        </where>
+        ORDER BY o.id ASC
+    </select>
+
+    <select id="getOrgsByUserId" resultType="com.cat.simple.system.model.entity.OrgDO">
+        SELECT
+            co.id,
+            co.parent_id,
+            co.name,
+            co.deleted,
+            co.create_time,
+            co.update_time
+        FROM cat_org co
+        INNER JOIN cat_org_user cou ON co.id = cou.org_id
+        WHERE co.deleted = '0'
+          AND cou.user_id = #{userId}
+    </select>
+
+    <select id="getOrgIdsByUserId" resultType="java.lang.Integer">
+        SELECT cou.org_id
+        FROM cat_org_user cou
+        WHERE cou.user_id = #{userId}
+    </select>
+
+    <select id="countActiveUsersByOrgId" resultType="long">
+        SELECT COUNT(1)
+        FROM cat_org_user cou
+        INNER JOIN cat_user cu ON cu.id = cou.user_id
+        WHERE cou.org_id = #{orgId}
+          AND cu.deleted = '0'
+    </select>
+
+</mapper>

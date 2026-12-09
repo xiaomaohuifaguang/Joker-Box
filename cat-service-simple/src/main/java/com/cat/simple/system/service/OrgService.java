@@ -1,0 +1,45 @@
+package com.cat.simple.system.service;
+
+import com.cat.common.model.page.PageResult;
+import com.cat.simple.system.model.dto.OrgCreateDTO;
+import com.cat.simple.system.model.dto.OrgQueryDTO;
+import com.cat.simple.system.model.dto.OrgUpdateDTO;
+import com.cat.simple.system.model.vo.OrgTreeVO;
+import com.cat.simple.system.model.vo.OrgVO;
+
+/**
+ * 组织机构服务接口
+ */
+public interface OrgService {
+
+    /**
+     * 新增组织机构（父节点默认 -1；校验父节点存在与同级重名，事务提交后清理机构树缓存）
+     */
+    Integer add(OrgCreateDTO dto);
+
+    /**
+     * 删除组织机构（存在子机构或关联活跃用户时拒绝删除；事务提交后清理机构树缓存）
+     */
+    void remove(Integer id);
+
+    /**
+     * 修改组织机构（校验新父节点不能为自身或下级防成环，且同级不重名；事务提交后清理机构树缓存）
+     */
+    void update(OrgUpdateDTO dto);
+
+    /**
+     * 查询组织机构详情并填充父级名称（不存在抛出业务异常）
+     */
+    OrgVO info(Integer id);
+
+    /**
+     * 分页查询组织机构（parentId 为空时默认查虚拟根节点 -1 下的直属机构）
+     */
+    PageResult<OrgVO> queryPage(OrgQueryDTO query);
+
+    /**
+     * 获取完整组织机构树（以虚拟节点 -1 为根，基于机构树缓存返回）
+     */
+    OrgTreeVO getOrgTree();
+
+}

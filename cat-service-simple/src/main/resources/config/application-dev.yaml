@@ -1,0 +1,146 @@
+server:
+  port: 10251
+  servlet:
+    context-path: /joker-box
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health # 默认只暴露 health，按需开启
+
+logging:
+  config: classpath:config/log4j2.xml
+
+spring:
+  application:
+    name: joker-box
+
+  # --- Web 与文件上传 ---
+  web:
+    resources:
+      add-mappings: false
+  mvc:
+    path-match:
+      matching-strategy: ant_path_matcher
+  servlet:
+    multipart:
+      max-file-size: 5GB
+      max-request-size: 5GB
+  # --- 数据源（MySQL + Hikari） ---
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${CAT_DB_URL:jdbc:mysql://localhost:3306/joker-box-dev?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&nullCatalogMeansCurrent=true&zeroDateTimeBehavior=CONVERT_TO_NULL&useSSL=false&autoReconnect=true}
+    username: ${CAT_DB_USERNAME:root}
+    password: ${CAT_DB_PASSWORD:root}
+    hikari:
+      minimum-idle: 5             # 最小空闲连接数
+      maximum-pool-size: 20       # 最大连接数（按数据库性能与业务并发调整）
+      connection-timeout: 30000   # 连接超时时间（ms）
+      idle-timeout: 600000        # 空闲连接最大存活时间（ms）
+      max-lifetime: 1800000       # 连接最大生命周期（ms），防止 MySQL 8 小时断连
+  data:
+    redis:
+      host: ${CAT_REDIS_HOST:localhost}
+      port: ${CAT_REDIS_PORT:6379}
+      password: ${CAT_REDIS_PASSWORD:}
+      database: ${CAT_REDIS_DATABASE:0}
+  # --- 邮件服务 ---
+  mail:
+    host: ${CAT_MAIL_HOST:smtp.example.com}
+    port: ${CAT_MAIL_PORT:465}
+    username: ${CAT_MAIL_USERNAME:your-email@example.com}
+    password: ${CAT_MAIL_PASSWORD:change-me}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          connectiontimeout: 5000
+          timeout: 10000
+          writetimeout: 10000
+          ssl:
+            enable: true
+            trust: ${spring.mail.host}
+
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 开启 SQL 控制台日志
+
+# ==================== 平台自定义配置（统一收口 cat.*） ====================
+cat:
+  s3:
+    endpoint: ${CAT_S3_ENDPOINT:http://localhost:9000}
+    access-key: ${CAT_S3_ACCESS_KEY:minioadmin}
+    secret-key: ${CAT_S3_SECRET_KEY:minioadmin}
+    bucket-name: ${spring.application.name}-dev
+  doc:
+    title: Joker-Box Simple API
+    description: Joker-Box 核心服务接口文档
+    version: 1.0.0
+  security:
+    enabled: true
+    whitelist:
+      - /auth/getToken
+      - /auth/register
+      - /auth/mailCode
+      - /auth/avatar
+  auth:
+    jwt-secret: ${CAT_AUTH_JWT_SECRET:am9rZXItYm94LWRldi1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtaW4tcHJvZHVjdGlvbiE=}
+    token-expire-seconds: 604800    # 7 天
+    max-login-devices: 3            # 单账号最多同时在线设备数
+  mail:
+    from-name: Joker-Box
+    code-expire-seconds: 300        # 验证码有效期：5 分钟
+    code-cooldown-seconds: 60       # 同邮箱发送冷却：60 秒
+    code-length: 6                  # 验证码位数
+  file:
+    max-normal-user-size-bytes: 104857600   # 普通用户单文件上限：100 MB
+    max-avatar-size-bytes: 10485760         # 头像单文件上限：10 MB
+  web-log:
+    enabled: true
+    max-length: 2000
+    exclude-paths:
+      - /webLog/**
+      - /auth/avatar
+
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+    enable-dynamic-parameter: true        # 开启动态请求参数
+  banner: false
+#  basic:
+#    enable: true
+#    username: knife4j
+#    password: your-password
+
+springdoc:
+  group-configs:
+    - group: all
+      display-name: 00-全部接口
+      packages-to-scan:
+        - com.cat.simple
+    - group: system
+      display-name: 01-系统管理
+      packages-to-scan:
+        - com.cat.simple.system
+    - group: auth
+      display-name: 02-认证授权
+      packages-to-scan:
+        - com.cat.simple.auth
+    - group: mail
+      display-name: 03-邮件管理
+      packages-to-scan:
+        - com.cat.simple.mail
+    - group: file
+      display-name: 04-文件管理
+      packages-to-scan:
+        - com.cat.simple.file
+    - group: log
+      display-name: 05-审计日志
+      packages-to-scan:
+        - com.cat.simple.log
+    # 后续每迁一个业务域，按同样格式加一组即可：

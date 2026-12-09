@@ -1,0 +1,26 @@
+# cat-service-simple
+
+Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默认端口 `10251`，上下文路径 `/joker-box`）。
+
+## 服务级红线与约束
+
+- **零 DDL 兼容**：严格兼容既有开发库 `joker-box-dev` 的表结构与列类型，禁止擅自变更 DDL。
+- **鉴权与文档**：默认开启 `cat.security.enabled=true`，接口文档地址 `http://localhost:10251/joker-box/doc.html`（已按业务域分组 `00-全部接口` ~ `05-审计日志`）。
+- **日志**：统一使用 Log4j2（`src/main/resources/config/log4j2.xml`），所有 Starter 均排除 Logback。
+
+## 目录与业务域索引
+
+| 目录 | 定位 | 详细文档 |
+|---|---|---|
+| `config/` | 服务级共享配置（MyBatis 扫描、密码编码器兼容、线程池舱壁配置） | [README](./src/main/java/com/cat/simple/config/README.md) |
+| `system/` | RBAC 核心域：用户、角色、菜单、组织机构、API 路径管理 | [README](./src/main/java/com/cat/simple/system/README.md) |
+| `auth/` | 认证鉴权域：登录/注册/登出、JWT 多端令牌、个人资料与头像、Security SPI | [README](./src/main/java/com/cat/simple/auth/README.md) |
+| `mail/` | 邮件域：FreeMarker 模板渲染、验证码防刷、异步发送与发送记录 | [README](./src/main/java/com/cat/simple/mail/README.md) |
+| `file/` | 文件域：MinIO/S3 流式上传、Range 分片下载、普通文件与头像管理 | [README](./src/main/java/com/cat/simple/file/README.md) |
+| `log/` | 审计日志域：HTTP 请求 AOP 脱敏采集、异步落库与分页查询 | [README](./src/main/java/com/cat/simple/log/README.md) |
+
+## 测试与运行
+
+- **离线单测（L1）**：`mvn test` 自动执行全部 `*Test` / `*WebTest`（使用 `application-test.yaml`，跳过 `@Tag("integration")`）。
+- **联调测试（L2）**：在 IDEA 中按需单独运行 `*IT`（`UserMapperIT`、`RedisCacheServiceIT`），默认继承 `dev` 并支持在 `application-test.yaml` 覆写连接信息。
+- 测试样板参考 `system` 域下的 `User` 三层测试与 `src/test/java/com/cat/simple/support/` 元注解。

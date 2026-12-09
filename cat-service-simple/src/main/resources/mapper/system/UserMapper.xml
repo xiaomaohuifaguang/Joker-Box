@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.system.mapper.UserMapper">
+
+    <select id="selectUserPage" resultType="com.cat.simple.system.model.vo.UserVO">
+        SELECT DISTINCT
+            cu.id,
+            cu.username,
+            cu.nickname,
+            cu.create_time,
+            cu.update_time
+        FROM cat_user cu
+        <if test="query.roleId != null">
+            INNER JOIN cat_user_role cur ON cu.id = cur.user_id
+        </if>
+        <if test="query.orgId != null">
+            INNER JOIN cat_org_user cou ON cu.id = cou.user_id
+        </if>
+        <where>
+            cu.deleted = '0'
+            <if test="query.search != null and query.search != ''">
+                AND (
+                    cu.username LIKE CONCAT('%', #{query.search}, '%')
+                    OR cu.nickname LIKE CONCAT('%', #{query.search}, '%')
+                    OR CAST(cu.id AS CHAR) LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+            <if test="query.roleId != null">
+                AND cur.role_id = #{query.roleId}
+            </if>
+            <if test="query.orgId != null">
+                AND cou.org_id = #{query.orgId}
+            </if>
+        </where>
+        ORDER BY cu.id ASC
+    </select>
+
+    <insert id="insertUserAndRole">
+        INSERT INTO cat_user_role
+        SELECT
+            (SELECT id FROM cat_user WHERE deleted = '0' AND id = #{userId}),
+            (SELECT id FROM cat_role WHERE deleted = '0' AND id = #{roleId}),
+            #{createTime}
+    </insert>
+
+    <delete id="removeUserAndRole">
+        DELETE FROM cat_user_role
+        WHERE user_id = #{userId}
+          AND role_id = #{roleId}
+    </delete>
+
+    <delete id="deleteRolesByUserId">
+        DELETE FROM cat_user_role
+        WHERE user_id = #{userId}
+    </delete>
+
+    <insert id="insertUserAndOrg">
+        INSERT INTO cat_org_user
+        SELECT
+            IF(#{orgId} = -1, -1, (SELECT id FROM cat_org WHERE deleted = '0' AND id = #{orgId})),
+            (SELECT id FROM cat_user WHERE deleted = '0' AND id = #{userId}),
+            #{createTime}
+    </insert>
+
+    <delete id="removeUserAndOrg">
+        DELETE FROM cat_org_user
+        WHERE user_id = #{userId}
+          AND org_id = #{orgId}
+    </delete>
+
+    <delete id="deleteOrgsByUserId">
+        DELETE FROM cat_org_user
+        WHERE user_id = #{userId}
+    </delete>
+
+</mapper>
