@@ -30,7 +30,7 @@ joker-box/
    ```bash
    mvn clean package
    ```
-4. **本地启动**：在 IDEA 中运行对应服务的启动类（如 `CatSimpleApplication`，默认激活 `dev` profile）；接口文档地址为 `http://localhost:<port>/<context-path>/doc.html`。
+4. **本地启动**：复制目标服务目录下的 `.env.example` 为 `.env`（如 `cat-service-simple/.env`，已被 `.gitignore` 忽略）并填写本机连接配置，在 IDEA 中运行对应服务的启动类（如 `CatSimpleApplication`，默认激活 `dev` profile）；接口文档地址为 `http://localhost:<port>/<context-path>/doc.html`。
 
 ## 文档入口
 

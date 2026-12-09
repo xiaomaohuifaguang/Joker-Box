@@ -35,3 +35,7 @@
 /nbproject/private/
 build/
 target/
+
+.env
+.env.*
+!.env.example
