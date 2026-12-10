@@ -15,6 +15,7 @@ joker-box/
 │   ├── cat-common-s3            # S3 / MinIO 对象存储封装
 │   ├── cat-common-opensearch    # OpenSearch 客户端、分页检索与索引初始化 SPI
 │   ├── cat-common-rocketmq      # RocketMQ 发送封装、链路透传与消费者基类
+│   ├── cat-common-schedule      # 定时任务多线程调度、TraceId 注入与 ShedLock 分布式锁
 │   ├── cat-common-web           # 全局异常、CORS、TraceId 链路追踪与 Jackson 序列化
 │   ├── cat-common-doc           # OpenAPI 3.1 / Knife4j 文档与 Schema 对齐
 │   └── cat-common-security      # 无状态认证与动态路径授权 SPI 底座

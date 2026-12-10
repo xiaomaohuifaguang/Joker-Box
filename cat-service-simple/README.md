@@ -21,6 +21,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 | `codetable/` | 数据字典域：平铺/树形码表与码表项管理、选项缓存查询 | [README](./src/main/java/com/cat/simple/codetable/README.md) |
 | `ai/` | AI 模型与智能体域：供应商/渠道/模型/系统提示词配置、多轮对话（同步+SSE流式）、多模态附件、工具/技能/守卫与 QA 向量化 | [README](./src/main/java/com/cat/simple/ai/README.md) |
 | `gandashi/` | 干大事论坛域：主贴发布与 OpenSearch 全文/向量检索、RocketMQ 异步向量化与二级楼中楼评论 | [README](./src/main/java/com/cat/simple/gandashi/README.md) |
+| `task/` | 定时任务与启动初始化域：基于 `cat-common-schedule`（ShedLock）的审计日志每日归档与基础权限启动幂等初始化 | [README](./src/main/java/com/cat/simple/task/README.md) |
 
 ## 测试与运行
 

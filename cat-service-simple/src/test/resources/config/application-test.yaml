@@ -17,6 +17,10 @@ cat:
     enabled: false
   rocketmq:
     enabled: false
+  schedule:
+    enabled: false
+  task:
+    init-system-enabled: false
   security:
     enabled: true
     whitelist:

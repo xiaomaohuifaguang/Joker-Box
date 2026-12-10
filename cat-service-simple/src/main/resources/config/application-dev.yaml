@@ -98,6 +98,11 @@ cat:
     topic-prefix: ${CAT_ROCKETMQ_TOPIC_PREFIX:${spring.application.name}_dev_}
     default-timeout-ms: 5000
     propagate-trace-id: true
+  schedule:
+    enabled: true
+    pool-size: 4
+    default-lock-at-most-for: 30m
+    trace-id-enabled: true
   doc:
     title: Joker-Box Simple API
     description: Joker-Box 核心服务接口文档
@@ -149,6 +154,10 @@ cat:
   gandashi:
     vector-topic: topic_ganDaShi_vector     # 自动拼接 cat.rocketmq.topic-prefix
     vector-group: group_ganDaShi_vector     # 供 @RocketMQMessageListener 占位符读取，自动拼接 topic-prefix
+  task:
+    init-system-enabled: true               # 启动时幂等校验超管与基础角色
+    web-log-bak-cron: 0 0 23 * * ?          # 每日 23:00 归档审计日志
+    web-log-retain-days: 1                  # 审计日志主表保留天数
 
 knife4j:
   enable: true

@@ -12,6 +12,7 @@
 | `cat-common-s3` | 基于 AWS SDK v2 的 S3/MinIO 对象存储封装 | `cat.s3` | [README](./cat-common-s3/README.md) |
 | `cat-common-opensearch` | 基于官方 Java 客户端的 OpenSearch 客户端、CRUD/分页封装与索引初始化 SPI | `cat.opensearch` | [README](./cat-common-opensearch/README.md) |
 | `cat-common-rocketmq` | 基于官方 Starter 的 RocketMQ 发送封装、链路追踪透传、时间序列化增强与消费者基类 | `cat.rocketmq` | [README](./cat-common-rocketmq/README.md) |
+| `cat-common-schedule` | 基于 Spring Scheduling + ShedLock 的多线程定时调度、链路注入与 Redis 分布式锁 | `cat.schedule` | [README](./cat-common-schedule/README.md) |
 | `cat-common-web` | 全局异常、CORS、`X-Trace-Id` 链路追踪、Jackson 序列化与请求工具 | 无 | [README](./cat-common-web/README.md) |
 | `cat-common-doc` | OpenAPI 3.1 / Knife4j Next 自动配置与 Schema 序列化对齐 | `cat.doc` | [README](./cat-common-doc/README.md) |
 | `cat-common-security` | 无状态 Bearer/API-Key 认证与动态路径授权 SPI 底座 | `cat.security` | [README](./cat-common-security/README.md) |
