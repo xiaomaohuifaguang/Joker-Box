@@ -58,7 +58,7 @@ public class AiProperties {
     private String qaVectorTopic = "topic_qa_vector";
 
     /**
-     * QA 问答向量化 RocketMQ 逻辑消费者组（自动拼接 {@code cat.rocketmq.topic-prefix}）
+     * QA 问答向量化 RocketMQ 逻辑消费者组（供 {@code @RocketMQMessageListener} 占位符读取，自动拼接 {@code cat.rocketmq.topic-prefix}）
      */
     private String qaVectorGroup = "group_qa_vector";
 

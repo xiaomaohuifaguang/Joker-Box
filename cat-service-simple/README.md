@@ -5,7 +5,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 ## 服务级红线与约束
 
 - **零 DDL 兼容**：严格兼容既有开发库 `joker-box-dev` 的表结构与列类型，禁止擅自变更 DDL。
-- **鉴权与文档**：默认开启 `cat.security.enabled=true`，接口文档地址 `http://localhost:10251/joker-box/doc.html`（已按业务域分组 `00-全部接口` ~ `07-AI管理`）。
+- **鉴权与文档**：默认开启 `cat.security.enabled=true`，接口文档地址 `http://localhost:10251/joker-box/doc.html`（已按业务域分组 `00-全部接口` ~ `08-干大事论坛`）。
 - **日志**：统一使用 Log4j2（`src/main/resources/config/log4j2.xml`），所有 Starter 均排除 Logback。
 
 ## 目录与业务域索引
@@ -20,6 +20,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 | `log/` | 审计日志域：HTTP 请求 AOP 脱敏采集、异步落库与分页查询 | [README](./src/main/java/com/cat/simple/log/README.md) |
 | `codetable/` | 数据字典域：平铺/树形码表与码表项管理、选项缓存查询 | [README](./src/main/java/com/cat/simple/codetable/README.md) |
 | `ai/` | AI 模型与智能体域：供应商/渠道/模型/系统提示词配置、多轮对话（同步+SSE流式）、多模态附件、工具/技能/守卫与 QA 向量化 | [README](./src/main/java/com/cat/simple/ai/README.md) |
+| `gandashi/` | 干大事论坛域：主贴发布与 OpenSearch 全文/向量检索、RocketMQ 异步向量化与二级楼中楼评论 | [README](./src/main/java/com/cat/simple/gandashi/README.md) |
 
 ## 测试与运行
 

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.gandashi.mapper.GanDaShiPostMapper">
+
+    <select id="selectPostPage" resultType="com.cat.simple.gandashi.model.entity.GanDaShiPostDetail">
+        SELECT
+            post.id,
+            post.title,
+            post.digest,
+            post.create_by,
+            post.create_time,
+            IFNULL(cu.username, '未知') AS createUsername,
+            IFNULL(cu.nickname, '未知') AS createByName,
+            post.view_count
+        FROM cat_gan_da_shi_post post
+        LEFT JOIN cat_user cu ON post.create_by = cu.id AND cu.deleted = '0'
+        <where>
+            AND post.deleted = '0'
+            <if test="param != null and param.search != null and param.search != ''">
+                AND (
+                    post.title LIKE CONCAT('%', #{param.search}, '%')
+                    OR post.text LIKE CONCAT('%', #{param.search}, '%')
+                )
+            </if>
+            <if test="param != null and param.userId != null and param.userId != ''">
+                AND post.create_by = #{param.userId}
+            </if>
+        </where>
+        ORDER BY post.create_time DESC, post.id DESC
+    </select>
+
+    <select id="selectPostDetailById" resultType="com.cat.simple.gandashi.model.entity.GanDaShiPostDetail">
+        SELECT
+            post.id,
+            post.title,
+            post.content,
+            post.text,
+            post.digest,
+            post.deleted,
+            post.create_by,
+            post.create_time,
+            IFNULL(cu.username, 'anonymous') AS createUsername,
+            IFNULL(cu.nickname, '未知') AS createByName,
+            post.view_count
+        FROM cat_gan_da_shi_post post
+        LEFT JOIN cat_user cu ON post.create_by = cu.id AND cu.deleted = '0'
+        <where>
+            AND post.deleted = '0'
+            AND post.id = #{id}
+        </where>
+    </select>
+
+    <update id="incrementViewCount">
+        UPDATE cat_gan_da_shi_post
+        SET view_count = IFNULL(view_count, 0) + 1
+        WHERE id = #{id}
+          AND deleted = '0'
+    </update>
+
+</mapper>

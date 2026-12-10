@@ -139,13 +139,16 @@ cat:
     sse-timeout-ms: 300000
     max-memory-messages: 30
     max-tool-calling-round-trips: 10
-    qa-vector-topic: topic_qa_vector
-    qa-vector-group: group_qa_vector
+    qa-vector-topic: topic_qa_vector        # 自动拼接 cat.rocketmq.topic-prefix
+    qa-vector-group: group_qa_vector        # 供 @RocketMQMessageListener 占位符读取，自动拼接 topic-prefix
     mineru:
       url: ${CAT_AI_MINERU_URL:http://127.0.0.1:8000}
       connect-timeout-ms: 5000
       read-timeout-ms: 1200000
       backend: pipeline
+  gandashi:
+    vector-topic: topic_ganDaShi_vector     # 自动拼接 cat.rocketmq.topic-prefix
+    vector-group: group_ganDaShi_vector     # 供 @RocketMQMessageListener 占位符读取，自动拼接 topic-prefix
 
 knife4j:
   enable: true
@@ -192,4 +195,8 @@ springdoc:
       display-name: 07-AI管理
       packages-to-scan:
         - com.cat.simple.ai
+    - group: gandashi
+      display-name: 08-干大事论坛
+      packages-to-scan:
+        - com.cat.simple.gandashi
     # 后续每迁一个业务域，按同样格式加一组即可：
