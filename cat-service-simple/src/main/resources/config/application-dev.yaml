@@ -69,6 +69,14 @@ mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 开启 SQL 控制台日志
 
+rocketmq:
+  name-server: ${CAT_ROCKETMQ_NAME_SERVER:localhost:9876}
+  producer:
+    group: ${CAT_ROCKETMQ_PRODUCER_GROUP:${spring.application.name}-dev-producer}
+    send-message-timeout: 5000          # 发送超时：5 秒
+    retry-times-when-send-failed: 2     # 同步发送失败重试次数
+    retry-times-when-send-async-failed: 2 # 异步发送失败重试次数
+
 # ==================== 平台自定义配置（统一收口 cat.*） ====================
 cat:
   s3:
@@ -85,6 +93,11 @@ cat:
     password: ${CAT_OPENSEARCH_PASSWORD:change-me}
     index-prefix: ${CAT_OPENSEARCH_INDEX_PREFIX:${spring.application.name}_dev_}
     insecure-skip-tls-verify: ${CAT_OPENSEARCH_INSECURE_SKIP_TLS_VERIFY:true}
+  rocketmq:
+    enabled: ${CAT_ROCKETMQ_ENABLED:true}
+    topic-prefix: ${CAT_ROCKETMQ_TOPIC_PREFIX:${spring.application.name}_dev_}
+    default-timeout-ms: 5000
+    propagate-trace-id: true
   doc:
     title: Joker-Box Simple API
     description: Joker-Box 核心服务接口文档

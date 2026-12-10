@@ -46,6 +46,11 @@
 
         <dependency>
             <groupId>com.cat</groupId>
+            <artifactId>cat-common-rocketmq</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.cat</groupId>
             <artifactId>cat-common-web</artifactId>
         </dependency>
 

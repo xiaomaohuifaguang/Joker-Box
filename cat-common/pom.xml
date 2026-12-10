@@ -18,6 +18,7 @@
         <module>cat-common-cache</module>
         <module>cat-common-s3</module>
         <module>cat-common-opensearch</module>
+        <module>cat-common-rocketmq</module>
         <module>cat-common-web</module>
         <module>cat-common-doc</module>
         <module>cat-common-security</module>
