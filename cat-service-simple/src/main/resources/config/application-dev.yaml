@@ -145,4 +145,8 @@ springdoc:
       display-name: 05-审计日志
       packages-to-scan:
         - com.cat.simple.log
+    - group: codetable
+      display-name: 06-数据字典
+      packages-to-scan:
+        - com.cat.simple.codetable
     # 后续每迁一个业务域，按同样格式加一组即可：
