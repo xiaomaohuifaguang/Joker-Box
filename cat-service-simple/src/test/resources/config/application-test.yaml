@@ -13,6 +13,8 @@ spring:
   #     database: 14
 
 cat:
+  opensearch:
+    enabled: false
   security:
     enabled: true
     whitelist:

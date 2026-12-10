@@ -41,6 +41,11 @@
 
         <dependency>
             <groupId>com.cat</groupId>
+            <artifactId>cat-common-opensearch</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>com.cat</groupId>
             <artifactId>cat-common-web</artifactId>
         </dependency>
 

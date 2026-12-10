@@ -13,6 +13,7 @@ joker-box/
 │   ├── cat-common-mybatis-plus  # 分页/防全表插件、字段自动填充与事务回调工具
 │   ├── cat-common-cache         # Redis 缓存抽象、前缀隔离、防击穿/穿透/雪崩与熔断
 │   ├── cat-common-s3            # S3 / MinIO 对象存储封装
+│   ├── cat-common-opensearch    # OpenSearch 客户端、分页检索与索引初始化 SPI
 │   ├── cat-common-web           # 全局异常、CORS、TraceId 链路追踪与 Jackson 序列化
 │   ├── cat-common-doc           # OpenAPI 3.1 / Knife4j 文档与 Schema 对齐
 │   └── cat-common-security      # 无状态认证与动态路径授权 SPI 底座

@@ -76,6 +76,15 @@ cat:
     access-key: ${CAT_S3_ACCESS_KEY:minioadmin}
     secret-key: ${CAT_S3_SECRET_KEY:minioadmin}
     bucket-name: ${spring.application.name}-dev
+  opensearch:
+    enabled: ${CAT_OPENSEARCH_ENABLED:true}
+    scheme: ${CAT_OPENSEARCH_SCHEME:https}
+    host: ${CAT_OPENSEARCH_HOST:localhost}
+    port: ${CAT_OPENSEARCH_PORT:9200}
+    username: ${CAT_OPENSEARCH_USERNAME:admin}
+    password: ${CAT_OPENSEARCH_PASSWORD:change-me}
+    index-prefix: ${CAT_OPENSEARCH_INDEX_PREFIX:${spring.application.name}_dev_}
+    insecure-skip-tls-verify: ${CAT_OPENSEARCH_INSECURE_SKIP_TLS_VERIFY:true}
   doc:
     title: Joker-Box Simple API
     description: Joker-Box 核心服务接口文档

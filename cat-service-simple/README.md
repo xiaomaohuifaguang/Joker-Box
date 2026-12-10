@@ -22,7 +22,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 
 ## 测试与运行
 
-- **本地配置**：复制本目录 `.env.example` 为 `.env` 填写本机 MySQL / Redis / MinIO / 邮件配置（已被根 `.gitignore` 忽略，`application.yaml` 自动加载）。
+- **本地配置**：复制本目录 `.env.example` 为 `.env` 填写本机 MySQL / Redis / MinIO / OpenSearch / 邮件配置（已被根 `.gitignore` 忽略，`application.yaml` 自动加载）。
 - **离线单测（L1）**：`mvn test` 自动执行全部 `*Test` / `*WebTest`（使用 `application-test.yaml`，跳过 `@Tag("integration")`）。
 - **联调测试（L2）**：在 IDEA 中按需单独运行 `*IT`（`UserMapperIT`、`RedisCacheServiceIT`），默认继承 `dev` 并支持在 `application-test.yaml` 覆写连接信息。
 - 测试样板参考 `system` 域下的 `User` 三层测试与 `src/test/java/com/cat/simple/support/` 元注解。
