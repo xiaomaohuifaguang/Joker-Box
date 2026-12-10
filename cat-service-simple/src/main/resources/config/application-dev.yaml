@@ -208,4 +208,8 @@ springdoc:
       display-name: 08-干大事论坛
       packages-to-scan:
         - com.cat.simple.gandashi
+    - group: stat
+      display-name: 09-统计中心
+      packages-to-scan:
+        - com.cat.simple.stat
     # 后续每迁一个业务域，按同样格式加一组即可：

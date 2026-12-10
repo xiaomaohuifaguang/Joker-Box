@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.stat.mapper.StatisticalCenterMapper">
+
+    <select id="countActiveUsers" resultType="long">
+        SELECT COUNT(1)
+        FROM cat_user
+        WHERE deleted = '0'
+    </select>
+
+    <select id="countActiveUsersSince" resultType="long">
+        SELECT COUNT(1)
+        FROM cat_user
+        WHERE deleted = '0'
+          AND create_time &gt;= #{startTime}
+    </select>
+
+    <select id="registerCountByDate" resultType="com.cat.simple.stat.model.entity.StatBucket">
+        SELECT
+            DATE_FORMAT(create_time, '%Y-%m-%d') AS label,
+            COUNT(1) AS count
+        FROM cat_user
+        WHERE deleted = '0'
+          AND create_time &gt;= #{startTime}
+        GROUP BY DATE_FORMAT(create_time, '%Y-%m-%d')
+        ORDER BY label ASC
+    </select>
+
+    <select id="apiReqTotal" resultType="com.cat.simple.stat.model.entity.StatBucket">
+        SELECT
+            CONCAT(IFNULL(cap.group_name, ''), '-', IFNULL(cap.name, cap.path)) AS label,
+            COUNT(1) AS count
+        FROM cat_api_path cap
+        INNER JOIN cat_web_log cwl ON cap.path = cwl.req_path
+        GROUP BY cap.group_name, cap.name, cap.path
+        ORDER BY count DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>
