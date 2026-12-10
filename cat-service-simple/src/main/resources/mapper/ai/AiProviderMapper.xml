@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.ai.mapper.AiProviderMapper">
+
+    <select id="selectProviderPage" resultType="com.cat.simple.ai.model.entity.AiProviderDO">
+        SELECT id, name, base_url
+        FROM cat_ai_provider
+        <where>
+            <if test="param != null and param.search != null and param.search != ''">
+                AND name LIKE CONCAT('%', #{param.search}, '%')
+            </if>
+        </where>
+        ORDER BY id DESC
+    </select>
+
+</mapper>

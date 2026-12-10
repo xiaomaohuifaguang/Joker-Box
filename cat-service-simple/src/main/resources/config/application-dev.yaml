@@ -127,8 +127,25 @@ cat:
     exclude-paths:
       - /webLog/**
       - /auth/avatar
+      - /ai/completions/fileDownload
   api-path-sync:
     enabled: false                          # 启动自动同步开关（需要全量同步时设为 true，或调用 POST /apiPath/sync）
+  ai:
+    aes-key: ${CAT_AI_AES_KEY:joker-box-aes-key}
+    channel-probe-timeout-ms: 15000
+    log-model-requests: false
+    workspace: ${CAT_AI_WORKSPACE:${java.io.tmpdir}/joker-box-ai-workspace}
+    command-tool-enabled: true
+    sse-timeout-ms: 300000
+    max-memory-messages: 30
+    max-tool-calling-round-trips: 10
+    qa-vector-topic: topic_qa_vector
+    qa-vector-group: group_qa_vector
+    mineru:
+      url: ${CAT_AI_MINERU_URL:http://127.0.0.1:8000}
+      connect-timeout-ms: 5000
+      read-timeout-ms: 1200000
+      backend: pipeline
 
 knife4j:
   enable: true
@@ -171,4 +188,8 @@ springdoc:
       display-name: 06-数据字典
       packages-to-scan:
         - com.cat.simple.codetable
+    - group: ai
+      display-name: 07-AI管理
+      packages-to-scan:
+        - com.cat.simple.ai
     # 后续每迁一个业务域，按同样格式加一组即可：

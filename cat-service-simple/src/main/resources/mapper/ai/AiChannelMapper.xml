@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.ai.mapper.AiChannelMapper">
+
+    <select id="selectChannelPage" resultType="com.cat.simple.ai.model.entity.AiChannelDetail">
+        SELECT cac.id,
+               cac.name,
+               cac.provider_id,
+               cac.base_url,
+               cac.api_key,
+               CASE WHEN cap.id IS NULL THEN TRUE ELSE FALSE END AS isCustom,
+               cap.name AS providerName,
+               cap.base_url AS providerBaseUrl
+        FROM cat_ai_channel cac
+        LEFT JOIN cat_ai_provider cap ON cac.provider_id = cap.id
+        <where>
+            <if test="param != null and param.search != null and param.search != ''">
+                AND (
+                    cac.name LIKE CONCAT('%', #{param.search}, '%')
+                    OR cap.name LIKE CONCAT('%', #{param.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY cac.id DESC
+    </select>
+
+    <select id="selectChannelDetailById" resultType="com.cat.simple.ai.model.entity.AiChannelDetail">
+        SELECT cac.id,
+               cac.name,
+               cac.provider_id,
+               cac.base_url,
+               cac.api_key,
+               CASE WHEN cap.id IS NULL THEN TRUE ELSE FALSE END AS isCustom,
+               cap.name AS providerName,
+               cap.base_url AS providerBaseUrl
+        FROM cat_ai_channel cac
+        LEFT JOIN cat_ai_provider cap ON cac.provider_id = cap.id
+        WHERE cac.id = #{id}
+    </select>
+
+</mapper>

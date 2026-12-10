@@ -29,6 +29,7 @@ public class OpenSearchIndexInitializer implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         List<IndexConfigurable> configs = indexConfigurables.orderedStream().toList();
         if (configs.isEmpty()) {
+            log.info("[OpenSearch] 未发现任何 IndexConfigurable 实现，跳过启动索引初始化");
             return;
         }
         for (IndexConfigurable config : configs) {
@@ -46,7 +47,7 @@ public class OpenSearchIndexInitializer implements ApplicationRunner {
                     openSearchClient.indices().create(request);
                     log.info("[OpenSearch] 索引 [{}] 创建成功", index);
                 } else {
-                    log.debug("[OpenSearch] 索引 [{}] 已存在，跳过创建", index);
+                    log.info("[OpenSearch] 索引 [{}] 已存在，跳过创建", index);
                 }
             } catch (Exception e) {
                 log.error("[OpenSearch] 索引 [{}] 初始化失败: {}", index, e.getMessage(), e);

@@ -32,6 +32,7 @@
         <s3.version>2.59.9</s3.version>
         <opensearch.version>3.11.0</opensearch.version>
         <rocketmq-spring.version>2.3.6</rocketmq-spring.version>
+        <langchain4j.version>1.24.0</langchain4j.version>
         <knife4j.version>5.9.2</knife4j.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
@@ -133,6 +134,14 @@
                 <groupId>org.apache.rocketmq</groupId>
                 <artifactId>rocketmq-spring-boot-starter</artifactId>
                 <version>${rocketmq-spring.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-bom</artifactId>
+                <version>${langchain4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
 
             <dependency>

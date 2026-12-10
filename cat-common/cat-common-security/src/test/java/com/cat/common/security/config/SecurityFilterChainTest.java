@@ -5,6 +5,7 @@ import com.cat.common.security.model.AuthCredential;
 import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.spi.EndpointAuthorizer;
 import com.cat.common.security.spi.TokenAuthenticator;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -126,6 +127,16 @@ class SecurityFilterChainTest {
                                     .header(HttpHeaders.AUTHORIZATION, "Bearer ok-token"))
                             .andExpect(status().isOk())
                             .andExpect(jsonPath("$.data").value("allowed"));
+
+                    // Servlet 内部 ASYNC 二次分发（如 SSE complete）在无状态模式下无 Authorization 头也应放行，不误报 401/403
+                    mvc.perform(get("/api/secure")
+                                    .servletPath("/api/secure")
+                                    .with(req -> {
+                                        req.setDispatcherType(DispatcherType.ASYNC);
+                                        return req;
+                                    }))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data").value("secure"));
                 });
     }
 

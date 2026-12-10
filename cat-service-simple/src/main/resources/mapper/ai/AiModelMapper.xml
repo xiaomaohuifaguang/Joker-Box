@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.ai.mapper.AiModelMapper">
+
+    <select id="selectModelPage" resultType="com.cat.simple.ai.model.entity.AiModelDetail">
+        SELECT DISTINCT
+               cam.id,
+               cam.name,
+               cam.model,
+               cam.channel_id,
+               cam.type,
+               cam.dimension,
+               cam.base_url,
+               cam.vision,
+               cam.completions_path,
+               cam.embeddings_path,
+               cam.api_key,
+               cam.description,
+               cam.user_id,
+               cam.create_time,
+               camd.model_id,
+               cac.name AS channelName,
+               cac.base_url AS channelBaseUrl,
+               cap.name AS providerName,
+               cap.base_url AS providerBaseUrl
+        FROM cat_ai_model cam
+        LEFT JOIN cat_ai_model_default camd ON cam.id = camd.model_id
+        LEFT JOIN cat_ai_channel cac ON cam.channel_id = cac.id
+        LEFT JOIN cat_ai_provider cap ON cac.provider_id = cap.id
+        <where>
+            <if test="param != null and param.type != null and param.type != ''">
+                AND cam.type = #{param.type}
+            </if>
+            <if test="param != null and param.search != null and param.search != ''">
+                AND (
+                    cam.name LIKE CONCAT('%', #{param.search}, '%')
+                    OR cam.model LIKE CONCAT('%', #{param.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY camd.model_id DESC, cac.name, cap.name, cam.name
+    </select>
+
+    <select id="selectModelDetailById" resultType="com.cat.simple.ai.model.entity.AiModelDetail">
+        SELECT cam.id,
+               cam.name,
+               cam.model,
+               cam.channel_id,
+               cam.type,
+               cam.dimension,
+               cam.base_url,
+               cam.vision,
+               cam.completions_path,
+               cam.embeddings_path,
+               cam.api_key,
+               cam.description,
+               cam.user_id,
+               cam.create_time,
+               cac.name AS channelName,
+               cac.base_url AS channelBaseUrl,
+               cac.api_key AS channelApiKey,
+               cap.name AS providerName,
+               cap.base_url AS providerBaseUrl
+        FROM cat_ai_model cam
+        LEFT JOIN cat_ai_channel cac ON cam.channel_id = cac.id
+        LEFT JOIN cat_ai_provider cap ON cac.provider_id = cap.id
+        WHERE cam.id = #{id}
+    </select>
+
+    <select id="selectDefaultByType" resultType="com.cat.simple.ai.model.entity.AiModelDetail">
+        SELECT cam.id,
+               cam.name,
+               cam.model,
+               cam.channel_id,
+               cam.type,
+               cam.dimension,
+               cam.base_url,
+               cam.vision,
+               cam.completions_path,
+               cam.embeddings_path,
+               cam.api_key,
+               cam.description,
+               cam.user_id,
+               cam.create_time,
+               cac.name AS channelName,
+               cac.base_url AS channelBaseUrl,
+               cac.api_key AS channelApiKey,
+               cap.name AS providerName,
+               cap.base_url AS providerBaseUrl
+        FROM cat_ai_model_default camd
+        INNER JOIN cat_ai_model cam ON camd.model_id = cam.id
+        LEFT JOIN cat_ai_channel cac ON cam.channel_id = cac.id
+        LEFT JOIN cat_ai_provider cap ON cac.provider_id = cap.id
+        WHERE camd.type = #{type}
+    </select>
+
+    <insert id="insertOrUpdateDefault">
+        INSERT INTO cat_ai_model_default (type, model_id)
+        VALUES (#{type}, #{modelId})
+        ON DUPLICATE KEY UPDATE model_id = VALUES(model_id)
+    </insert>
+
+    <select id="selectDefaultCountByModelId" resultType="java.lang.Integer">
+        SELECT COUNT(1)
+        FROM cat_ai_model_default camd
+        INNER JOIN cat_ai_model cam ON camd.model_id = cam.id
+        WHERE cam.id = #{modelId}
+    </select>
+
+    <delete id="deleteDefaultByType">
+        DELETE FROM cat_ai_model_default
+        WHERE type = #{type}
+    </delete>
+
+</mapper>

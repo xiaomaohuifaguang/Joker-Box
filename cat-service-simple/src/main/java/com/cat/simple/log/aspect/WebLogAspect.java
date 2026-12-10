@@ -26,6 +26,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -217,6 +218,9 @@ public class WebLogAspect {
     private String toRedactedJson(Object value) {
         if (value == null) {
             return null;
+        }
+        if (value instanceof ResponseBodyEmitter) {
+            return value.getClass().getSimpleName() + " [streaming]";
         }
         try {
             JsonNode tree = objectMapper.valueToTree(value);

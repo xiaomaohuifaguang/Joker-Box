@@ -13,6 +13,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.servlet.config.annotation.AsyncSupportConfigurer;
 
 import java.io.IOException;
 import java.util.Locale;
@@ -227,6 +228,22 @@ class ThreadPoolConfigTest {
 
         // then
         assertThat(followUpDone.await(3, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    @DisplayName("AsyncSupportConfig 与 mvcAsyncSupportConfigurer 应分别将 commonTaskExecutor 绑定到 @Async 与 Spring MVC 异步支持")
+    void asyncSupportConfigShouldBindCommonExecutorToAsyncAndMvc() throws Exception {
+        executor = config.commonTaskExecutor();
+        ThreadPoolConfig.AsyncSupportConfig support = new ThreadPoolConfig.AsyncSupportConfig(executor);
+
+        assertThat(support.getAsyncExecutor()).isSameAs(executor);
+        assertThat(support.getAsyncUncaughtExceptionHandler()).isNotNull();
+
+        AsyncSupportConfigurer mvcConfigurer = new AsyncSupportConfigurer();
+        config.mvcAsyncSupportConfigurer(executor).configureAsyncSupport(mvcConfigurer);
+        java.lang.reflect.Field field = AsyncSupportConfigurer.class.getDeclaredField("taskExecutor");
+        field.setAccessible(true);
+        assertThat(field.get(mvcConfigurer)).isSameAs(executor);
     }
 
     @SuppressWarnings("unchecked")

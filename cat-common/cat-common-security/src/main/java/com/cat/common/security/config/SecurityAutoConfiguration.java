@@ -8,6 +8,7 @@ import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.spi.EndpointAuthorizer;
 import com.cat.common.security.spi.TokenAuthenticator;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -118,6 +119,8 @@ public class SecurityAutoConfiguration {
 
         EndpointAuthorizer authorizer = authorizerProvider.getIfAvailable();
         http.authorizeHttpRequests(auth -> {
+            // 首次 REQUEST 已严格鉴权；放行 Servlet 内部 ASYNC（如 SSE 完成/超时）与 ERROR 分发，避免无状态模式下误报 401/403
+            auth.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll();
             auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
             auth.requestMatchers(whitelist.toArray(String[]::new)).permitAll();
             if (authorizer != null) {

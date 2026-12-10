@@ -10,6 +10,7 @@ import org.springframework.context.i18n.LocaleContext;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.context.i18n.SimpleTimeZoneAwareLocaleContext;
 import org.springframework.context.i18n.TimeZoneAwareLocaleContext;
+import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.core.task.TaskDecorator;
 import org.springframework.lang.NonNull;
 import org.springframework.scheduling.annotation.AsyncConfigurer;
@@ -18,6 +19,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.servlet.config.annotation.AsyncSupportConfigurer;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.Map;
 import java.util.TimeZone;
@@ -29,11 +32,11 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * 服务级线程池统一配置：
  * <ul>
- *   <li>通过 {@link AsyncSupportConfig} 实现 {@link AsyncConfigurer}，显式指定裸 {@code @Async} 默认线程池与未捕获异常处理器，避免多 Executor 场景下退化为无界 {@code SimpleAsyncTaskExecutor}</li>
+ *   <li>通过 {@link AsyncSupportConfig} 同时实现 {@link AsyncConfigurer} 与 {@link WebMvcConfigurer#configureAsyncSupport}，显式指定裸 {@code @Async} 与 MVC 异步请求（{@code SseEmitter}/{@code Callable}/{@code StreamingResponseBody}）默认线程池及未捕获异常处理器，避免多 Executor 场景下退化为无界 {@code SimpleAsyncTaskExecutor}</li>
  *   <li>按业务域舱壁隔离（各自独立的容量、拒绝策略与线程名前缀）</li>
  *   <li>统一挂载 {@link ContextCopyingTaskDecorator} 快照透传 MDC（traceId）、Authentication 与 LocaleContext</li>
  *   <li>停机预算：Spring 6.1+ 下 {@code waitForTasksToCompleteOnShutdown=true} 的 {@code awaitTermination} 在 Web 优雅停机之后的 {@code destroy()} 阶段串行执行，最坏停机总时长 ≈ Web 优雅停机 + (10+10+5=25s)，部署侧（如 K8s {@code terminationGracePeriodSeconds}）需按全链路预算配置</li>
- *   <li>约束说明：自定义 Executor 后 {@code spring.task.execution.*} 不再生效；若后续引入 MVC 异步接口（{@code Callable}/{@code StreamingResponseBody}/{@code SseEmitter}），需通过 {@code WebMvcConfigurer#configureAsyncSupport} 单独配置专用池；使用 {@code CallerRunsPolicy} 的池回退到调用线程时会沿用调用方事务上下文（异常可能触发 {@code UnexpectedRollbackException}），独立事务应显式标注 {@code Propagation.REQUIRES_NEW}，且外部 IO（如 SMTP）必须配置超时</li>
+ *   <li>约束说明：自定义 Executor 后 {@code spring.task.execution.*} 不再生效；使用 {@code CallerRunsPolicy} 的池回退到调用线程时会沿用调用方事务上下文（异常可能触发 {@code UnexpectedRollbackException}），独立事务应显式标注 {@code Propagation.REQUIRES_NEW}，且外部 IO（如 SMTP）必须配置超时</li>
  * </ul>
  */
 @Slf4j
@@ -71,6 +74,21 @@ public class ThreadPoolConfig {
     @Bean(name = WEB_LOG_EXECUTOR)
     public ThreadPoolTaskExecutor webLogTaskExecutor() {
         return buildExecutor(2, 2, 500, "web-log-", new LoggingDiscardOldestPolicy(WEB_LOG_EXECUTOR), 5);
+    }
+
+    /**
+     * 接管 Spring MVC 异步请求（{@code SseEmitter}/{@code Callable}/{@code StreamingResponseBody}）执行器，
+     * 避免多 Executor 场景下退化为无界 {@code SimpleAsyncTaskExecutor}；作为 {@code @Bean} 注册在 {@code ThreadPoolConfig}
+     * 内部而非由类本身实现 {@code WebMvcConfigurer}，以保持 {@code @WebMvcTest} 切片隔离。
+     */
+    @Bean
+    public WebMvcConfigurer mvcAsyncSupportConfigurer(@Qualifier(COMMON_EXECUTOR) AsyncTaskExecutor commonTaskExecutor) {
+        return new WebMvcConfigurer() {
+            @Override
+            public void configureAsyncSupport(@NonNull AsyncSupportConfigurer configurer) {
+                configurer.setTaskExecutor(commonTaskExecutor);
+            }
+        };
     }
 
     /**
