@@ -18,6 +18,7 @@ import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessTrackVO;
 import com.cat.simple.process.service.ProcessFormService;
 import org.flowable.engine.TaskService;
+import org.flowable.task.api.Task;
 import org.flowable.task.api.TaskQuery;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -131,6 +132,54 @@ class ProcessInstanceServiceImplTest {
         assertEquals("张三", vo.getCreateByName());
         assertNotNull(vo.getProcessTrack());
         assertEquals("张三", vo.getProcessTrack().getProcessHandleInfoList().get(0).getHandleUserName());
+    }
+
+    @Test
+    @DisplayName("info：传 taskId 时组装流程轨迹、审批记录并设置 currentNodeId")
+    void infoWithTaskIdPopulatesProcessTrackAndCurrentNodeId() {
+        ProcessInstanceRow row = new ProcessInstanceRow()
+                .setId(52)
+                .setProcessDefinitionId(1)
+                .setProcessDefinitionVersion("1")
+                .setProcessInstanceId("fi-52")
+                .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus())
+                .setCreateBy("10");
+        when(processInstanceMapper.selectInstanceById(52)).thenReturn(row);
+
+        Task task = mock(Task.class);
+        when(task.getId()).thenReturn("task-52");
+        when(task.getName()).thenReturn("部门审批");
+        when(task.getProcessInstanceId()).thenReturn("fi-52");
+        when(task.getTaskDefinitionKey()).thenReturn("deptApprove");
+        when(task.getAssignee()).thenReturn("10");
+
+        TaskService taskService = mock(TaskService.class);
+        TaskQuery queryById = mock(TaskQuery.class);
+        TaskQuery queryCandidate = mock(TaskQuery.class);
+        TaskQuery queryActiveList = mock(TaskQuery.class);
+        when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
+        when(taskService.createTaskQuery()).thenReturn(queryById, queryCandidate, queryActiveList);
+        when(queryById.taskId("task-52")).thenReturn(queryById);
+        when(queryById.singleResult()).thenReturn(task);
+        when(queryCandidate.taskId("task-52")).thenReturn(queryCandidate);
+        when(queryCandidate.taskCandidateUser("10")).thenReturn(queryCandidate);
+        when(queryCandidate.singleResult()).thenReturn(null);
+        when(queryActiveList.processInstanceId("fi-52")).thenReturn(queryActiveList);
+        when(queryActiveList.list()).thenReturn(List.of(task));
+
+        when(guard.resolveTaskRound(task)).thenReturn(1);
+        when(flowableFacade.getProcessTrack("fi-52")).thenReturn(new ProcessTrackVO());
+        when(processHandleInfoMapper.selectByProcessInstanceId(52)).thenReturn(List.of(
+                new ProcessHandleInfoDO().setId(1).setProcessInstanceId(52)
+                        .setTaskDefinitionKey("start1").setHandleUser("10").setHandleType("apply").setRound(1)
+        ));
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三"));
+
+        ProcessInstanceDetailVO vo = service.info(52, "task-52");
+        assertNotNull(vo.getProcessTrack());
+        assertEquals("deptApprove", vo.getProcessTrack().getCurrentNodeId());
+        assertEquals(2, vo.getProcessTrack().getProcessHandleInfoList().size());
+        assertEquals("to_do", vo.getProcessTrack().getProcessHandleInfoList().get(1).getHandleType());
     }
 
     private void loginAs(int userId, boolean admin) {

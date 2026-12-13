@@ -275,6 +275,9 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
             vo.setNextUserTaskInfos(flowableFacade.findNextUserTaskInfos(
                     definition.getProcessKey(), row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
         }
+        ProcessTrackVO track = buildProcessTrack(row);
+        track.setCurrentNodeId(task.getTaskDefinitionKey());
+        vo.setProcessTrack(track);
     }
 
     private void fillDraftDetail(ProcessInstanceDetailVO vo, ProcessInstanceRow row, ProcessDefinitionDO definition) {
