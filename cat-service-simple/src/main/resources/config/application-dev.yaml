@@ -133,6 +133,7 @@ cat:
       - /webLog/**
       - /auth/avatar
       - /ai/completions/fileDownload
+      - /rapidDevelopment/downloadZip
   api-path-sync:
     enabled: false                          # 启动自动同步开关（需要全量同步时设为 true，或调用 POST /apiPath/sync）
   ai:
@@ -212,4 +213,8 @@ springdoc:
       display-name: 09-统计中心
       packages-to-scan:
         - com.cat.simple.stat
+    - group: rapiddev
+      display-name: 10-代码生成
+      packages-to-scan:
+        - com.cat.simple.rapiddev
     # 后续每迁一个业务域，按同样格式加一组即可：

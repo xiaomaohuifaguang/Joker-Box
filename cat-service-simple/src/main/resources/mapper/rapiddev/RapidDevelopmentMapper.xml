@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.rapiddev.mapper.RapidDevelopmentMapper">
+
+    <select id="selectTables" resultType="com.cat.simple.rapiddev.model.entity.TableMeta">
+        SELECT
+            TABLE_NAME AS tableName,
+            TABLE_COMMENT AS tableComment,
+            CREATE_TIME AS createTime
+        FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_TYPE = 'BASE TABLE'
+        <if test="search != null and search != ''">
+            AND (
+                TABLE_NAME LIKE CONCAT('%', #{search}, '%')
+                OR TABLE_COMMENT LIKE CONCAT('%', #{search}, '%')
+            )
+        </if>
+        ORDER BY TABLE_NAME ASC
+    </select>
+
+    <select id="selectTableByName" resultType="com.cat.simple.rapiddev.model.entity.TableMeta">
+        SELECT
+            TABLE_NAME AS tableName,
+            TABLE_COMMENT AS tableComment,
+            CREATE_TIME AS createTime
+        FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_TYPE = 'BASE TABLE'
+          AND TABLE_NAME = #{tableName}
+    </select>
+
+    <select id="selectColumnsByTableName" resultType="com.cat.simple.rapiddev.model.entity.ColumnMeta">
+        SELECT
+            COLUMN_NAME AS columnName,
+            DATA_TYPE AS dataType,
+            COLUMN_TYPE AS columnType,
+            IS_NULLABLE AS isNullable,
+            COLUMN_KEY AS columnKey,
+            EXTRA AS extra,
+            COLUMN_DEFAULT AS columnDefault,
+            COLUMN_COMMENT AS columnComment,
+            CHARACTER_MAXIMUM_LENGTH AS characterMaximumLength
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = #{tableName}
+        ORDER BY ORDINAL_POSITION ASC
+    </select>
+
+</mapper>
