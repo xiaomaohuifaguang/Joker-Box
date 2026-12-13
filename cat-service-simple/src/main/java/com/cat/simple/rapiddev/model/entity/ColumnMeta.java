@@ -28,8 +28,6 @@ public class ColumnMeta implements Serializable {
 
     private String extra;
 
-    private String columnDefault;
-
     private String columnComment;
 
     private Long characterMaximumLength;

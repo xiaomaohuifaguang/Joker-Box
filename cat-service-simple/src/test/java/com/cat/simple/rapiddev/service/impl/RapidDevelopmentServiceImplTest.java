@@ -343,6 +343,8 @@ class RapidDevelopmentServiceImplTest {
                 .contains("StringUtils.hasText(metricId)");
         assertThat(backendByName.get("CustomMetricMapper.xml").getContent())
                 .doesNotContain("deleted = '0'");
+        assertThat(backendByName.get("CustomMetricConvert.java").getContent())
+                .doesNotContain("org.mapstruct.Mapping");
 
         Map<String, GeneratedTreeNodeVO> frontendByName = indexByName(collectFiles(preview.getFrontendTree()));
         assertThat(frontendByName).hasSize(5);

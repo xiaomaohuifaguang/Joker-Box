@@ -1,10 +1,22 @@
+<#assign ignoredFields = []>
+<#list fields as field>
+<#assign inCreate = false>
+<#list createFields as cf>
+<#if cf.fieldName == field.fieldName><#assign inCreate = true></#if>
+</#list>
+<#if !inCreate>
+<#assign ignoredFields = ignoredFields + [field]>
+</#if>
+</#list>
 package ${domainFullPackage}.model.convert;
 
 import ${domainFullPackage}.model.dto.${entityName}CreateDTO;
 import ${domainFullPackage}.model.entity.${entityName}DO;
 import ${domainFullPackage}.model.vo.${entityName}VO;
 import org.mapstruct.Mapper;
+<#if (ignoredFields?size > 0)>
 import org.mapstruct.Mapping;
+</#if>
 import org.mapstruct.factory.Mappers;
 
 /**
@@ -15,14 +27,8 @@ public interface ${entityName}Convert {
 
     ${entityName}Convert INSTANCE = Mappers.getMapper(${entityName}Convert.class);
 
-<#list fields as field>
-<#assign inCreate = false>
-<#list createFields as cf>
-<#if cf.fieldName == field.fieldName><#assign inCreate = true></#if>
-</#list>
-<#if !inCreate>
+<#list ignoredFields as field>
     @Mapping(target = "${field.fieldName}", ignore = true)
-</#if>
 </#list>
     ${entityName}DO toDO(${entityName}CreateDTO dto);
 

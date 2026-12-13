@@ -57,62 +57,48 @@ public class RapidDevelopmentServiceImpl implements RapidDevelopmentService {
 
     private static final List<TemplateSpec> BACKEND_TEMPLATES = List.of(
             new TemplateSpec(BACKEND_TPL_PREFIX + "do.java.ftl",
-                    ctx -> ctx.getEntityName() + "DO.java",
                     ctx -> ctx.getJavaSourceRoot() + "/model/entity/" + ctx.getEntityName() + "DO.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "create-dto.java.ftl",
-                    ctx -> ctx.getEntityName() + "CreateDTO.java",
                     ctx -> ctx.getJavaSourceRoot() + "/model/dto/" + ctx.getEntityName() + "CreateDTO.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "update-dto.java.ftl",
-                    ctx -> ctx.getEntityName() + "UpdateDTO.java",
                     ctx -> ctx.getJavaSourceRoot() + "/model/dto/" + ctx.getEntityName() + "UpdateDTO.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "query-dto.java.ftl",
-                    ctx -> ctx.getEntityName() + "QueryDTO.java",
                     ctx -> ctx.getJavaSourceRoot() + "/model/dto/" + ctx.getEntityName() + "QueryDTO.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "vo.java.ftl",
-                    ctx -> ctx.getEntityName() + "VO.java",
                     ctx -> ctx.getJavaSourceRoot() + "/model/vo/" + ctx.getEntityName() + "VO.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "convert.java.ftl",
-                    ctx -> ctx.getEntityName() + "Convert.java",
                     ctx -> ctx.getJavaSourceRoot() + "/model/convert/" + ctx.getEntityName() + "Convert.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "mapper.java.ftl",
-                    ctx -> ctx.getEntityName() + "Mapper.java",
                     ctx -> ctx.getJavaSourceRoot() + "/mapper/" + ctx.getEntityName() + "Mapper.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "mapper.xml.ftl",
-                    ctx -> ctx.getEntityName() + "Mapper.xml",
                     ctx -> ctx.getResourceRoot() + "/" + ctx.getMapperXmlDir() + "/" + ctx.getEntityName() + "Mapper.xml",
                     "xml"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "service.java.ftl",
-                    ctx -> ctx.getEntityName() + "Service.java",
                     ctx -> ctx.getJavaSourceRoot() + "/service/" + ctx.getEntityName() + "Service.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "service-impl.java.ftl",
-                    ctx -> ctx.getEntityName() + "ServiceImpl.java",
                     ctx -> ctx.getJavaSourceRoot() + "/service/impl/" + ctx.getEntityName() + "ServiceImpl.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "controller.java.ftl",
-                    ctx -> ctx.getEntityName() + "Controller.java",
                     ctx -> ctx.getJavaSourceRoot() + "/controller/" + ctx.getEntityName() + "Controller.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "readme.md.ftl",
-                    ctx -> "README.md",
                     ctx -> ctx.getJavaSourceRoot() + "/README.md",
                     "markdown")
     );
 
     private static final List<TemplateSpec> TEST_TEMPLATES = List.of(
             new TemplateSpec(BACKEND_TPL_PREFIX + "service-test.java.ftl",
-                    ctx -> ctx.getEntityName() + "ServiceImplTest.java",
                     ctx -> ctx.getTestSourceRoot() + "/service/impl/" + ctx.getEntityName() + "ServiceImplTest.java",
                     "java"),
             new TemplateSpec(BACKEND_TPL_PREFIX + "controller-web-test.java.ftl",
-                    ctx -> ctx.getEntityName() + "ControllerWebTest.java",
                     ctx -> ctx.getTestSourceRoot() + "/controller/" + ctx.getEntityName() + "ControllerWebTest.java",
                     "java")
     );
@@ -122,24 +108,19 @@ public class RapidDevelopmentServiceImpl implements RapidDevelopmentService {
      */
     private static final List<TemplateSpec> FRONTEND_TEMPLATES = List.of(
             new TemplateSpec(FRONTEND_TPL_PREFIX + "types.ts.ftl",
-                    ctx -> ctx.getKebabName() + ".ts",
                     ctx -> FRONTEND_PATH_PREFIX + "types/" + ctx.getKebabName() + ".ts",
                     "ts"),
             new TemplateSpec(FRONTEND_TPL_PREFIX + "api.ts.ftl",
-                    ctx -> ctx.getEntityVarName() + ".ts",
                     ctx -> FRONTEND_PATH_PREFIX + "lib/api/" + ctx.getEntityVarName() + ".ts",
                     "ts"),
             new TemplateSpec(FRONTEND_TPL_PREFIX + "use-page.ts.ftl",
-                    ctx -> "use" + ctx.getEntityName() + "Page.ts",
                     ctx -> FRONTEND_PATH_PREFIX + "hooks/use" + ctx.getEntityName() + "Page.ts",
                     "ts"),
             new TemplateSpec(FRONTEND_TPL_PREFIX + "form-dialog.tsx.ftl",
-                    ctx -> ctx.getEntityName() + "FormDialog.tsx",
                     ctx -> FRONTEND_PATH_PREFIX + "app/console/" + ctx.getKebabName()
                             + "/_components/" + ctx.getEntityName() + "FormDialog.tsx",
                     "tsx"),
             new TemplateSpec(FRONTEND_TPL_PREFIX + "page.tsx.ftl",
-                    ctx -> "page.tsx",
                     ctx -> FRONTEND_PATH_PREFIX + "app/console/" + ctx.getKebabName() + "/page.tsx",
                     "tsx")
     );
@@ -246,7 +227,6 @@ public class RapidDevelopmentServiceImpl implements RapidDevelopmentService {
         for (TemplateSpec spec : specs) {
             String rendered = renderTemplate(freemarkerCfg, spec.templatePath(), ctx);
             files.add(new RenderedFile(
-                    spec.fileNameFn().apply(ctx),
                     spec.relativePathFn().apply(ctx),
                     spec.language(),
                     rendered
@@ -392,14 +372,12 @@ public class RapidDevelopmentServiceImpl implements RapidDevelopmentService {
 
     private record TemplateSpec(
             String templatePath,
-            Function<CodeGenContext, String> fileNameFn,
             Function<CodeGenContext, String> relativePathFn,
             String language
     ) {
     }
 
     record RenderedFile(
-            String name,
             String path,
             String language,
             String content

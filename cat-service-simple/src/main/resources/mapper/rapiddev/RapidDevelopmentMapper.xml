@@ -38,7 +38,6 @@
             IS_NULLABLE AS isNullable,
             COLUMN_KEY AS columnKey,
             EXTRA AS extra,
-            COLUMN_DEFAULT AS columnDefault,
             COLUMN_COMMENT AS columnComment,
             CHARACTER_MAXIMUM_LENGTH AS characterMaximumLength
         FROM information_schema.COLUMNS
