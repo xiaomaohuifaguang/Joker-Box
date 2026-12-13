@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.process.mapper.ProcessDefinitionMapper">
+
+    <select id="selectDefinitionPage" resultType="com.cat.simple.process.model.entity.ProcessDefinitionDO">
+        SELECT
+            cpd.id,
+            cpd.process_key,
+            cpd.process_category,
+            cpd.process_name,
+            cpd.process_description,
+            cpd.version,
+            cpd.status,
+            cpd.create_by,
+            cpd.create_time,
+            cpd.update_time,
+            cpd.deleted
+        FROM cat_process_definition cpd
+        <where>
+            cpd.deleted = '0'
+            <if test="param != null and param.processCategory != null and param.processCategory != ''">
+                AND cpd.process_category = #{param.processCategory}
+            </if>
+            <if test="param != null and param.search != null and param.search != ''">
+                AND cpd.process_name LIKE CONCAT('%', #{param.search}, '%')
+            </if>
+        </where>
+        ORDER BY cpd.update_time DESC, cpd.id DESC
+    </select>
+
+    <select id="selectByIdWithVersion" resultType="com.cat.simple.process.model.entity.ProcessDefinitionDO">
+        SELECT
+            cpd.id,
+            cpd.process_key,
+            cpd.process_category,
+            cpd.process_name,
+            cpd.process_description,
+            cpd.status,
+            cpd.create_by,
+            cpd.create_time,
+            cpd.update_time,
+            cpd.deleted,
+            cpdb.version
+        FROM cat_process_definition cpd
+        INNER JOIN cat_process_definition_bytearray cpdb
+            ON cpd.id = cpdb.process_definition_id
+        WHERE cpd.id = #{id}
+          AND cpd.deleted = '0'
+          AND cpdb.version = #{version}
+        LIMIT 1
+    </select>
+
+</mapper>

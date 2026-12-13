@@ -14,7 +14,7 @@
 
 | Bean / 常量 | `core / max / queue` | 拒绝策略 | 停机等待 | 用途与约束 |
 |---|---|---|---|---|
-| `commonTaskExecutor` (`COMMON_EXECUTOR`) | `8 / 8 / 200` | `LoggingCallerRunsPolicy` | `10s` | 裸 `@Async` 默认池、MVC 异步请求池（`SseEmitter`）及通用异步任务 |
+| `commonTaskExecutor`（`COMMON_EXECUTOR`，别名 `applicationTaskExecutor`） | `8 / 8 / 200` | `LoggingCallerRunsPolicy` | `10s` | 裸 `@Async` 默认池、MVC 异步请求池（`SseEmitter`）、Flowable 等依赖 `applicationTaskExecutor` 的生态组件及通用异步任务 |
 | `mailTaskExecutor` (`MAIL_EXECUTOR`) | `4 / 4 / 100` | `LoggingCallerRunsPolicy` | `10s` | 邮件异步发送（`application-dev.yaml` 已配 SMTP 5s/10s/10s 超时） |
 | `webLogTaskExecutor` (`WEB_LOG_EXECUTOR`) | `2 / 2 / 500` | `LoggingDiscardOldestPolicy` | `5s` | 审计日志落库（**仅限 fire-and-forget**，禁止用于 `Future`） |
 

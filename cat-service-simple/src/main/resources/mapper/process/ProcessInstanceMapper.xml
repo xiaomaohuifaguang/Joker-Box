@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.process.mapper.ProcessInstanceMapper">
+
+    <sql id="baseInstanceColumns">
+        cpi.id,
+        cpi.process_definition_id,
+        cpi.process_definition_version,
+        cpd.process_name AS process_definition_name,
+        cpi.title,
+        cpi.code,
+        cpi.process_instance_id,
+        cpi.process_status,
+        cpi.create_by,
+        cpi.create_time,
+        cpi.update_time
+    </sql>
+
+    <sql id="commonFilters">
+        <if test="param != null and param.processCategory != null and param.processCategory != ''">
+            AND cpd.process_category = #{param.processCategory}
+        </if>
+        <if test="param != null and param.search != null and param.search != ''">
+            AND (
+                cpi.title LIKE CONCAT('%', #{param.search}, '%')
+                OR cpi.code LIKE CONCAT('%', #{param.search}, '%')
+            )
+        </if>
+        <if test="param != null and param.processDefinitionId != null">
+            AND cpi.process_definition_id = #{param.processDefinitionId}
+        </if>
+        <if test="param != null and param.processStatus != null and param.processStatus != ''">
+            AND cpi.process_status = #{param.processStatus}
+        </if>
+        <if test="param != null and param.startTime != null and param.startTime != ''">
+            AND cpi.create_time &gt;= #{param.startTime}
+        </if>
+        <if test="param != null and param.endTime != null and param.endTime != ''">
+            AND cpi.create_time &lt;= #{param.endTime}
+        </if>
+    </sql>
+
+    <select id="selectInstancePage" resultType="com.cat.simple.process.model.entity.ProcessInstanceRow">
+        <choose>
+            <!-- 0 草稿：当前用户创建且尚未提交到引擎 -->
+            <when test='type == "0"'>
+                SELECT <include refid="baseInstanceColumns"/>
+                FROM cat_process_instance cpi
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE cpi.deleted = '0'
+                  AND cpi.process_status = '0'
+                  AND cpi.create_by = #{userId}
+                <include refid="commonFilters"/>
+                ORDER BY cpi.update_time DESC, cpi.id DESC
+            </when>
+
+            <!-- 1 我发起的(进行中) -->
+            <when test='type == "1"'>
+                SELECT <include refid="baseInstanceColumns"/>
+                FROM cat_process_instance cpi
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE cpi.deleted = '0'
+                  AND cpi.create_by = #{userId}
+                  AND cpi.process_status = '1'
+                <include refid="commonFilters"/>
+                ORDER BY cpi.update_time DESC, cpi.id DESC
+            </when>
+
+            <!-- 2 审批待办：从 Flowable 运行时任务表驱动（排除特殊申请节点） -->
+            <when test='type == "2"'>
+                SELECT <include refid="baseInstanceColumns"/>,
+                       task.ID_ AS task_id,
+                       task.NAME_ AS task_name
+                FROM ACT_RU_TASK task
+                INNER JOIN cat_process_instance cpi
+                    ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE task.ASSIGNEE_ = #{userId}
+                  AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+                <include refid="commonFilters"/>
+                ORDER BY task.CREATE_TIME_ DESC
+            </when>
+
+            <!-- 3 审批待认领：候选人且尚未被认领 -->
+            <when test='type == "3"'>
+                SELECT <include refid="baseInstanceColumns"/>,
+                       task.ID_ AS task_id,
+                       task.NAME_ AS task_name
+                FROM ACT_RU_TASK task
+                INNER JOIN ACT_RU_IDENTITYLINK il
+                    ON il.TASK_ID_ = task.ID_
+                   AND il.TYPE_ = 'candidate'
+                   AND il.USER_ID_ = #{userId}
+                INNER JOIN cat_process_instance cpi
+                    ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE task.ASSIGNEE_ IS NULL
+                  AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+                <include refid="commonFilters"/>
+                ORDER BY task.CREATE_TIME_ DESC
+            </when>
+
+            <!-- 4 我已办的：仅查当前用户办理过的实例，按该用户最后一次办结时间倒序 -->
+            <when test='type == "4"'>
+                SELECT <include refid="baseInstanceColumns"/>
+                FROM cat_process_instance cpi
+                INNER JOIN (
+                    SELECT process_instance_id, MAX(handle_time) AS last_handle_time
+                    FROM cat_process_handle_info
+                    WHERE handle_user = #{userId}
+                      AND task_definition_key IS NOT NULL
+                      AND task_definition_key &lt;&gt; 'applyNode'
+                      AND task_definition_key &lt;&gt; 'start'
+                    GROUP BY process_instance_id
+                ) handled ON cpi.id = handled.process_instance_id
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE cpi.deleted = '0'
+                <include refid="commonFilters"/>
+                ORDER BY handled.last_handle_time DESC, cpi.id DESC
+            </when>
+
+            <!-- 5 我发起的(全部) -->
+            <when test='type == "5"'>
+                SELECT <include refid="baseInstanceColumns"/>
+                FROM cat_process_instance cpi
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE cpi.deleted = '0'
+                  AND cpi.create_by = #{userId}
+                <include refid="commonFilters"/>
+                ORDER BY cpi.update_time DESC, cpi.id DESC
+            </when>
+
+            <!-- 6 申请中心待办：被驳回至 applyNode 的待重新提交任务 -->
+            <when test='type == "6"'>
+                SELECT <include refid="baseInstanceColumns"/>,
+                       task.ID_ AS task_id,
+                       task.NAME_ AS task_name
+                FROM ACT_RU_TASK task
+                INNER JOIN cat_process_instance cpi
+                    ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE task.ASSIGNEE_ = #{userId}
+                  AND task.TASK_DEF_KEY_ = 'applyNode'
+                <include refid="commonFilters"/>
+                ORDER BY task.CREATE_TIME_ DESC
+            </when>
+
+            <otherwise>
+                SELECT <include refid="baseInstanceColumns"/>
+                FROM cat_process_instance cpi
+                LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+                WHERE 1 = 2
+            </otherwise>
+        </choose>
+    </select>
+
+    <select id="selectInstanceById" resultType="com.cat.simple.process.model.entity.ProcessInstanceRow">
+        SELECT <include refid="baseInstanceColumns"/>
+        FROM cat_process_instance cpi
+        LEFT JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE cpi.deleted = '0'
+          AND cpi.id = #{id}
+    </select>
+
+</mapper>

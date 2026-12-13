@@ -1,0 +1,36 @@
+package com.cat.simple.process.model.vo;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.experimental.Accessors;
+
+import java.util.List;
+
+/**
+ * 流程实例详情视图（含审批按钮、驳回配置、任务表单、下跳候选人与流程轨迹）
+ */
+@Data
+@Accessors(chain = true)
+@EqualsAndHashCode(callSuper = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
+@Schema(description = "流程实例详情信息")
+public class ProcessInstanceDetailVO extends ProcessInstanceVO {
+
+    @Schema(description = "当前任务允许的操作按钮列表")
+    private List<String> buttonActions;
+
+    @Schema(description = "当前任务驳回配置")
+    private BackConfigVO backConfig;
+
+    @Schema(description = "当前任务表单渲染数据")
+    private TaskFormVO taskForm;
+
+    @Schema(description = "下一跳用户任务候选信息")
+    private List<NextUserTaskInfoVO> nextUserTaskInfos;
+
+    @Schema(description = "流程运行轨迹与审批记录")
+    private ProcessTrackVO processTrack;
+
+}

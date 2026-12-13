@@ -5,7 +5,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 ## 服务级红线与约束
 
 - **零 DDL 兼容**：严格兼容既有开发库 `joker-box-dev` 的表结构与列类型，禁止擅自变更 DDL。
-- **鉴权与文档**：默认开启 `cat.security.enabled=true`，接口文档地址 `http://localhost:10251/joker-box/doc.html`（已按业务域分组 `00-全部接口` ~ `11-动态表单`）。
+- **鉴权与文档**：默认开启 `cat.security.enabled=true`，接口文档地址 `http://localhost:10251/joker-box/doc.html`（已按业务域分组 `00-全部接口` ~ `12-流程管理`）。
 - **日志**：统一使用 Log4j2（`src/main/resources/config/log4j2.xml`），所有 Starter 均排除 Logback。
 
 ## 目录与业务域索引
@@ -25,6 +25,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 | `stat/` | 统计中心域：用户概览、近 N 天注册趋势与接口请求 Top N 只读聚合统计 | [README](./src/main/java/com/cat/simple/stat/README.md) |
 | `rapiddev/` | 代码生成域：基于 `information_schema` 与 FreeMarker 生成符合全局规范的前后端双树全套代码与单测骨架 | [README](./src/main/java/com/cat/simple/rapiddev/README.md) |
 | `form/` | 动态表单域：表单设计、多版本发布/停用快照、嵌套联动引擎、19 种字段校验、表单实例与字段/分组模板库 | [README](./src/main/java/com/cat/simple/form/README.md) |
+| `process/` | 流程管理域：基于 Flowable 的画布编译与发布、多版本回滚、10 种审批策略、独立网关条件引擎、任务流转与退回引擎 | [README](./src/main/java/com/cat/simple/process/README.md) |
 
 ## 测试与运行
 

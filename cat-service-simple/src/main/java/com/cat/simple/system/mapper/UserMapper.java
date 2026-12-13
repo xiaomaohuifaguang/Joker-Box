@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.cat.simple.system.model.dto.UserQueryDTO;
 import com.cat.simple.system.model.entity.UserDO;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.model.vo.UserVO;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 用户表 Mapper 接口
@@ -15,6 +17,10 @@ import java.time.LocalDateTime;
 public interface UserMapper extends BaseMapper<UserDO> {
 
     IPage<UserVO> selectUserPage(IPage<?> page, @Param("query") UserQueryDTO query);
+
+    List<UserSelectorVO> selectUsersByRoleIds(@Param("roleIds") List<Integer> roleIds);
+
+    List<UserSelectorVO> selectUsersByOrgIds(@Param("orgIds") List<Integer> orgIds);
 
     int insertUserAndRole(@Param("userId") Integer userId,
                           @Param("roleId") Integer roleId,

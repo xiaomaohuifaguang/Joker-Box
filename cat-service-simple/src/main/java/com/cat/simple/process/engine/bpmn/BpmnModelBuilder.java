@@ -1,0 +1,336 @@
+package com.cat.simple.process.engine.bpmn;
+
+import com.cat.common.exception.BaseBusinessException;
+import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.enums.BackAssigneePolicyEnum;
+import com.cat.simple.process.mapper.handler.ProcessJsonCodec;
+import com.cat.simple.process.model.designer.DesignerEdge;
+import com.cat.simple.process.model.designer.DesignerNode;
+import com.cat.simple.process.model.designer.RawData;
+import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
+import com.cat.simple.process.model.entity.ProcessNodeFieldPermissionDO;
+import com.cat.simple.process.model.vo.ProcessGatewayConditionNodeVO;
+import com.cat.simple.process.model.vo.ProcessGatewayConditionVO;
+import com.fasterxml.jackson.core.type.TypeReference;
+import org.flowable.bpmn.converter.BpmnXMLConverter;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.EndEvent;
+import org.flowable.bpmn.model.ExclusiveGateway;
+import org.flowable.bpmn.model.ExtensionAttribute;
+import org.flowable.bpmn.model.ExtensionElement;
+import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.InclusiveGateway;
+import org.flowable.bpmn.model.ParallelGateway;
+import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.SequenceFlow;
+import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.StartEvent;
+import org.flowable.bpmn.model.UserTask;
+import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static com.cat.simple.process.enums.ExtensionElementEnum.*;
+
+/**
+ * 流程设计器画布数据 {@link RawData} → Flowable {@link BpmnModel} 构建器（纯 Jackson，零 Fastjson）
+ */
+@Component
+public class BpmnModelBuilder {
+
+    /**
+     * 将画布数据编译为 Flowable {@link BpmnModel}、XML 字符串以及派生配置（网关条件、节点表单绑定、节点字段权限）
+     *
+     * @param processKey         流程定义 Key
+     * @param processName        流程定义名称
+     * @param processDescription 流程描述
+     * @param rawData            前端画布数据
+     * @param globalFormBinding  全局表单绑定（可为 {@code null}）
+     * @return 构建产物
+     */
+    public BpmnBuildResult build(String processKey,
+                                 String processName,
+                                 String processDescription,
+                                 RawData rawData,
+                                 ProcessDefinitionFormDO globalFormBinding) {
+        if (rawData == null) {
+            throw new BaseBusinessException("流程画布数据不能为空");
+        }
+        BpmnModel bpmnModel = new BpmnModel();
+        Process process = new Process();
+        process.setId(processKey);
+        process.setName(processName);
+        process.setDocumentation(processDescription);
+        process.setExecutable(true);
+
+        Set<String> exclusiveGatewayIds = new HashSet<>();
+        Set<String> inclusiveGatewayIds = new HashSet<>();
+        List<ProcessGatewayConditionVO> gatewayConditions = new ArrayList<>();
+        List<ProcessDefinitionFormDO> nodeFormBindings = new ArrayList<>();
+        List<ProcessNodeFieldPermissionDO> nodeFieldPermissions = new ArrayList<>();
+
+        List<DesignerNode> nodes = rawData.getNodes();
+        if (!CollectionUtils.isEmpty(nodes)) {
+            for (DesignerNode node : nodes) {
+                if (node == null || !StringUtils.hasText(node.getType())) {
+                    continue;
+                }
+                Map<String, Object> data = node.getData() == null ? Collections.emptyMap() : node.getData();
+                switch (node.getType()) {
+                    case "startEvent" -> {
+                        StartEvent startEvent = new StartEvent();
+                        startEvent.setId(node.getId());
+                        startEvent.setName(asString(data.get("label")));
+                        startEvent.setDocumentation(asString(data.get("description")));
+                        process.addFlowElement(startEvent);
+                        collectNodeFormAndPermissions(node.getId(), globalFormBinding, data, nodeFormBindings, nodeFieldPermissions);
+                    }
+                    case "userTask" -> {
+                        UserTask userTask = new UserTask();
+                        userTask.setId(node.getId());
+                        userTask.setName(asString(data.get("label")));
+                        userTask.setDocumentation(asString(data.get("description")));
+                        setUserTaskExtensionElements(userTask, data);
+                        process.addFlowElement(userTask);
+                        collectNodeFormAndPermissions(node.getId(), globalFormBinding, data, nodeFormBindings, nodeFieldPermissions);
+                    }
+                    case "serviceTask" -> {
+                        ServiceTask serviceTask = new ServiceTask();
+                        serviceTask.setId(node.getId());
+                        serviceTask.setName(asString(data.get("label")));
+                        serviceTask.setDocumentation(asString(data.get("description")));
+                        setServiceTaskExtensionElements(serviceTask, data);
+                        process.addFlowElement(serviceTask);
+                    }
+                    case "exclusiveGateway" -> {
+                        ExclusiveGateway gateway = new ExclusiveGateway();
+                        gateway.setId(node.getId());
+                        gateway.setName(asString(data.get("label")));
+                        gateway.setDocumentation(asString(data.get("description")));
+                        exclusiveGatewayIds.add(node.getId());
+                        process.addFlowElement(gateway);
+                    }
+                    case "parallelGateway" -> {
+                        ParallelGateway gateway = new ParallelGateway();
+                        gateway.setId(node.getId());
+                        gateway.setName(asString(data.get("label")));
+                        gateway.setDocumentation(asString(data.get("description")));
+                        process.addFlowElement(gateway);
+                    }
+                    case "inclusiveGateway" -> {
+                        InclusiveGateway gateway = new InclusiveGateway();
+                        gateway.setId(node.getId());
+                        gateway.setName(asString(data.get("label")));
+                        gateway.setDocumentation(asString(data.get("description")));
+                        inclusiveGatewayIds.add(node.getId());
+                        process.addFlowElement(gateway);
+                    }
+                    case "endEvent" -> {
+                        EndEvent endEvent = new EndEvent();
+                        endEvent.setId(node.getId());
+                        endEvent.setName(asString(data.get("label")));
+                        endEvent.setDocumentation(asString(data.get("description")));
+                        process.addFlowElement(endEvent);
+                    }
+                    default -> {
+                        // 忽略未识别的辅助画布节点类型
+                    }
+                }
+            }
+        }
+
+        List<DesignerEdge> edges = rawData.getEdges();
+        if (!CollectionUtils.isEmpty(edges)) {
+            for (DesignerEdge edge : edges) {
+                if (edge == null) {
+                    continue;
+                }
+                SequenceFlow sequenceFlow = new SequenceFlow(edge.getSource(), edge.getTarget());
+                sequenceFlow.setId(edge.getId());
+                Map<String, Object> data = edge.getData();
+                if (data != null) {
+                    sequenceFlow.setName(asString(data.get("label")));
+                    sequenceFlow.setDocumentation(asString(data.get("description")));
+                    boolean isExclusive = exclusiveGatewayIds.contains(edge.getSource());
+                    boolean isInclusive = inclusiveGatewayIds.contains(edge.getSource());
+                    if (isExclusive || isInclusive) {
+                        handleGatewayFlow(process, edge, sequenceFlow, data, gatewayConditions, isExclusive);
+                    }
+                }
+                process.addFlowElement(sequenceFlow);
+            }
+        }
+
+        bpmnModel.addProcess(process);
+        String xmlStr = toXml(bpmnModel);
+        return new BpmnBuildResult(bpmnModel, xmlStr, gatewayConditions, nodeFormBindings, nodeFieldPermissions);
+    }
+
+    /**
+     * 将 {@link BpmnModel} 序列化为 UTF-8 BPMN 2.0 XML
+     */
+    public String toXml(BpmnModel bpmnModel) {
+        BpmnXMLConverter converter = new BpmnXMLConverter();
+        byte[] xmlBytes = converter.convertToXML(bpmnModel);
+        return new String(xmlBytes, StandardCharsets.UTF_8);
+    }
+
+    private void collectNodeFormAndPermissions(String nodeId,
+                                               ProcessDefinitionFormDO globalForm,
+                                               Map<String, Object> data,
+                                               List<ProcessDefinitionFormDO> bindings,
+                                               List<ProcessNodeFieldPermissionDO> permissions) {
+        Boolean inheritMainForm = asBoolean(data.get("inheritMainForm"));
+        if (globalForm != null
+                && StringUtils.hasText(globalForm.getFormId())
+                && StringUtils.hasText(globalForm.getFormVersion())
+                && Boolean.TRUE.equals(inheritMainForm)) {
+            bindings.add(new ProcessDefinitionFormDO()
+                    .setBindType(ProcessConstants.BIND_TYPE_NODE)
+                    .setNodeId(nodeId)
+                    .setInheritMainForm(ProcessConstants.INHERIT_MAIN_FORM_YES));
+            permissions.addAll(extractNodeFieldPermissions(nodeId, data));
+        }
+    }
+
+    private List<ProcessNodeFieldPermissionDO> extractNodeFieldPermissions(String nodeId, Map<String, Object> data) {
+        Object rawPermissions = data.get("fieldPermissions");
+        if (rawPermissions == null) {
+            return Collections.emptyList();
+        }
+        List<ProcessNodeFieldPermissionDO> parsed = ProcessJsonCodec.MAPPER.convertValue(
+                rawPermissions, new TypeReference<>() {
+                });
+        if (CollectionUtils.isEmpty(parsed)) {
+            return Collections.emptyList();
+        }
+        List<ProcessNodeFieldPermissionDO> result = new ArrayList<>();
+        for (ProcessNodeFieldPermissionDO item : parsed) {
+            if (item != null
+                    && StringUtils.hasText(item.getFieldKey())
+                    && ProcessConstants.VALID_FIELD_PERMISSIONS.contains(item.getPermission())) {
+                result.add(new ProcessNodeFieldPermissionDO()
+                        .setNodeId(nodeId)
+                        .setFieldKey(item.getFieldKey())
+                        .setPermission(item.getPermission()));
+            }
+        }
+        return result;
+    }
+
+    private void handleGatewayFlow(Process process,
+                                   DesignerEdge edge,
+                                   SequenceFlow sequenceFlow,
+                                   Map<String, Object> data,
+                                   List<ProcessGatewayConditionVO> gatewayConditions,
+                                   boolean isExclusive) {
+        Boolean isDefault = asBoolean(data.get("isDefault"));
+        String conditionType = asString(data.get("conditionType"));
+        String nativeExpression = asString(data.get("nativeExpression"));
+
+        ProcessGatewayConditionVO condition = new ProcessGatewayConditionVO()
+                .setSequenceFlowId(edge.getId())
+                .setSourceNodeId(edge.getSource())
+                .setTargetNodeId(edge.getTarget());
+
+        if (Boolean.TRUE.equals(isDefault)) {
+            condition.setIsDefault(true);
+            FlowElement sourceElement = process.getFlowElement(edge.getSource());
+            if (isExclusive && sourceElement instanceof ExclusiveGateway gateway) {
+                gateway.setDefaultFlow(edge.getId());
+            } else if (!isExclusive && sourceElement instanceof InclusiveGateway gateway) {
+                gateway.setDefaultFlow(edge.getId());
+            }
+        } else {
+            condition.setIsDefault(false);
+            if (ProcessConstants.CONDITION_TYPE_NATIVE.equals(conditionType)) {
+                condition.setConditionType(ProcessConstants.CONDITION_TYPE_NATIVE)
+                        .setNativeExpression(nativeExpression);
+                sequenceFlow.setConditionExpression(nativeExpression);
+            } else {
+                condition.setConditionType(ProcessConstants.CONDITION_TYPE_CUSTOM);
+                sequenceFlow.setConditionExpression(
+                        "${gatewayConditionEvaluator.evaluate(execution, '" + edge.getSource() + "', '" + edge.getId() + "')}");
+                Object rawRuleTree = data.get("ruleTree");
+                if (rawRuleTree != null) {
+                    List<ProcessGatewayConditionNodeVO> ruleTree = ProcessJsonCodec.MAPPER.convertValue(
+                            rawRuleTree, new TypeReference<>() {
+                            });
+                    condition.setRuleTree(ruleTree);
+                }
+            }
+        }
+        gatewayConditions.add(condition);
+    }
+
+    private void setUserTaskExtensionElements(UserTask userTask, Map<String, Object> data) {
+        addExtensionIfPresent(userTask, APPROVAL_TYPE.getCode(), asString(data.get(APPROVAL_TYPE.getCode())), APPROVAL_TYPE.getDescription());
+        addExtensionIfPresent(userTask, AUTO_APPROVE_IF_SELF.getCode(), asString(data.get(AUTO_APPROVE_IF_SELF.getCode())), AUTO_APPROVE_IF_SELF.getDescription());
+        addExtensionIfPresent(userTask, CANDIDATE_USERS.getCode(), asString(data.get(CANDIDATE_USERS.getCode())), CANDIDATE_USERS.getDescription());
+        addExtensionIfPresent(userTask, CANDIDATE_ROLES.getCode(), asString(data.get(CANDIDATE_ROLES.getCode())), CANDIDATE_ROLES.getDescription());
+        addExtensionIfPresent(userTask, CANDIDATE_GROUPS.getCode(), asString(data.get(CANDIDATE_GROUPS.getCode())), CANDIDATE_GROUPS.getDescription());
+        addExtensionIfPresent(userTask, CANDIDATE_DEPTS.getCode(), asString(data.get(CANDIDATE_DEPTS.getCode())), CANDIDATE_DEPTS.getDescription());
+        addExtensionIfPresent(userTask, PASS_RATE.getCode(), asString(data.get(PASS_RATE.getCode())), PASS_RATE.getDescription());
+        addExtensionIfPresent(userTask, RANDOM_COUNT.getCode(), asString(data.get(RANDOM_COUNT.getCode())), RANDOM_COUNT.getDescription());
+        addExtensionIfPresent(userTask, ACTION_BUTTONS.getCode(), asString(data.get(ACTION_BUTTONS.getCode())), ACTION_BUTTONS.getDescription());
+
+        String backType = asString(data.get(BACK_TYPE.getCode()));
+        addExtensionIfPresent(userTask, BACK_TYPE.getCode(), backType, BACK_TYPE.getDescription());
+        addExtensionIfPresent(userTask, BACK_NODE_ID.getCode(), asString(data.get(BACK_NODE_ID.getCode())), BACK_NODE_ID.getDescription());
+
+        String backAssigneePolicy = asString(data.get(BACK_ASSIGNEE_POLICY.getCode()));
+        if (StringUtils.hasText(backType) && !StringUtils.hasText(backAssigneePolicy)) {
+            backAssigneePolicy = BackAssigneePolicyEnum.AUTO.getCode();
+        }
+        addExtensionIfPresent(userTask, BACK_ASSIGNEE_POLICY.getCode(), backAssigneePolicy, BACK_ASSIGNEE_POLICY.getDescription());
+    }
+
+    private void setServiceTaskExtensionElements(ServiceTask serviceTask, Map<String, Object> data) {
+        String delegateExpression = asString(data.get(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION));
+        Boolean async = asBoolean(data.get(ProcessConstants.SERVICE_TASK_ASYNC));
+        if (StringUtils.hasText(delegateExpression)) {
+            serviceTask.setImplementationType(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION);
+            String expr = delegateExpression.startsWith("${") ? delegateExpression : "${" + delegateExpression + "}";
+            serviceTask.setImplementation(expr);
+        }
+        if (Boolean.TRUE.equals(async)) {
+            serviceTask.setAsynchronous(true);
+        }
+    }
+
+    private void addExtensionIfPresent(UserTask userTask, String name, String value, String desc) {
+        if (!StringUtils.hasText(value) || "null".equals(value)) {
+            return;
+        }
+        ExtensionElement element = new ExtensionElement();
+        element.setNamespacePrefix(ProcessConstants.FLOWABLE_PREFIX);
+        element.setNamespace(ProcessConstants.FLOWABLE_NAMESPACE);
+        element.setName(name);
+        element.setElementText(value);
+        element.addAttribute(new ExtensionAttribute("desc", desc));
+        userTask.addExtensionElement(element);
+    }
+
+    private String asString(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private Boolean asBoolean(Object value) {
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            return Boolean.parseBoolean(s.trim());
+        }
+        return null;
+    }
+
+}

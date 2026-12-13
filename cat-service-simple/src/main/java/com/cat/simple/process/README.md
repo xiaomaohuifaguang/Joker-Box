@@ -1,0 +1,53 @@
+# process 业务域（流程管理）
+
+基于 **Flowable 8.0.0** 的可视化流程设计、多版本发布、动态审批人解析、独立网关条件引擎与任务流转核心域。
+
+## 职责与架构分层
+
+- **路由前缀**：`/processDefinition`（12 个接口，定义设计/发布/停用/回滚/历史版本/发起配置）、`/processInstance`（10 个接口，草稿/同步发起/认领/通过/拒绝/驳回/多视角分页/轨迹详情）；OpenAPI 分组 **`12-流程管理`**。
+- **核心包结构**：
+  - `config/`：`FlowableEngineConfigurer`（仅 `flowable.process.enabled=true` 时生效，注册 Pre-parse 处理器与合并事件监听器）
+  - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`）、`BpmnValidator`（支持直接校验内存 `BpmnModel`）、`BpmnModelGetter`
+  - `engine/approval/`：`ApprovalContext`、`ApprovalUserTaskParseHandler`（10 种审批类型转译）、`CandidateResolver`（按用户/角色/机构展开候选人并收口 `CHOOSE*` 选人校验）
+  - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 可扩展变量取值层 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`）
+  - `engine/back/`：`BackEngine`（支持 `PREV`/`SPECIFIC`/`CHOOSE`、多实例与并行分支收敛退回、`AUTO`/`LAST_HANDLER`/`REASSIGN` 策略且保护 `CLAIM`/`RANDOM` 语义）
+  - `engine/guard/`：`ProcessGuard`（凭 `taskId` 反查并绑定活跃实例，杜绝跨实例越权）
+  - `engine/recorder/`：`HandleInfoRecorder`（单一写入入口 + Jackson `extra` 序列化）
+  - `engine/hook/`：`ProcessLifecycleHook` + `ProcessHookContext` 生命周期扩展点
+  - `engine/listener/`：`ApprovalTaskCreateListener`（`autoApproveIfSelf` 事务提交后独立事务自动通过）、`NodeRoundEventListener`、`ProcessInstanceEndListener`
+  - `engine/ProcessActionExecutor`：无状态事务编排器，统一执行发起/认领/通过/自动通过/拒绝/驳回
+
+## 数据表映射（零 DDL 兼容 `joker-box-dev`）
+
+| 表名 | 实体 | 说明 |
+|---|---|---|
+| `cat_process_definition` | `ProcessDefinitionDO` | 流程定义主表（含逻辑删除 `deleted`） |
+| `cat_process_definition_bytearray` | `ProcessDefinitionBytearrayDO` | 版本隔离的 BPMN XML 与画布 `raw_data` 快照 |
+| `cat_process_definition_form` | `ProcessDefinitionFormDO` | 流程定义与动态表单绑定（`GLOBAL` / `NODE`） |
+| `cat_process_node_field_permission` | `ProcessNodeFieldPermissionDO` | 节点级表单字段权限（`VISIBLE`/`READONLY`/`HIDDEN`/`REQUIRED`） |
+| `cat_process_gateway_condition` | `ProcessGatewayConditionDO` | 排他/包容网关连线条件（`NATIVE` / `CUSTOM` / 默认走向） |
+| `cat_process_gateway_condition_node` | `ProcessGatewayConditionNodeDO` | `CUSTOM` 模式嵌套规则树节点（纯 Jackson 动态值 TypeHandler） |
+| `cat_process_instance` | `ProcessInstanceDO` | 流程实例业务主表（含逻辑删除 `deleted`） |
+| `cat_process_instance_form` | `ProcessInstanceFormDO` | 流程实例与动态表单实例关联表 |
+| `cat_process_handle_info` | `ProcessHandleInfoDO` | 流程处理历史记录表（含节点轮次 `round` 与 JSON `extra`） |
+
+> 此外，多视角待办/待认领分页与引擎运行态读写 Flowable 既有 `ACT_*` 表；`application-dev.yaml` 显式关闭 `flowable.database-schema-update=false` 与 `flowable.check-process-definitions=false`，严禁任何 DDL 变更。
+
+## 缓存 Key 与配置项
+
+- **Redis Key**：`process:code:seq:{yyyyMMdd}`（`ProcessConstants.PROCESS_CODE_SEQ`，TTL **48 小时**，单号格式 `JB-yyyyMMdd-0001`）。
+- **Flowable 配置**（[application-dev.yaml](../../../../../../resources/config/application-dev.yaml) / [application-test.yaml](../../../../../../../test/resources/config/application-test.yaml)）：
+  - 开发环境：`flowable.database-schema-update: false`、`check-process-definitions: false`、`history-level: audit`、`async-executor-activate: true`。
+  - 离线测试环境：`flowable.process.enabled: false`、`async-executor-activate: false`。
+
+## 跨域边界与核心约束
+
+1. **严格域间解耦**：
+   - 动态表单全部经由 `DynamicFormService` 读写与校验，严禁直连 `form` 域 Mapper；
+   - 用户昵称与候选人展开全部经由 `UserService`（`selectorInitByIds` / `listUsersByRoleIds` / `listUsersByOrgIds`），严禁 `INNER JOIN cat_user` 或直连 `UserMapper`。
+2. **操作类入参统一规范**：
+   - 运行态任务操作抽象基类 `ProcessTaskActionDTO(taskId, remark)`，所有动作各自定义独立具名子类（`ProcessTaskClaimDTO` / `ProcessTaskRejectDTO` / `ProcessTaskPassDTO` / `ProcessTaskBackDTO`），Controller 严禁裸用基类；
+   - 任务操作不再接收冗余的 `processInstanceId`，统一由服务端凭 `taskId` 校验权限并反查绑定所属实例。
+3. **鉴权红线**：
+   - `GET /processInstance/info` 仅允许发起人、当前待办/候选人、历史参与人或管理员访问，其余一律返回 403；
+   - 多视角分页 `type="4"`（我已办的）严格按当前用户 `handle_user` 过滤并按最后办结时间倒序。

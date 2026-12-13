@@ -12,6 +12,13 @@ spring:
   #   redis:
   #     database: 14
 
+flowable:
+  process:
+    enabled: false
+  database-schema-update: false
+  check-process-definitions: false
+  async-executor-activate: false
+
 cat:
   opensearch:
     enabled: false

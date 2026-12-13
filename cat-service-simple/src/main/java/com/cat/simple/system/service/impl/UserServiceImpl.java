@@ -240,6 +240,22 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    public List<UserSelectorVO> listUsersByRoleIds(List<Integer> roleIds) {
+        if (CollectionUtils.isEmpty(roleIds)) {
+            return Collections.emptyList();
+        }
+        return userMapper.selectUsersByRoleIds(roleIds);
+    }
+
+    @Override
+    public List<UserSelectorVO> listUsersByOrgIds(List<Integer> orgIds) {
+        if (CollectionUtils.isEmpty(orgIds)) {
+            return Collections.emptyList();
+        }
+        return userMapper.selectUsersByOrgIds(orgIds);
+    }
+
+    @Override
     public UserDO getByUsername(String username) {
         if (!StringUtils.hasText(username)) {
             return null;

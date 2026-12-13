@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.i18n.LocaleContext;
@@ -61,7 +62,10 @@ public class ThreadPoolConfig {
 
     private static final TaskDecorator CONTEXT_COPYING_DECORATOR = new ContextCopyingTaskDecorator();
 
-    @Bean(name = COMMON_EXECUTOR)
+    /**
+     * 通用异步线程池（同时注册 Spring Boot 默认别名 {@code applicationTaskExecutor}，供 Flowable 等生态组件按名注入）
+     */
+    @Bean(name = {COMMON_EXECUTOR, TaskExecutionAutoConfiguration.APPLICATION_TASK_EXECUTOR_BEAN_NAME})
     public ThreadPoolTaskExecutor commonTaskExecutor() {
         return buildExecutor(8, 8, 200, "async-", new LoggingCallerRunsPolicy(COMMON_EXECUTOR), 10);
     }

@@ -1,0 +1,81 @@
+package com.cat.simple.process.service;
+
+import com.cat.common.model.SelectOption;
+import com.cat.common.model.page.PageResult;
+import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionUpdateDTO;
+import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
+import com.cat.simple.process.model.vo.ProcessDefinitionVO;
+import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
+import com.cat.simple.process.model.vo.ProcessStartInfoVO;
+
+import java.util.List;
+
+/**
+ * 流程定义管理服务接口
+ */
+public interface ProcessDefinitionService {
+
+    /**
+     * 新增流程定义草稿（生成唯一 processKey，编译画布、校验网关条件并保存 DRAFT 快照）
+     */
+    ProcessDefinitionDetailVO add(ProcessDefinitionCreateDTO dto);
+
+    /**
+     * 更新草稿态或停用态流程定义（覆写 DRAFT 快照、表单绑定、字段权限与网关条件）
+     */
+    ProcessDefinitionDetailVO save(ProcessDefinitionUpdateDTO dto);
+
+    /**
+     * 部署发布流程定义（BPMN 拓扑 + 网关条件 + 表单版本全量校验，生成新数字版本快照并清理 DRAFT）
+     */
+    ProcessDefinitionDetailVO deploy(Integer id);
+
+    /**
+     * 删除从未发布过的草稿流程定义（级联清理 DRAFT 快照与派生配置）
+     */
+    void remove(Integer id);
+
+    /**
+     * 停用已发布流程定义（将当前发布版本回拷为 DRAFT 供继续编辑）
+     */
+    void stop(Integer id);
+
+    /**
+     * 回滚流程定义到指定历史版本（覆盖 DRAFT 并将定义状态重置为草稿）
+     */
+    ProcessDefinitionDetailVO rollback(ProcessDefinitionRollbackDTO dto);
+
+    /**
+     * 查询流程定义详情（不传 version 时：已发布默认读当前版本，草稿/停用读 DRAFT）
+     */
+    ProcessDefinitionDetailVO info(Integer id, String version);
+
+    /**
+     * 分页查询流程定义列表（批量回填创建人昵称与 deletable 标记）
+     */
+    PageResult<ProcessDefinitionVO> queryPage(ProcessDefinitionQueryDTO query);
+
+    /**
+     * 查询已发布可发起的流程定义列表
+     */
+    List<ProcessDefinitionVO> deployList(String processCategory);
+
+    /**
+     * 查询流程定义历史发布版本摘要列表（按版本号数字降序，不含大体积 XML/画布）
+     */
+    List<ProcessDefinitionVersionVO> versionList(Integer id);
+
+    /**
+     * 获取流程发起页渲染信息（起始节点表单结构 + 下一跳候选审批人列表）
+     */
+    ProcessStartInfoVO startInfo(Integer id, String version);
+
+    /**
+     * 查询可选的 ServiceTask 委托表达式列表
+     */
+    List<SelectOption> delegateExpressions();
+
+}

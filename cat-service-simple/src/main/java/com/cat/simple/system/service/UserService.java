@@ -78,6 +78,16 @@ public interface UserService {
     List<UserSelectorVO> selectorInitByIds(List<Integer> ids);
 
     /**
+     * 按角色 ID 集合批量查询未删除用户（内部跨域协作边界，roleIds 为空时返回空列表）
+     */
+    List<UserSelectorVO> listUsersByRoleIds(List<Integer> roleIds);
+
+    /**
+     * 按机构 ID 集合批量查询未删除用户（内部跨域协作边界，orgIds 为空时返回空列表）
+     */
+    List<UserSelectorVO> listUsersByOrgIds(List<Integer> orgIds);
+
+    /**
      * 按用户名查询用户实体（内部/auth 模块使用）
      */
     UserDO getByUsername(String username);

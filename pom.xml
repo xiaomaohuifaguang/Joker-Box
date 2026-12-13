@@ -33,6 +33,7 @@
         <opensearch.version>3.11.0</opensearch.version>
         <rocketmq-spring.version>2.3.6</rocketmq-spring.version>
         <shedlock-spring.version>7.8.0</shedlock-spring.version>
+        <flowable.version>8.0.0</flowable.version>
         <langchain4j.version>1.24.0</langchain4j.version>
         <knife4j.version>5.9.2</knife4j.version>
         <mapstruct.version>1.6.3</mapstruct.version>
@@ -152,6 +153,12 @@
                 <groupId>net.javacrumbs.shedlock</groupId>
                 <artifactId>shedlock-provider-redis-spring</artifactId>
                 <version>${shedlock-spring.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.flowable</groupId>
+                <artifactId>flowable-spring-boot-starter-process</artifactId>
+                <version>${flowable.version}</version>
             </dependency>
 
             <dependency>

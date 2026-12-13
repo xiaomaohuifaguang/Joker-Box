@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.process.mapper.ProcessHandleInfoMapper">
+
+    <select id="selectByProcessInstanceId" resultType="com.cat.simple.process.model.entity.ProcessHandleInfoDO">
+        SELECT
+            id,
+            process_instance_id,
+            task_id,
+            task_name,
+            handle_user,
+            handle_type,
+            remark,
+            handle_time,
+            round,
+            task_definition_key,
+            extra
+        FROM cat_process_handle_info
+        WHERE process_instance_id = #{processInstanceId}
+        ORDER BY handle_time ASC, id ASC
+    </select>
+
+    <select id="selectMaxRound" resultType="java.lang.Integer">
+        SELECT MAX(round)
+        FROM cat_process_handle_info
+        WHERE process_instance_id = #{processInstanceId}
+          AND task_definition_key = #{taskDefinitionKey}
+    </select>
+
+    <select id="selectLatestHandleTime" resultType="java.time.LocalDateTime">
+        SELECT MAX(handle_time)
+        FROM cat_process_handle_info
+        WHERE process_instance_id = #{processInstanceId}
+          AND task_definition_key = #{taskDefinitionKey}
+          AND round = #{round}
+    </select>
+
+</mapper>

@@ -35,6 +35,36 @@
         ORDER BY cu.id ASC
     </select>
 
+    <select id="selectUsersByRoleIds" resultType="com.cat.simple.system.model.vo.UserSelectorVO">
+        SELECT DISTINCT
+            cu.id,
+            cu.username,
+            cu.nickname
+        FROM cat_user cu
+        INNER JOIN cat_user_role cur ON cu.id = cur.user_id
+        WHERE cu.deleted = '0'
+          AND cur.role_id IN
+        <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
+            #{roleId}
+        </foreach>
+        ORDER BY cu.id ASC
+    </select>
+
+    <select id="selectUsersByOrgIds" resultType="com.cat.simple.system.model.vo.UserSelectorVO">
+        SELECT DISTINCT
+            cu.id,
+            cu.username,
+            cu.nickname
+        FROM cat_user cu
+        INNER JOIN cat_org_user cou ON cu.id = cou.user_id
+        WHERE cu.deleted = '0'
+          AND cou.org_id IN
+        <foreach collection="orgIds" item="orgId" open="(" separator="," close=")">
+            #{orgId}
+        </foreach>
+        ORDER BY cu.id ASC
+    </select>
+
     <insert id="insertUserAndRole">
         INSERT INTO cat_user_role
         SELECT
