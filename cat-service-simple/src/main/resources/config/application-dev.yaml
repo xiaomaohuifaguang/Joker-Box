@@ -217,4 +217,8 @@ springdoc:
       display-name: 10-代码生成
       packages-to-scan:
         - com.cat.simple.rapiddev
+    - group: form
+      display-name: 11-动态表单
+      packages-to-scan:
+        - com.cat.simple.form
     # 后续每迁一个业务域，按同样格式加一组即可：

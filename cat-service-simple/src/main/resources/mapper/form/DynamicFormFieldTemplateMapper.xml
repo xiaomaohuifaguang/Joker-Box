@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.form.mapper.DynamicFormFieldTemplateMapper">
+
+    <select id="selectFieldTemplatePage" resultType="com.cat.simple.form.model.entity.DynamicFormFieldTemplateDO">
+        SELECT
+            id,
+            title,
+            description,
+            field_template
+        FROM cat_dynamic_form_field_template
+        <where>
+            <if test="query != null and query.search != null and query.search != ''">
+                AND (
+                    title LIKE CONCAT('%', #{query.search}, '%')
+                    OR description LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY id DESC
+    </select>
+
+</mapper>

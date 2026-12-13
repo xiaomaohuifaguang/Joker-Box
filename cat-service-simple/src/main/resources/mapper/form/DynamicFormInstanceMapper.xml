@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.form.mapper.DynamicFormInstanceMapper">
+
+    <resultMap id="DynamicFormInstanceDetailMap"
+               type="com.cat.simple.form.model.entity.DynamicFormInstanceDetail"
+               autoMapping="true">
+        <result column="form_data" property="formData"
+                typeHandler="com.cat.simple.form.mapper.handler.FormDataMapTypeHandler"/>
+    </resultMap>
+
+    <resultMap id="DynamicFormFieldInstanceMap"
+               type="com.cat.simple.form.model.vo.DynamicFormFieldVO"
+               autoMapping="true">
+        <result column="default_value" property="defaultValue"
+                typeHandler="com.cat.simple.form.mapper.handler.DynamicValueTypeHandler"/>
+        <result column="options" property="options"
+                typeHandler="com.cat.simple.form.mapper.handler.FormOptionListTypeHandler"/>
+        <result column="option_source" property="optionSource"
+                typeHandler="com.cat.simple.form.mapper.handler.FormOptionSourceTypeHandler"/>
+        <result column="columns" property="columns"
+                typeHandler="com.cat.simple.form.mapper.handler.FormTableColumnListTypeHandler"/>
+        <result column="props" property="props"
+                typeHandler="com.cat.simple.form.mapper.handler.JsonValueTypeHandler"/>
+        <result column="value" property="value"
+                typeHandler="com.cat.simple.form.mapper.handler.DynamicValueTypeHandler"/>
+    </resultMap>
+
+    <select id="selectInstancePage" resultMap="DynamicFormInstanceDetailMap">
+        SELECT
+            cdfi.id,
+            cdfi.form_id,
+            cdf.name AS form_name,
+            cdfi.version,
+            cdfi.create_by,
+            cdfi.create_time,
+            cdfi.update_time,
+            cdfi.form_data
+        FROM cat_dynamic_form_instance cdfi
+        LEFT JOIN cat_dynamic_form cdf ON cdfi.form_id = cdf.id
+        <where>
+            AND cdfi.deleted = '0'
+            <if test="query != null and query.search != null and query.search != ''">
+                AND (
+                    cdf.name LIKE CONCAT('%', #{query.search}, '%')
+                    OR cdfi.form_id LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY cdfi.create_time DESC
+    </select>
+
+    <select id="selectFieldInstances" resultMap="DynamicFormFieldInstanceMap">
+        SELECT
+            cdff.id,
+            cdff.field_id,
+            cdff.group_id,
+            cdff.title,
+            cdff.type,
+            cdff.required,
+            cdff.default_value,
+            cdff.placeholder,
+            cdff.options,
+            cdff.option_source,
+            cdff.min_length,
+            cdff.max_length,
+            cdff.min,
+            cdff.max,
+            cdff.pattern,
+            cdff.pattern_tips,
+            cdff.span,
+            cdff.sort,
+            cdff.columns,
+            cdff.props,
+            cdff.visible,
+            cdffi.val AS value
+        FROM cat_dynamic_form_instance cdfi
+        INNER JOIN cat_dynamic_form_field cdff
+            ON cdfi.form_id = cdff.form_id AND cdfi.version = cdff.version AND cdff.deleted = '0'
+        INNER JOIN cat_dynamic_form_field_instance cdffi
+            ON cdff.id = cdffi.form_field_id AND cdfi.id = cdffi.form_instance_id AND cdffi.deleted = '0'
+        WHERE cdfi.id = #{formInstanceId}
+          AND cdfi.deleted = '0'
+        ORDER BY cdff.sort ASC
+    </select>
+
+</mapper>

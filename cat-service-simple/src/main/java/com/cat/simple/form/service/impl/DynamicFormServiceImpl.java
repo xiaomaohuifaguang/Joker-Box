@@ -1,0 +1,887 @@
+package com.cat.simple.form.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.PageResult;
+import com.cat.common.model.response.HttpResultStatus;
+import com.cat.common.mybatis.util.PageUtils;
+import com.cat.common.security.model.LoginUser;
+import com.cat.common.security.util.SecurityUtils;
+import com.cat.simple.form.constant.FormConstants;
+import com.cat.simple.form.mapper.DynamicFormFieldGroupMapper;
+import com.cat.simple.form.mapper.DynamicFormFieldInstanceMapper;
+import com.cat.simple.form.mapper.DynamicFormFieldMapper;
+import com.cat.simple.form.mapper.DynamicFormInstanceMapper;
+import com.cat.simple.form.mapper.DynamicFormLinkageNodeMapper;
+import com.cat.simple.form.mapper.DynamicFormLinkageRuleMapper;
+import com.cat.simple.form.mapper.DynamicFormMapper;
+import com.cat.simple.form.mapper.DynamicFormPublishHistoryMapper;
+import com.cat.simple.form.model.convert.DynamicFormConvert;
+import com.cat.simple.form.model.dto.DynamicFormCreateDTO;
+import com.cat.simple.form.model.dto.DynamicFormFieldDTO;
+import com.cat.simple.form.model.dto.DynamicFormFieldGroupDTO;
+import com.cat.simple.form.model.dto.DynamicFormLinkageNodeDTO;
+import com.cat.simple.form.model.dto.DynamicFormLinkageRuleDTO;
+import com.cat.simple.form.model.dto.DynamicFormQueryDTO;
+import com.cat.simple.form.model.dto.DynamicFormUpdateDTO;
+import com.cat.simple.form.model.dto.FormDataSubmitDTO;
+import com.cat.simple.form.model.entity.DynamicFormDO;
+import com.cat.simple.form.model.entity.DynamicFormFieldDO;
+import com.cat.simple.form.model.entity.DynamicFormFieldGroupDO;
+import com.cat.simple.form.model.entity.DynamicFormFieldInstanceDO;
+import com.cat.simple.form.model.entity.DynamicFormInstanceDO;
+import com.cat.simple.form.model.entity.DynamicFormInstanceDetail;
+import com.cat.simple.form.model.entity.DynamicFormLinkageNodeDO;
+import com.cat.simple.form.model.entity.DynamicFormLinkageRuleDO;
+import com.cat.simple.form.model.entity.DynamicFormPublishHistoryDO;
+import com.cat.simple.form.model.vo.DynamicFormFieldGroupVO;
+import com.cat.simple.form.model.vo.DynamicFormFieldVO;
+import com.cat.simple.form.model.vo.DynamicFormInstanceVO;
+import com.cat.simple.form.model.vo.DynamicFormLinkageNodeVO;
+import com.cat.simple.form.model.vo.DynamicFormLinkageRuleVO;
+import com.cat.simple.form.model.vo.DynamicFormPublishedVersionVO;
+import com.cat.simple.form.model.vo.DynamicFormVO;
+import com.cat.simple.form.service.DynamicFormService;
+import com.cat.simple.form.support.FormDataValidator;
+import com.cat.simple.form.support.FormSchemaValidator;
+import com.cat.simple.system.model.vo.UserSelectorVO;
+import com.cat.simple.system.service.UserService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * 动态表单与表单实例核心业务实现
+ */
+@Service
+@RequiredArgsConstructor
+public class DynamicFormServiceImpl implements DynamicFormService {
+
+    private final DynamicFormMapper dynamicFormMapper;
+    private final DynamicFormFieldGroupMapper dynamicFormFieldGroupMapper;
+    private final DynamicFormFieldMapper dynamicFormFieldMapper;
+    private final DynamicFormLinkageRuleMapper dynamicFormLinkageRuleMapper;
+    private final DynamicFormLinkageNodeMapper dynamicFormLinkageNodeMapper;
+    private final DynamicFormPublishHistoryMapper dynamicFormPublishHistoryMapper;
+    private final DynamicFormInstanceMapper dynamicFormInstanceMapper;
+    private final DynamicFormFieldInstanceMapper dynamicFormFieldInstanceMapper;
+    private final UserService userService;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String add(DynamicFormCreateDTO dto) {
+        String userId = currentUserId();
+        LocalDateTime now = LocalDateTime.now();
+
+        validateDraftDtoFields(dto.getGroups(), dto.getFields());
+
+        DynamicFormDO form = new DynamicFormDO()
+                .setName(dto.getName().trim())
+                .setDescription(dto.getDescription())
+                .setVersion(FormConstants.VERSION_DRAFT)
+                .setStatus(FormConstants.STATUS_DRAFT)
+                .setDeleted(FormConstants.DELETED_FALSE)
+                .setCreateBy(userId)
+                .setCreateTime(now)
+                .setUpdateTime(now);
+        dynamicFormMapper.insert(form);
+
+        persistSchemaSnapshot(form.getId(), FormConstants.VERSION_DRAFT,
+                dto.getGroups(), dto.getFields(), dto.getLinkageRules(), userId, now);
+        return form.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(String id) {
+        DynamicFormDO existing = requireForm(id);
+        if (!FormConstants.STATUS_DRAFT.equals(existing.getStatus())) {
+            throw new BaseBusinessException("仅草稿态表单允许删除");
+        }
+        requireOwnerOrAdmin(existing.getCreateBy(), "仅创建人或管理员可删除该表单");
+
+        deleteAllSchemaSnapshots(existing.getId(), null);
+        dynamicFormMapper.deleteById(existing.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void update(DynamicFormUpdateDTO dto) {
+        DynamicFormDO existing = requireForm(dto.getId());
+        if (!FormConstants.STATUS_DRAFT.equals(existing.getStatus())
+                && !FormConstants.STATUS_STOPPED.equals(existing.getStatus())) {
+            throw new BaseBusinessException("已发布表单不可直接编辑，请先停用");
+        }
+        requireOwnerOrAdmin(existing.getCreateBy(), "仅创建人或管理员可修改该表单");
+        validateDraftDtoFields(dto.getGroups(), dto.getFields());
+
+        LocalDateTime now = LocalDateTime.now();
+        deleteAllSchemaSnapshots(existing.getId(), FormConstants.VERSION_DRAFT);
+
+        existing.setName(dto.getName().trim())
+                .setDescription(dto.getDescription())
+                .setUpdateTime(now);
+        dynamicFormMapper.updateById(existing);
+
+        persistSchemaSnapshot(existing.getId(), FormConstants.VERSION_DRAFT,
+                dto.getGroups(), dto.getFields(), dto.getLinkageRules(), existing.getCreateBy(), now);
+    }
+
+    @Override
+    public DynamicFormVO info(String id, String version) {
+        DynamicFormDO form = requireForm(id);
+        String targetVersion;
+        if (FormConstants.STATUS_PUBLISHED.equals(form.getStatus())) {
+            targetVersion = StringUtils.hasText(version) ? version.trim() : form.getVersion();
+        } else if (FormConstants.STATUS_STOPPED.equals(form.getStatus())) {
+            targetVersion = StringUtils.hasText(version) ? version.trim() : FormConstants.VERSION_DRAFT;
+        } else {
+            targetVersion = FormConstants.VERSION_DRAFT;
+        }
+        return assembleFormVO(form, targetVersion, null);
+    }
+
+    @Override
+    public PageResult<DynamicFormVO> queryPage(DynamicFormQueryDTO query) {
+        IPage<DynamicFormDO> page = dynamicFormMapper.selectFormPage(PageUtils.toPage(query), query);
+        PageResult<DynamicFormVO> result = PageUtils.toPageResult(page, DynamicFormConvert.INSTANCE::toFormVO);
+        fillCreateByNames(result.getRecords());
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String deploy(String formId) {
+        DynamicFormDO form = requireForm(formId);
+        if (!FormConstants.STATUS_DRAFT.equals(form.getStatus())
+                && !FormConstants.STATUS_STOPPED.equals(form.getStatus())) {
+            throw new BaseBusinessException("仅草稿态或已停用表单允许发布");
+        }
+        requireOwnerOrAdmin(form.getCreateBy(), "仅创建人或管理员可发布该表单");
+
+        DynamicFormVO draftForm = assembleFormVO(form, FormConstants.VERSION_DRAFT, null);
+        FormSchemaValidator.validateBeforeDeploy(draftForm);
+
+        int nextVersionNum = 1;
+        if (StringUtils.hasText(form.getVersion()) && !FormConstants.VERSION_DRAFT.equals(form.getVersion())) {
+            nextVersionNum = parseVersionNumber(form.getVersion()) + 1;
+        }
+        String newVersion = String.valueOf(nextVersionNum);
+        String operatorId = currentUserId();
+        LocalDateTime now = LocalDateTime.now();
+
+        copySnapshot(formId, FormConstants.VERSION_DRAFT, newVersion, operatorId, now);
+        deleteAllSchemaSnapshots(formId, FormConstants.VERSION_DRAFT);
+
+        form.setVersion(newVersion)
+                .setStatus(FormConstants.STATUS_PUBLISHED)
+                .setUpdateTime(now);
+        dynamicFormMapper.updateById(form);
+
+        dynamicFormPublishHistoryMapper.insert(new DynamicFormPublishHistoryDO()
+                .setFormId(formId)
+                .setVersion(newVersion)
+                .setCreateBy(operatorId)
+                .setCreateTime(now));
+        return newVersion;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void stop(String formId) {
+        DynamicFormDO form = requireForm(formId);
+        if (!FormConstants.STATUS_PUBLISHED.equals(form.getStatus())) {
+            throw new BaseBusinessException("仅已发布表单允许停用");
+        }
+        requireOwnerOrAdmin(form.getCreateBy(), "仅创建人或管理员可停用该表单");
+
+        String latestVersion = form.getVersion();
+        String operatorId = currentUserId();
+        LocalDateTime now = LocalDateTime.now();
+
+        deleteAllSchemaSnapshots(formId, FormConstants.VERSION_DRAFT);
+        if (StringUtils.hasText(latestVersion) && !FormConstants.VERSION_DRAFT.equals(latestVersion)) {
+            copySnapshot(formId, latestVersion, FormConstants.VERSION_DRAFT, operatorId, now);
+        }
+
+        form.setStatus(FormConstants.STATUS_STOPPED)
+                .setUpdateTime(now);
+        dynamicFormMapper.updateById(form);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String submit(FormDataSubmitDTO dto) {
+        if (dto == null || !StringUtils.hasText(dto.getFormId())) {
+            throw new BaseBusinessException("表单 ID 不能为空");
+        }
+        String version = resolvePublishedVersion(dto.getFormId(), dto.getVersion());
+        List<DynamicFormFieldDO> fields = loadFieldDOs(dto.getFormId(), version);
+        if (CollectionUtils.isEmpty(fields)) {
+            throw new BaseBusinessException("表单模板为空，无法提交: " + dto.getFormId());
+        }
+
+        Map<String, Object> submittedData = dto.getData() == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(dto.getData());
+        List<DynamicFormLinkageRuleVO> rules = loadLinkageRules(dto.getFormId(), version);
+        FormDataValidator.validate(fields, submittedData, rules);
+
+        String userId = currentUserId();
+        LocalDateTime now = LocalDateTime.now();
+
+        DynamicFormInstanceDO instance = StringUtils.hasText(dto.getFormInstanceId())
+                ? dynamicFormInstanceMapper.selectById(dto.getFormInstanceId())
+                : null;
+        if (instance == null) {
+            instance = new DynamicFormInstanceDO()
+                    .setFormId(dto.getFormId())
+                    .setVersion(version)
+                    .setCreateBy(userId)
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            instance.mergeFormData(submittedData);
+            dynamicFormInstanceMapper.insert(instance);
+        } else {
+            instance.setUpdateTime(now);
+            instance.mergeFormData(submittedData);
+            dynamicFormInstanceMapper.updateById(instance);
+        }
+
+        syncFieldInstances(instance.getId(), version, fields, submittedData, true, userId, now);
+        return instance.getId();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String saveFormData(FormDataSubmitDTO dto, String userId) {
+        if (dto == null) {
+            throw new BaseBusinessException("表单提交数据不能为空");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        Map<String, Object> incomingData = dto.getData() == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(dto.getData());
+
+        DynamicFormInstanceDO instance;
+        String version;
+        List<DynamicFormFieldDO> fields;
+        if (StringUtils.hasText(dto.getFormInstanceId())) {
+            instance = dynamicFormInstanceMapper.selectById(dto.getFormInstanceId());
+            if (instance == null) {
+                throw new BaseBusinessException("表单实例不存在");
+            }
+            version = resolvePublishedVersion(instance.getFormId(), instance.getVersion());
+            fields = loadFieldDOs(instance.getFormId(), version);
+            trimUnknownKeys(fields, incomingData);
+            instance.setUpdateTime(now);
+            instance.mergeFormData(incomingData);
+            dynamicFormInstanceMapper.updateById(instance);
+        } else {
+            if (!StringUtils.hasText(dto.getFormId())) {
+                throw new BaseBusinessException("表单 ID 不能为空");
+            }
+            version = resolvePublishedVersion(dto.getFormId(), dto.getVersion());
+            fields = loadFieldDOs(dto.getFormId(), version);
+            trimUnknownKeys(fields, incomingData);
+            instance = new DynamicFormInstanceDO()
+                    .setFormId(dto.getFormId())
+                    .setVersion(version)
+                    .setCreateBy(userId)
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            instance.mergeFormData(incomingData);
+            dynamicFormInstanceMapper.insert(instance);
+        }
+
+        syncFieldInstances(instance.getId(), version, fields, incomingData, false, userId, now);
+        return instance.getId();
+    }
+
+    @Override
+    public List<DynamicFormPublishedVersionVO> publishedForms(String formId) {
+        List<DynamicFormDO> forms = dynamicFormMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormDO>()
+                        .eq(StringUtils.hasText(formId), DynamicFormDO::getId, formId)
+                        .orderByAsc(DynamicFormDO::getName));
+        if (CollectionUtils.isEmpty(forms)) {
+            return List.of();
+        }
+        List<String> formIds = forms.stream().map(DynamicFormDO::getId).toList();
+        List<DynamicFormPublishHistoryDO> allHistories = dynamicFormPublishHistoryMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormPublishHistoryDO>()
+                        .in(DynamicFormPublishHistoryDO::getFormId, formIds));
+        Map<String, List<DynamicFormPublishHistoryDO>> historyMap = allHistories.stream()
+                .collect(Collectors.groupingBy(DynamicFormPublishHistoryDO::getFormId));
+
+        List<DynamicFormPublishedVersionVO> result = new ArrayList<>();
+        for (DynamicFormDO form : forms) {
+            List<DynamicFormPublishHistoryDO> histories = historyMap.get(form.getId());
+            if (CollectionUtils.isEmpty(histories)) {
+                continue;
+            }
+            List<DynamicFormPublishHistoryDO> sorted = histories.stream()
+                    .sorted(Comparator.comparingInt((DynamicFormPublishHistoryDO h) -> parseVersionNumber(h.getVersion()))
+                            .reversed())
+                    .toList();
+            List<DynamicFormPublishedVersionVO.VersionItem> items = sorted.stream()
+                    .map(h -> new DynamicFormPublishedVersionVO.VersionItem(h.getVersion(), h.getCreateTime()))
+                    .toList();
+            result.add(new DynamicFormPublishedVersionVO()
+                    .setFormId(form.getId())
+                    .setFormName(form.getName())
+                    .setLatestVersion(sorted.getFirst().getVersion())
+                    .setVersions(items));
+        }
+        return result;
+    }
+
+    @Override
+    public PageResult<DynamicFormInstanceVO> queryPageInstance(DynamicFormQueryDTO query) {
+        IPage<DynamicFormInstanceDetail> page = dynamicFormInstanceMapper
+                .selectInstancePage(PageUtils.toPage(query), query);
+        return PageUtils.toPageResult(page, DynamicFormConvert.INSTANCE::toInstanceVO);
+    }
+
+    @Override
+    public DynamicFormVO infoInstance(String formInstanceId) {
+        if (!StringUtils.hasText(formInstanceId)) {
+            throw new BaseBusinessException("表单实例 ID 不能为空");
+        }
+        DynamicFormInstanceDO instance = dynamicFormInstanceMapper.selectById(formInstanceId);
+        if (instance == null) {
+            throw new BaseBusinessException("表单实例不存在");
+        }
+        DynamicFormDO form = requireForm(instance.getFormId());
+        Map<String, Object> dataMap = instance.getFormData() == null ? Map.of() : instance.getFormData();
+        return assembleFormVO(form, instance.getVersion(), dataMap)
+                .setVersion(instance.getVersion())
+                .setFormInstanceId(instance.getId());
+    }
+
+    @Override
+    public void assertPublishedVersionExists(String formId, String formVersion) {
+        if (!StringUtils.hasText(formId)) {
+            throw new BaseBusinessException("表单 ID 不能为空");
+        }
+        if (!StringUtils.hasText(formVersion)) {
+            throw new BaseBusinessException("表单版本不能为空");
+        }
+        if (FormConstants.VERSION_DRAFT.equals(formVersion)) {
+            throw new BaseBusinessException("禁止绑定 DRAFT 版本表单");
+        }
+        requireForm(formId);
+        boolean exists = dynamicFormPublishHistoryMapper.exists(
+                new LambdaQueryWrapper<DynamicFormPublishHistoryDO>()
+                        .eq(DynamicFormPublishHistoryDO::getFormId, formId)
+                        .eq(DynamicFormPublishHistoryDO::getVersion, formVersion));
+        if (!exists) {
+            throw new BaseBusinessException("绑定的表单版本不存在: " + formId + "@" + formVersion);
+        }
+    }
+
+    @Override
+    public List<DynamicFormFieldVO> listFieldsByVersion(String formId, String version) {
+        return loadFieldDOs(formId, version).stream()
+                .map(DynamicFormConvert.INSTANCE::toFieldVO)
+                .toList();
+    }
+
+    @Override
+    public List<DynamicFormFieldVO> listFieldInstances(String formInstanceId) {
+        if (!StringUtils.hasText(formInstanceId)) {
+            return List.of();
+        }
+        return dynamicFormInstanceMapper.selectFieldInstances(formInstanceId);
+    }
+
+    // ---------- private helpers ----------
+
+    private DynamicFormDO requireForm(String id) {
+        if (!StringUtils.hasText(id)) {
+            throw new BaseBusinessException("表单 ID 不能为空");
+        }
+        DynamicFormDO form = dynamicFormMapper.selectById(id);
+        if (form == null) {
+            throw new BaseBusinessException("动态表单不存在");
+        }
+        return form;
+    }
+
+    private String resolvePublishedVersion(String formId, String requestedVersion) {
+        DynamicFormDO form = requireForm(formId);
+        String version = StringUtils.hasText(requestedVersion) ? requestedVersion.trim() : form.getVersion();
+        if (FormConstants.VERSION_DRAFT.equals(version)) {
+            throw new BaseBusinessException("表单未发布，无法提交: " + formId);
+        }
+        boolean exists = dynamicFormPublishHistoryMapper.exists(
+                new LambdaQueryWrapper<DynamicFormPublishHistoryDO>()
+                        .eq(DynamicFormPublishHistoryDO::getFormId, form.getId())
+                        .eq(DynamicFormPublishHistoryDO::getVersion, version));
+        if (!exists) {
+            throw new BaseBusinessException("表单或版本不存在: " + formId + "@" + version);
+        }
+        return version;
+    }
+
+    private void validateDraftDtoFields(List<DynamicFormFieldGroupDTO> groups, List<DynamicFormFieldDTO> ungrouped) {
+        List<DynamicFormFieldVO> allFields = new ArrayList<>();
+        if (!CollectionUtils.isEmpty(groups)) {
+            for (DynamicFormFieldGroupDTO group : groups) {
+                if (!CollectionUtils.isEmpty(group.getFields())) {
+                    group.getFields().stream()
+                            .map(DynamicFormConvert.INSTANCE::toFieldVOFromDTO)
+                            .forEach(allFields::add);
+                }
+            }
+        }
+        if (!CollectionUtils.isEmpty(ungrouped)) {
+            ungrouped.stream()
+                    .map(DynamicFormConvert.INSTANCE::toFieldVOFromDTO)
+                    .forEach(allFields::add);
+        }
+        FormSchemaValidator.validateDraftFields(allFields);
+    }
+
+    private void persistSchemaSnapshot(String formId, String version,
+                                       List<DynamicFormFieldGroupDTO> groups,
+                                       List<DynamicFormFieldDTO> ungroupedFields,
+                                       List<DynamicFormLinkageRuleDTO> rules,
+                                       String createBy, LocalDateTime now) {
+        if (!CollectionUtils.isEmpty(groups)) {
+            for (int i = 0; i < groups.size(); i++) {
+                DynamicFormFieldGroupDTO groupDto = groups.get(i);
+                String groupId = newUuid32();
+                DynamicFormFieldGroupDO groupDO = DynamicFormConvert.INSTANCE.toGroupDO(groupDto)
+                        .setId(groupId)
+                        .setFormId(formId)
+                        .setVersion(version)
+                        .setDeleted(FormConstants.DELETED_FALSE)
+                        .setCreateBy(createBy)
+                        .setCreateTime(now)
+                        .setUpdateTime(now);
+                if (groupDO.getSort() == null) {
+                    groupDO.setSort(i);
+                }
+                dynamicFormFieldGroupMapper.insert(groupDO);
+                persistFields(formId, version, groupId, groupDto.getFields(), createBy, now);
+            }
+        }
+        persistFields(formId, version, null, ungroupedFields, createBy, now);
+        persistLinkageRules(formId, version, rules, createBy, now);
+    }
+
+    private void persistFields(String formId, String version, String groupId,
+                               List<DynamicFormFieldDTO> fieldDtos, String createBy, LocalDateTime now) {
+        if (CollectionUtils.isEmpty(fieldDtos)) {
+            return;
+        }
+        for (int i = 0; i < fieldDtos.size(); i++) {
+            DynamicFormFieldDO fieldDO = DynamicFormConvert.INSTANCE.toFieldDO(fieldDtos.get(i))
+                    .setFormId(formId)
+                    .setGroupId(groupId)
+                    .setVersion(version)
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateBy(createBy)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            if (fieldDO.getSort() == null) {
+                fieldDO.setSort(i);
+            }
+            if (fieldDO.getProps() == null) {
+                fieldDO.setProps(new HashMap<>());
+            }
+            dynamicFormFieldMapper.insert(fieldDO);
+        }
+    }
+
+    private void persistLinkageRules(String formId, String version, List<DynamicFormLinkageRuleDTO> rules,
+                                     String createBy, LocalDateTime now) {
+        if (CollectionUtils.isEmpty(rules)) {
+            return;
+        }
+        for (int i = 0; i < rules.size(); i++) {
+            DynamicFormLinkageRuleDTO ruleDto = rules.get(i);
+            DynamicFormLinkageRuleDO ruleDO = DynamicFormConvert.INSTANCE.toRuleDO(ruleDto)
+                    .setFormId(formId)
+                    .setVersion(version)
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateBy(createBy)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            if (ruleDO.getSortOrder() == null) {
+                ruleDO.setSortOrder(i);
+            }
+            if (ruleDO.getEnable() == null) {
+                ruleDO.setEnable(Boolean.TRUE);
+            }
+            dynamicFormLinkageRuleMapper.insert(ruleDO);
+            persistLinkageNodes(formId, version, ruleDO.getId(), null, ruleDto.getConditionTree(), createBy, now);
+        }
+    }
+
+    private void persistLinkageNodes(String formId, String version, String ruleId, String parentId,
+                                     List<DynamicFormLinkageNodeDTO> nodes, String createBy, LocalDateTime now) {
+        if (CollectionUtils.isEmpty(nodes)) {
+            return;
+        }
+        for (int i = 0; i < nodes.size(); i++) {
+            DynamicFormLinkageNodeDTO nodeDto = nodes.get(i);
+            DynamicFormLinkageNodeDO nodeDO = DynamicFormConvert.INSTANCE.toNodeDO(nodeDto)
+                    .setRuleId(ruleId)
+                    .setFormId(formId)
+                    .setVersion(version)
+                    .setParentId(parentId)
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateBy(createBy)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            if (nodeDO.getSortOrder() == null) {
+                nodeDO.setSortOrder(i);
+            }
+            dynamicFormLinkageNodeMapper.insert(nodeDO);
+            persistLinkageNodes(formId, version, ruleId, nodeDO.getId(), nodeDto.getChildren(), createBy, now);
+        }
+    }
+
+    private void deleteAllSchemaSnapshots(String formId, String version) {
+        dynamicFormFieldGroupMapper.deletePhysicsByFormIdAndVersion(formId, version);
+        dynamicFormFieldMapper.deletePhysicsByFormIdAndVersion(formId, version);
+        dynamicFormLinkageNodeMapper.deletePhysicsByFormIdAndVersion(formId, version);
+        dynamicFormLinkageRuleMapper.deletePhysicsByFormIdAndVersion(formId, version);
+    }
+
+    private void copySnapshot(String formId, String sourceVersion, String targetVersion,
+                              String operatorId, LocalDateTime now) {
+        // 1. 先整表复制字段（含 props 列）
+        dynamicFormFieldMapper.copyVersion(formId, sourceVersion, targetVersion);
+        // 2. 复制分组并重写目标版本字段的 group_id 映射
+        copyGroupVersion(formId, sourceVersion, targetVersion, operatorId, now);
+        // 3. 复制联动规则及树形节点（重写 rule_id / parent_id）
+        copyLinkageVersion(formId, sourceVersion, targetVersion, operatorId, now);
+    }
+
+    private void copyGroupVersion(String formId, String sourceVersion, String targetVersion,
+                                  String operatorId, LocalDateTime now) {
+        List<DynamicFormFieldGroupDO> oldGroups = dynamicFormFieldGroupMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormFieldGroupDO>()
+                        .eq(DynamicFormFieldGroupDO::getFormId, formId)
+                        .eq(DynamicFormFieldGroupDO::getVersion, sourceVersion)
+                        .orderByAsc(DynamicFormFieldGroupDO::getSort));
+        if (CollectionUtils.isEmpty(oldGroups)) {
+            return;
+        }
+        Map<String, String> groupIdMap = new LinkedHashMap<>();
+        for (DynamicFormFieldGroupDO oldGroup : oldGroups) {
+            String newId = newUuid32();
+            groupIdMap.put(oldGroup.getId(), newId);
+            DynamicFormFieldGroupDO copy = new DynamicFormFieldGroupDO()
+                    .setId(newId)
+                    .setFormId(formId)
+                    .setVersion(targetVersion)
+                    .setName(oldGroup.getName())
+                    .setDescription(oldGroup.getDescription())
+                    .setSort(oldGroup.getSort())
+                    .setCollapsed(oldGroup.getCollapsed())
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateBy(operatorId)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            dynamicFormFieldGroupMapper.insert(copy);
+        }
+        for (Map.Entry<String, String> entry : groupIdMap.entrySet()) {
+            dynamicFormFieldMapper.update(null, new LambdaUpdateWrapper<DynamicFormFieldDO>()
+                    .eq(DynamicFormFieldDO::getFormId, formId)
+                    .eq(DynamicFormFieldDO::getVersion, targetVersion)
+                    .eq(DynamicFormFieldDO::getGroupId, entry.getKey())
+                    .set(DynamicFormFieldDO::getGroupId, entry.getValue()));
+        }
+    }
+
+    private void copyLinkageVersion(String formId, String sourceVersion, String targetVersion,
+                                    String operatorId, LocalDateTime now) {
+        List<DynamicFormLinkageRuleDO> oldRules = dynamicFormLinkageRuleMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormLinkageRuleDO>()
+                        .eq(DynamicFormLinkageRuleDO::getFormId, formId)
+                        .eq(DynamicFormLinkageRuleDO::getVersion, sourceVersion)
+                        .orderByAsc(DynamicFormLinkageRuleDO::getSortOrder));
+        if (CollectionUtils.isEmpty(oldRules)) {
+            return;
+        }
+        List<DynamicFormLinkageNodeDO> oldNodes = dynamicFormLinkageNodeMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormLinkageNodeDO>()
+                        .eq(DynamicFormLinkageNodeDO::getFormId, formId)
+                        .eq(DynamicFormLinkageNodeDO::getVersion, sourceVersion)
+                        .orderByAsc(DynamicFormLinkageNodeDO::getSortOrder));
+
+        Map<String, String> ruleIdMap = new HashMap<>();
+        for (DynamicFormLinkageRuleDO oldRule : oldRules) {
+            String newRuleId = newUuid32();
+            ruleIdMap.put(oldRule.getId(), newRuleId);
+            DynamicFormLinkageRuleDO copy = new DynamicFormLinkageRuleDO()
+                    .setId(newRuleId)
+                    .setFormId(formId)
+                    .setVersion(targetVersion)
+                    .setName(oldRule.getName())
+                    .setTargetFieldId(oldRule.getTargetFieldId())
+                    .setActionType(oldRule.getActionType())
+                    .setActionValue(oldRule.getActionValue())
+                    .setEnable(oldRule.getEnable())
+                    .setSortOrder(oldRule.getSortOrder())
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateBy(operatorId)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            dynamicFormLinkageRuleMapper.insert(copy);
+        }
+
+        Map<String, String> nodeIdMap = new HashMap<>();
+        for (DynamicFormLinkageNodeDO oldNode : oldNodes) {
+            nodeIdMap.put(oldNode.getId(), newUuid32());
+        }
+        for (DynamicFormLinkageNodeDO oldNode : oldNodes) {
+            DynamicFormLinkageNodeDO copy = new DynamicFormLinkageNodeDO()
+                    .setId(nodeIdMap.get(oldNode.getId()))
+                    .setRuleId(ruleIdMap.get(oldNode.getRuleId()))
+                    .setFormId(formId)
+                    .setVersion(targetVersion)
+                    .setParentId(oldNode.getParentId() == null ? null : nodeIdMap.get(oldNode.getParentId()))
+                    .setNodeType(oldNode.getNodeType())
+                    .setTriggerFieldId(oldNode.getTriggerFieldId())
+                    .setTriggerCondition(oldNode.getTriggerCondition())
+                    .setTriggerValue(oldNode.getTriggerValue())
+                    .setSortOrder(oldNode.getSortOrder())
+                    .setDeleted(FormConstants.DELETED_FALSE)
+                    .setCreateBy(operatorId)
+                    .setCreateTime(now)
+                    .setUpdateTime(now);
+            dynamicFormLinkageNodeMapper.insert(copy);
+        }
+    }
+
+    private DynamicFormVO assembleFormVO(DynamicFormDO form, String version, Map<String, Object> instanceValues) {
+        List<DynamicFormFieldGroupDO> groupDOs = dynamicFormFieldGroupMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormFieldGroupDO>()
+                        .eq(DynamicFormFieldGroupDO::getFormId, form.getId())
+                        .eq(DynamicFormFieldGroupDO::getVersion, version)
+                        .orderByAsc(DynamicFormFieldGroupDO::getSort));
+        List<DynamicFormFieldVO> fieldVOs = loadFieldDOs(form.getId(), version).stream()
+                .map(DynamicFormConvert.INSTANCE::toFieldVO)
+                .toList();
+        if (instanceValues != null) {
+            for (DynamicFormFieldVO fieldVO : fieldVOs) {
+                fieldVO.setValue(instanceValues.get(fieldVO.getFieldId()));
+            }
+        }
+
+        Map<String, List<DynamicFormFieldVO>> groupFieldMap = fieldVOs.stream()
+                .filter(f -> f.getGroupId() != null)
+                .collect(Collectors.groupingBy(DynamicFormFieldVO::getGroupId));
+        List<DynamicFormFieldVO> ungrouped = fieldVOs.stream()
+                .filter(f -> f.getGroupId() == null)
+                .toList();
+
+        List<DynamicFormFieldGroupVO> groupVOs = groupDOs.stream()
+                .map(g -> DynamicFormConvert.INSTANCE.toGroupVO(g)
+                        .setFields(groupFieldMap.getOrDefault(g.getId(), List.of())))
+                .toList();
+
+        return DynamicFormConvert.INSTANCE.toFormVO(form)
+                .setGroups(groupVOs)
+                .setFields(ungrouped)
+                .setLinkageRules(loadLinkageRules(form.getId(), version));
+    }
+
+    private List<DynamicFormFieldDO> loadFieldDOs(String formId, String version) {
+        return dynamicFormFieldMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormFieldDO>()
+                        .eq(DynamicFormFieldDO::getFormId, formId)
+                        .eq(DynamicFormFieldDO::getVersion, version)
+                        .orderByAsc(DynamicFormFieldDO::getSort));
+    }
+
+    private List<DynamicFormLinkageRuleVO> loadLinkageRules(String formId, String version) {
+        List<DynamicFormLinkageRuleDO> ruleDOs = dynamicFormLinkageRuleMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormLinkageRuleDO>()
+                        .eq(DynamicFormLinkageRuleDO::getFormId, formId)
+                        .eq(DynamicFormLinkageRuleDO::getVersion, version)
+                        .orderByAsc(DynamicFormLinkageRuleDO::getSortOrder));
+        if (CollectionUtils.isEmpty(ruleDOs)) {
+            return List.of();
+        }
+        List<DynamicFormLinkageNodeVO> allNodes = dynamicFormLinkageNodeMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormLinkageNodeDO>()
+                        .eq(DynamicFormLinkageNodeDO::getFormId, formId)
+                        .eq(DynamicFormLinkageNodeDO::getVersion, version)
+                        .orderByAsc(DynamicFormLinkageNodeDO::getSortOrder))
+                .stream()
+                .map(DynamicFormConvert.INSTANCE::toNodeVO)
+                .toList();
+
+        Map<String, List<DynamicFormLinkageNodeVO>> childrenMap = allNodes.stream()
+                .filter(n -> n.getParentId() != null)
+                .collect(Collectors.groupingBy(DynamicFormLinkageNodeVO::getParentId));
+        Map<String, List<DynamicFormLinkageNodeVO>> ruleNodeMap = allNodes.stream()
+                .collect(Collectors.groupingBy(DynamicFormLinkageNodeVO::getRuleId));
+
+        List<DynamicFormLinkageRuleVO> result = new ArrayList<>(ruleDOs.size());
+        for (DynamicFormLinkageRuleDO ruleDO : ruleDOs) {
+            List<DynamicFormLinkageNodeVO> ruleNodes = ruleNodeMap.getOrDefault(ruleDO.getId(), List.of());
+            List<DynamicFormLinkageNodeVO> roots = ruleNodes.stream()
+                    .filter(n -> n.getParentId() == null)
+                    .sorted(Comparator.comparing(DynamicFormLinkageNodeVO::getSortOrder,
+                            Comparator.nullsLast(Integer::compareTo)))
+                    .toList();
+            for (DynamicFormLinkageNodeVO root : roots) {
+                assembleLinkageTree(root, childrenMap);
+            }
+            result.add(DynamicFormConvert.INSTANCE.toRuleVO(ruleDO).setConditionTree(roots));
+        }
+        return result;
+    }
+
+    private void assembleLinkageTree(DynamicFormLinkageNodeVO node,
+                                     Map<String, List<DynamicFormLinkageNodeVO>> childrenMap) {
+        List<DynamicFormLinkageNodeVO> children = childrenMap.get(node.getId());
+        if (CollectionUtils.isEmpty(children)) {
+            return;
+        }
+        List<DynamicFormLinkageNodeVO> sorted = children.stream()
+                .sorted(Comparator.comparing(DynamicFormLinkageNodeVO::getSortOrder,
+                        Comparator.nullsLast(Integer::compareTo)))
+                .toList();
+        node.setChildren(sorted);
+        for (DynamicFormLinkageNodeVO child : sorted) {
+            assembleLinkageTree(child, childrenMap);
+        }
+    }
+
+    private void syncFieldInstances(String formInstanceId, String version,
+                                    List<DynamicFormFieldDO> fields,
+                                    Map<String, Object> data, boolean overwriteAll,
+                                    String userId, LocalDateTime now) {
+        List<DynamicFormFieldInstanceDO> existingList = dynamicFormFieldInstanceMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormFieldInstanceDO>()
+                        .eq(DynamicFormFieldInstanceDO::getFormInstanceId, formInstanceId));
+        Map<String, DynamicFormFieldInstanceDO> existMap = existingList.stream()
+                .collect(Collectors.toMap(
+                        DynamicFormFieldInstanceDO::getFormFieldId,
+                        Function.identity(),
+                        (a, b) -> a));
+
+        for (DynamicFormFieldDO field : fields) {
+            DynamicFormFieldInstanceDO exist = existMap.get(field.getId());
+            if (exist == null) {
+                DynamicFormFieldInstanceDO created = new DynamicFormFieldInstanceDO()
+                        .setFormFieldId(field.getId())
+                        .setFormInstanceId(formInstanceId)
+                        .setVersion(version)
+                        .setDeleted(FormConstants.DELETED_FALSE)
+                        .setCreateBy(userId)
+                        .setCreateTime(now)
+                        .setUpdateTime(now);
+                if (overwriteAll || data.containsKey(field.getFieldId())) {
+                    created.setVal(data.get(field.getFieldId()));
+                }
+                dynamicFormFieldInstanceMapper.insert(created);
+            } else {
+                exist.setUpdateTime(now);
+                if (overwriteAll || data.containsKey(field.getFieldId())) {
+                    exist.setVal(data.get(field.getFieldId()));
+                }
+                dynamicFormFieldInstanceMapper.updateById(exist);
+            }
+        }
+    }
+
+    private void trimUnknownKeys(List<DynamicFormFieldDO> fields, Map<String, Object> data) {
+        Set<String> validFieldIds = fields.stream()
+                .map(DynamicFormFieldDO::getFieldId)
+                .collect(Collectors.toSet());
+        data.keySet().retainAll(validFieldIds);
+    }
+
+    private void fillCreateByNames(List<DynamicFormVO> records) {
+        if (CollectionUtils.isEmpty(records)) {
+            return;
+        }
+        List<Integer> userIds = records.stream()
+                .map(DynamicFormVO::getCreateBy)
+                .filter(StringUtils::hasText)
+                .map(DynamicFormServiceImpl::tryParseUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (userIds.isEmpty()) {
+            return;
+        }
+        List<UserSelectorVO> users = userService.selectorInitByIds(userIds);
+        if (CollectionUtils.isEmpty(users)) {
+            return;
+        }
+        Map<String, String> nicknameMap = users.stream()
+                .filter(u -> u.getId() != null)
+                .collect(Collectors.toMap(
+                        u -> String.valueOf(u.getId()),
+                        u -> StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername(),
+                        (a, b) -> a));
+        for (DynamicFormVO vo : records) {
+            if (StringUtils.hasText(vo.getCreateBy())) {
+                vo.setCreateByName(nicknameMap.get(vo.getCreateBy()));
+            }
+        }
+    }
+
+    private static String currentUserId() {
+        LoginUser user = SecurityUtils.getLoginUser();
+        return String.valueOf(user.getUserId());
+    }
+
+    private static void requireOwnerOrAdmin(String ownerUserId, String deniedMessage) {
+        LoginUser loginUser = SecurityUtils.getLoginUser();
+        boolean isOwner = String.valueOf(loginUser.getUserId()).equals(ownerUserId);
+        if (!loginUser.isAdmin() && !isOwner) {
+            throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, deniedMessage);
+        }
+    }
+
+    private static int parseVersionNumber(String version) {
+        try {
+            return Integer.parseInt(version);
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private static Integer tryParseUserId(String raw) {
+        try {
+            return Integer.valueOf(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static String newUuid32() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+}
