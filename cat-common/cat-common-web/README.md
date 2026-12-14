@@ -7,9 +7,9 @@ Web 接入层公共 Starter，统一处理全局异常、跨域、请求链路�
 | 类 | 说明 |
 |---|---|
 | `config.WebAutoConfiguration` | 仅在 Servlet Web 环境生效，装配全局异常处理、CORS、最高优先级 `TraceIdFilter` 与 Jackson 定制器 |
-| `advice.GlobalExceptionHandler` | 统一拦截业务异常、参数校验、缺参、类型不匹配、404/405 与兜底 500，转为 `HttpResult`（不泄露内部堆栈） |
+| `advice.GlobalExceptionHandler` | 统一拦截业务异常、限流 `429`（附 `Retry-After` / `X-RateLimit-*`）、参数校验、缺参、类型不匹配、404/405 与兜底 500，转为 `HttpResult`（不泄露内部堆栈） |
 | `filter.TraceIdFilter` | 以 `Ordered.HIGHEST_PRECEDENCE` 透传/生成 `X-Trace-Id`（校验安全字符集防日志注入），写入 MDC `traceId` 并回写响应头 |
-| `config.WebMvcConfig` | 统一 CORS 配置，暴露 `X-Trace-Id` 与 `Content-Disposition` 响应头 |
+| `config.WebMvcConfig` | 统一 CORS 配置，暴露 `X-Trace-Id`、`Content-Disposition` 与 `Retry-After` / `X-RateLimit-*` 响应头 |
 | `util.ServletUtils` | 提取真实客户端 IP（`getClientIp`）等 Servlet 辅助方法 |
 
 ## Jackson 序列化规则

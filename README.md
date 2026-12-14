@@ -18,7 +18,8 @@ joker-box/
 │   ├── cat-common-schedule      # 定时任务多线程调度、TraceId 注入与 ShedLock 分布式锁
 │   ├── cat-common-web           # 全局异常、CORS、TraceId 链路追踪与 Jackson 序列化
 │   ├── cat-common-doc           # OpenAPI 3.1 / Knife4j 文档与 Schema 对齐
-│   └── cat-common-security      # 无状态认证与动态路径授权 SPI 底座
+│   ├── cat-common-security      # 无状态认证与动态路径授权 SPI 底座
+│   └── cat-common-ratelimit     # 分布式限流底座（Redis Lua + 本地降级、注解/YAML/编程式）
 └── cat-service-simple/          # 核心综合业务服务（见 cat-service-simple/README.md）
 ```
 

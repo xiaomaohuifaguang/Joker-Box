@@ -1,6 +1,7 @@
 package com.cat.common.web.advice;
 
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.exception.RateLimitException;
 import com.cat.common.model.response.HttpResult;
 import com.cat.common.model.response.HttpResultStatus;
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,6 +10,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
@@ -29,6 +31,26 @@ import java.util.stream.Collectors;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /**
+     * 429：请求触发限流，设置 HTTP 429 状态码并回写标准限流响应头
+     */
+    @ExceptionHandler(RateLimitException.class)
+    public HttpResult<?> handleRateLimit(RateLimitException e, HttpServletRequest request, HttpServletResponse response) {
+        log.warn("[{} {}] 触发限流: {}", request.getMethod(), request.getRequestURI(), e.getMessage());
+        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+        if (e.getLimit() > 0L) {
+            response.setHeader(RateLimitException.HEADER_LIMIT, String.valueOf(e.getLimit()));
+            response.setHeader(RateLimitException.HEADER_REMAINING, String.valueOf(e.getRemaining()));
+        }
+        if (e.getResetEpochSeconds() > 0L) {
+            response.setHeader(RateLimitException.HEADER_RESET, String.valueOf(e.getResetEpochSeconds()));
+        }
+        if (e.getRetryAfterSeconds() > 0L) {
+            response.setHeader(RateLimitException.HEADER_RETRY_AFTER, String.valueOf(e.getRetryAfterSeconds()));
+        }
+        return HttpResult.back(e.getCode(), null, e.getMessage());
+    }
 
     /**
      * 业务异常（预期内异常，打 warn 不刷 error 堆栈）

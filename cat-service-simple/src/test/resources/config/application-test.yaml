@@ -26,6 +26,8 @@ cat:
     enabled: false
   schedule:
     enabled: false
+  ratelimit:
+    enabled: false
   task:
     init-system-enabled: false
   security:

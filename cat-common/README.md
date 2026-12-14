@@ -16,6 +16,7 @@
 | `cat-common-web` | 全局异常、CORS、`X-Trace-Id` 链路追踪、Jackson 序列化与请求工具 | 无 | [README](./cat-common-web/README.md) |
 | `cat-common-doc` | OpenAPI 3.1 / Knife4j Next 自动配置与 Schema 序列化对齐 | `cat.doc` | [README](./cat-common-doc/README.md) |
 | `cat-common-security` | 无状态 Bearer/API-Key 认证与动态路径授权 SPI 底座 | `cat.security` | [README](./cat-common-security/README.md) |
+| `cat-common-ratelimit` | 基于 Redis Lua 与本地降级双引擎的分布式限流（注解 + YAML + 编程式） | `cat.ratelimit` | [README](./cat-common-ratelimit/README.md) |
 
 ## 模块约束
 

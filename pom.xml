@@ -98,6 +98,11 @@
                 <artifactId>cat-common-security</artifactId>
                 <version>${project.version}</version>
             </dependency>
+            <dependency>
+                <groupId>com.cat</groupId>
+                <artifactId>cat-common-ratelimit</artifactId>
+                <version>${project.version}</version>
+            </dependency>
 
             <dependency>
                 <groupId>org.projectlombok</groupId>

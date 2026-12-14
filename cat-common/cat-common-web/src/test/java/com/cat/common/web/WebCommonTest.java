@@ -1,6 +1,7 @@
 package com.cat.common.web;
 
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.exception.RateLimitException;
 import com.cat.common.model.response.HttpResult;
 import com.cat.common.web.advice.GlobalExceptionHandler;
 import com.cat.common.web.config.WebAutoConfiguration;
@@ -165,6 +166,17 @@ class WebCommonTest {
         assertThat(res405.getStatus()).isEqualTo(405);
         assertThat(methodRes.getMsg()).contains("DELETE");
 
+        MockHttpServletResponse res429 = new MockHttpServletResponse();
+        HttpResult<?> rateLimitRes = handler.handleRateLimit(
+                new RateLimitException("操作太快啦", 10L, 0L, 12L, 1800000012L), req, res429);
+        assertThat(res429.getStatus()).isEqualTo(429);
+        assertThat(res429.getHeader(RateLimitException.HEADER_LIMIT)).isEqualTo("10");
+        assertThat(res429.getHeader(RateLimitException.HEADER_REMAINING)).isEqualTo("0");
+        assertThat(res429.getHeader(RateLimitException.HEADER_RESET)).isEqualTo("1800000012");
+        assertThat(res429.getHeader(RateLimitException.HEADER_RETRY_AFTER)).isEqualTo("12");
+        assertThat(rateLimitRes.getCode()).isEqualTo(429L);
+        assertThat(rateLimitRes.getMsg()).isEqualTo("操作太快啦");
+
         MockHttpServletResponse res500 = new MockHttpServletResponse();
         HttpResult<?> sysRes = handler.handleException(
                 new RuntimeException("SELECT * FROM secret_table failed"), req, res500);
@@ -209,7 +221,14 @@ class WebCommonTest {
         new WebMvcConfig().addCorsMappings(corsRegistry);
         CorsConfiguration cors = corsRegistry.configs().get("/**");
         assertThat(cors).isNotNull();
-        assertThat(cors.getExposedHeaders()).contains(TraceIdFilter.HEADER_NAME, HttpHeaders.CONTENT_DISPOSITION);
+        assertThat(cors.getExposedHeaders()).contains(
+                TraceIdFilter.HEADER_NAME,
+                HttpHeaders.CONTENT_DISPOSITION,
+                RateLimitException.HEADER_LIMIT,
+                RateLimitException.HEADER_REMAINING,
+                RateLimitException.HEADER_RESET,
+                RateLimitException.HEADER_RETRY_AFTER
+        );
     }
 
     static class TestableCorsRegistry extends CorsRegistry {

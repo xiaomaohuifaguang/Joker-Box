@@ -11,6 +11,7 @@ public enum HttpResultStatus {
     UNAUTHORIZED(401, "鉴权失败"),
     FORBIDDEN(403, "权限不足"),
     NOT_FOUND(404, "请求不存在"),
+    TOO_MANY_REQUESTS(429, "请求过于频繁，请稍后再试"),
     INTERNAL_ERROR(500, "系统内部错误");
 
     private final long code;

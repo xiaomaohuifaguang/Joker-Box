@@ -109,6 +109,21 @@ cat:
     pool-size: 4
     default-lock-at-most-for: 30m
     trace-id-enabled: true
+  ratelimit:
+    enabled: ${CAT_RATELIMIT_ENABLED:true}
+    mode: redis
+    default-fallback: local
+    write-headers: true
+    trust-proxy-headers: ${CAT_RATELIMIT_TRUST_PROXY_HEADERS:false}
+    global-rules:
+      - name: global-default
+        path-patterns:
+          - /**
+        dimension: USER_OR_IP
+        permits: 180
+        window: 60s
+        algorithm: TOKEN_BUCKET
+        fallback: LOCAL
   doc:
     title: Joker-Box Simple API
     description: Joker-Box 核心服务接口文档

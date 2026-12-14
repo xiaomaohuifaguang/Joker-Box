@@ -1,5 +1,6 @@
 package com.cat.common.web.config;
 
+import com.cat.common.exception.RateLimitException;
 import com.cat.common.web.filter.TraceIdFilter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -16,7 +17,14 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns("*")
                 .allowedMethods("*")
                 .allowedHeaders("*")
-                .exposedHeaders(TraceIdFilter.HEADER_NAME, HttpHeaders.CONTENT_DISPOSITION)
+                .exposedHeaders(
+                        TraceIdFilter.HEADER_NAME,
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        RateLimitException.HEADER_LIMIT,
+                        RateLimitException.HEADER_REMAINING,
+                        RateLimitException.HEADER_RESET,
+                        RateLimitException.HEADER_RETRY_AFTER
+                )
                 .allowCredentials(true)
                 .maxAge(3600);
     }

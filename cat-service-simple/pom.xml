@@ -96,6 +96,11 @@
         </dependency>
 
         <dependency>
+            <groupId>com.cat</groupId>
+            <artifactId>cat-common-ratelimit</artifactId>
+        </dependency>
+
+        <dependency>
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>
         </dependency>
