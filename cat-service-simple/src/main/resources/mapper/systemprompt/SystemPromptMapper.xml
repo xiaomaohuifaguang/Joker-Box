@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.systemprompt.mapper.SystemPromptMapper">
+
+    <select id="selectSystemPromptPage" resultType="com.cat.simple.systemprompt.model.entity.SystemPromptDO">
+        SELECT
+            id,
+            prompt,
+            deleted,
+            create_by,
+            create_time,
+            dead_time
+        FROM cat_system_prompt
+        <where>
+            deleted = '0'
+            <if test="param != null and param.search != null and param.search != ''">
+                AND prompt LIKE CONCAT('%', #{param.search}, '%')
+            </if>
+            <if test="param != null and param.activeOnly != null and param.activeOnly">
+                AND dead_time &gt; #{now}
+            </if>
+        </where>
+        ORDER BY create_time DESC, id DESC
+    </select>
+
+</mapper>

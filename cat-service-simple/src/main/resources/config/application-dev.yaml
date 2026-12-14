@@ -231,4 +231,12 @@ springdoc:
       display-name: 12-流程管理
       packages-to-scan:
         - com.cat.simple.process
+    - group: website
+      display-name: 13-网站收藏
+      packages-to-scan:
+        - com.cat.simple.website
+    - group: systemprompt
+      display-name: 14-系统提示
+      packages-to-scan:
+        - com.cat.simple.systemprompt
     # 后续每迁一个业务域，按同样格式加一组即可：

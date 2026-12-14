@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.website.mapper.WebsiteMapper">
+
+    <select id="selectWebsitePage" resultType="com.cat.simple.website.model.entity.WebsiteDO">
+        SELECT
+            id,
+            group_name,
+            url,
+            title,
+            description,
+            create_time,
+            update_time
+        FROM cat_website
+        <where>
+            <if test="param != null and param.groupName != null and param.groupName != ''">
+                AND group_name = #{param.groupName}
+            </if>
+            <if test="param != null and param.search != null and param.search != ''">
+                AND (
+                    title LIKE CONCAT('%', #{param.search}, '%')
+                    OR description LIKE CONCAT('%', #{param.search}, '%')
+                    OR url LIKE CONCAT('%', #{param.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY id DESC
+    </select>
+
+</mapper>
