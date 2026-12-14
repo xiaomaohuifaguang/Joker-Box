@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.process.mapper.ProcessDefinitionVersionMapper">
+
+    <delete id="deleteByDefAndVersion">
+        DELETE FROM cat_process_definition_version
+        WHERE process_definition_id = #{processDefinitionId}
+          AND version = #{version}
+    </delete>
+
+    <delete id="deleteAllByDef">
+        DELETE FROM cat_process_definition_version
+        WHERE process_definition_id = #{processDefinitionId}
+    </delete>
+
+</mapper>

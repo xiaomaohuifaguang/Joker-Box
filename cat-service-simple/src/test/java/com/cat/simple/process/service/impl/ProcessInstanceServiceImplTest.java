@@ -3,7 +3,7 @@ package com.cat.simple.process.service.impl;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.engine.FlowableFacade;
-import com.cat.simple.process.engine.ProcessActionExecutor;
+import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
@@ -42,7 +42,7 @@ import static org.mockito.Mockito.*;
 @DisplayName("ProcessInstanceServiceImpl 单元测试")
 class ProcessInstanceServiceImplTest {
 
-    @Mock private ProcessActionExecutor actionExecutor;
+    @Mock private ProcessActionDispatcher actionDispatcher;
     @Mock private ProcessGuard guard;
     @Mock private ProcessInstanceMapper processInstanceMapper;
     @Mock private ProcessDefinitionMapper processDefinitionMapper;
@@ -57,7 +57,7 @@ class ProcessInstanceServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new ProcessInstanceServiceImpl(
-                actionExecutor, guard, processInstanceMapper, processDefinitionMapper,
+                actionDispatcher, guard, processInstanceMapper, processDefinitionMapper,
                 processHandleInfoMapper, flowableFacade, processFormService,
                 userNameHelper, taskServiceProvider);
         loginAs(10, false);
@@ -74,7 +74,7 @@ class ProcessInstanceServiceImplTest {
         ProcessStartDTO dto = new ProcessStartDTO();
         dto.setProcessDefinitionId(1);
         dto.setTitle("请假单");
-        when(actionExecutor.start(dto, "10")).thenReturn(new ProcessInstanceDO()
+        when(actionDispatcher.dispatch(dto, "10")).thenReturn(new ProcessInstanceDO()
                 .setId(88).setTitle("请假单").setCode("JB-20261214-0001")
                 .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus()).setCreateBy("10"));
         when(userNameHelper.resolveUserNames(List.of("10"))).thenReturn(Map.of("10", "张三"));

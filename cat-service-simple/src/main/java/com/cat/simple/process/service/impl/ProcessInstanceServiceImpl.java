@@ -8,7 +8,7 @@ import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.engine.FlowableFacade;
-import com.cat.simple.process.engine.ProcessActionExecutor;
+import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.enums.BackTypeEnum;
@@ -61,7 +61,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ProcessInstanceServiceImpl implements ProcessInstanceService {
 
-    private final ProcessActionExecutor actionExecutor;
+    private final ProcessActionDispatcher actionDispatcher;
     private final ProcessGuard guard;
     private final ProcessInstanceMapper processInstanceMapper;
     private final ProcessDefinitionMapper processDefinitionMapper;
@@ -119,7 +119,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     @Override
     public ProcessInstanceVO start(ProcessStartDTO dto) {
         String currentUserId = String.valueOf(SecurityUtils.getUserId());
-        ProcessInstanceDO started = actionExecutor.start(dto, currentUserId);
+        ProcessInstanceDO started = actionDispatcher.dispatch(dto, currentUserId);
         ProcessInstanceVO vo = ProcessConvert.INSTANCE.toInstanceVO(started);
         Map<String, String> nameMap = userNameHelper.resolveUserNames(List.of(currentUserId));
         vo.setCreateByName(nameMap.getOrDefault(currentUserId, currentUserId));
@@ -128,22 +128,22 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
 
     @Override
     public void claim(ProcessTaskClaimDTO dto) {
-        actionExecutor.claim(dto, String.valueOf(SecurityUtils.getUserId()));
+        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
     }
 
     @Override
     public void pass(ProcessTaskPassDTO dto) {
-        actionExecutor.pass(dto, String.valueOf(SecurityUtils.getUserId()));
+        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
     }
 
     @Override
     public void reject(ProcessTaskRejectDTO dto) {
-        actionExecutor.reject(dto, String.valueOf(SecurityUtils.getUserId()));
+        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
     }
 
     @Override
     public void back(ProcessTaskBackDTO dto) {
-        actionExecutor.back(dto, String.valueOf(SecurityUtils.getUserId()));
+        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
     }
 
     @Override

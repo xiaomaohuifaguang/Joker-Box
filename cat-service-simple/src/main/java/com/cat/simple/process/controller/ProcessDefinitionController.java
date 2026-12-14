@@ -52,8 +52,9 @@ public class ProcessDefinitionController {
     @PostMapping("/deploy")
     @Operation(summary = "部署发布流程定义")
     public HttpResult<ProcessDefinitionDetailVO> deploy(
-            @Parameter(description = "流程定义 ID", required = true) @RequestParam Integer id) {
-        return HttpResult.back(processDefinitionService.deploy(id));
+            @Parameter(description = "流程定义 ID", required = true) @RequestParam Integer id,
+            @Parameter(description = "版本发布说明（可选）") @RequestParam(required = false) String publishRemark) {
+        return HttpResult.back(processDefinitionService.deploy(id, publishRemark));
     }
 
     @PostMapping("/remove")

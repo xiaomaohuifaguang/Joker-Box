@@ -1,7 +1,7 @@
 package com.cat.simple.process.engine.listener;
 
 import com.cat.common.mybatis.util.TransactionUtils;
-import com.cat.simple.process.engine.ProcessActionExecutor;
+import com.cat.simple.process.engine.action.handler.AutoPassTaskHandler;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import lombok.RequiredArgsConstructor;
@@ -29,7 +29,7 @@ public class ApprovalTaskCreateListener implements TaskListener {
 
     private final ObjectProvider<RepositoryService> repositoryServiceProvider;
     private final CandidateResolver candidateResolver;
-    private final ObjectProvider<ProcessActionExecutor> actionExecutorProvider;
+    private final ObjectProvider<AutoPassTaskHandler> autoPassTaskHandlerProvider;
 
     @Override
     public void notify(DelegateTask delegateTask) {
@@ -53,9 +53,9 @@ public class ApprovalTaskCreateListener implements TaskListener {
         log.info("[自动通过] 命中 autoApproveIfSelf, taskId={}, assignee={}", taskId, assignee);
         TransactionUtils.afterCommit(() -> {
             try {
-                ProcessActionExecutor executor = actionExecutorProvider.getIfAvailable();
-                if (executor != null) {
-                    executor.autoPass(taskId);
+                AutoPassTaskHandler handler = autoPassTaskHandlerProvider.getIfAvailable();
+                if (handler != null) {
+                    handler.execute(taskId);
                 }
             } catch (Exception e) {
                 log.error("[自动通过] 执行失败, taskId={}, 任务保持待办状态", taskId, e);

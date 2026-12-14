@@ -1,14 +1,26 @@
-package com.cat.simple.process.engine;
+package com.cat.simple.process.engine.action;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.engine.FlowableFacade;
+import com.cat.simple.process.engine.ProcessCodeGenerator;
+import com.cat.simple.process.engine.action.handler.AutoPassTaskHandler;
+import com.cat.simple.process.engine.action.handler.BackTaskHandler;
+import com.cat.simple.process.engine.action.handler.ClaimTaskHandler;
+import com.cat.simple.process.engine.action.handler.PassTaskHandler;
+import com.cat.simple.process.engine.action.handler.RejectTaskHandler;
+import com.cat.simple.process.engine.action.handler.StartProcessHandler;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.back.BackResult;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.guard.TaskExecutionContext;
+import com.cat.simple.process.engine.hook.LoggingProcessLifecycleHook;
+import com.cat.simple.process.engine.hook.ProcessHookContext;
+import com.cat.simple.process.engine.hook.ProcessHookDispatcher;
 import com.cat.simple.process.engine.hook.ProcessLifecycleHook;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
 import com.cat.simple.process.enums.HandleTypeEnum;
@@ -40,26 +52,28 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("ProcessActionExecutor 六大核心流程动作单元测试")
-class ProcessActionExecutorTest {
+@DisplayName("ProcessActionDispatcher、六大独立 Handler 与 Hook 分发器单元测试")
+class ProcessActionDispatcherAndHandlersTest {
 
     @Mock private ObjectProvider<RuntimeService> runtimeServiceProvider;
     @Mock private ObjectProvider<TaskService> taskServiceProvider;
-    @Mock private ObjectProvider<List<ProcessLifecycleHook>> lifecycleHooksProvider;
     @Mock private RuntimeService runtimeService;
     @Mock private TaskService taskService;
-    @Mock private ProcessLifecycleHook lifecycleHook;
     @Mock private ProcessInstanceMapper processInstanceMapper;
     @Mock private ProcessGuard guard;
     @Mock private HandleInfoRecorder recorder;
+    @Mock private ProcessHookDispatcher hookDispatcher;
     @Mock private FlowableFacade flowableFacade;
     @Mock private BpmnModelGetter bpmnModelGetter;
     @Mock private CandidateResolver candidateResolver;
@@ -67,7 +81,13 @@ class ProcessActionExecutorTest {
     @Mock private ProcessCodeGenerator codeGenerator;
     @Mock private ProcessFormService processFormService;
 
-    private ProcessActionExecutor executor;
+    private StartProcessHandler startHandler;
+    private ClaimTaskHandler claimHandler;
+    private PassTaskHandler passHandler;
+    private RejectTaskHandler rejectHandler;
+    private BackTaskHandler backHandler;
+    private AutoPassTaskHandler autoPassHandler;
+    private ProcessActionDispatcher dispatcher;
 
     @BeforeAll
     static void initMybatisLambdaCache() {
@@ -77,18 +97,82 @@ class ProcessActionExecutorTest {
 
     @BeforeEach
     void setUp() {
-        executor = new ProcessActionExecutor(
-                runtimeServiceProvider, taskServiceProvider, lifecycleHooksProvider,
-                processInstanceMapper, guard, recorder, flowableFacade,
-                bpmnModelGetter, candidateResolver, backEngine, codeGenerator, processFormService);
         lenient().when(runtimeServiceProvider.getIfAvailable()).thenReturn(runtimeService);
         lenient().when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
-        lenient().when(lifecycleHooksProvider.getIfAvailable()).thenReturn(List.of(lifecycleHook));
+
+        startHandler = new StartProcessHandler(
+                runtimeServiceProvider, taskServiceProvider, processInstanceMapper, guard,
+                recorder, hookDispatcher, flowableFacade, bpmnModelGetter,
+                candidateResolver, codeGenerator, processFormService);
+        claimHandler = new ClaimTaskHandler(guard, recorder, hookDispatcher, taskServiceProvider);
+        passHandler = new PassTaskHandler(
+                guard, recorder, hookDispatcher, taskServiceProvider,
+                processFormService, flowableFacade, candidateResolver);
+        rejectHandler = new RejectTaskHandler(guard, recorder, hookDispatcher, runtimeServiceProvider);
+        backHandler = new BackTaskHandler(guard, recorder, hookDispatcher, backEngine);
+        autoPassHandler = new AutoPassTaskHandler(taskServiceProvider, guard, recorder, hookDispatcher);
+
+        dispatcher = new ProcessActionDispatcher(List.of(
+                startHandler, claimHandler, passHandler, rejectHandler, backHandler));
     }
 
     @Test
-    @DisplayName("start：草稿精确按原版本启动并自动通过 applyNode 节点")
-    void startFromDraftUsesExactVersionAndAutoCompletesApplyNode() {
+    @DisplayName("ProcessHookDispatcher：全局钩子拦截所有动作，专属钩子按 supports() 精准过滤")
+    @SuppressWarnings("unchecked")
+    void hookDispatcherFiltersBySupportsAndPreservesOrder() {
+        List<String> calls = new ArrayList<>();
+        ProcessLifecycleHook globalHook = new ProcessLifecycleHook() {
+            @Override
+            public void before(ProcessHookContext ctx) {
+                calls.add("global:before:" + ctx.handleType());
+            }
+
+            @Override
+            public void after(ProcessHookContext ctx) {
+                calls.add("global:after:" + ctx.handleType());
+            }
+        };
+        ProcessLifecycleHook passOnlyHook = new ProcessLifecycleHook() {
+            @Override
+            public Set<HandleTypeEnum> supports() {
+                return Set.of(HandleTypeEnum.PASS);
+            }
+
+            @Override
+            public void before(ProcessHookContext ctx) {
+                calls.add("passOnly:before");
+            }
+        };
+        LoggingProcessLifecycleHook demoHook = new LoggingProcessLifecycleHook();
+
+        ObjectProvider<ProcessLifecycleHook> provider = mock(ObjectProvider.class);
+        when(provider.orderedStream()).thenAnswer(inv -> Stream.of(globalHook, passOnlyHook, demoHook));
+        ProcessHookDispatcher realHookDispatcher = new ProcessHookDispatcher(provider);
+
+        realHookDispatcher.before(new ProcessHookContext(HandleTypeEnum.CLAIM, null, "t1", "10", null, null));
+        realHookDispatcher.before(new ProcessHookContext(HandleTypeEnum.PASS, null, "t2", "10", null, null));
+        realHookDispatcher.after(new ProcessHookContext(HandleTypeEnum.PASS, null, "t2", "10", null, null));
+
+        assertEquals(List.of(
+                "global:before:CLAIM",
+                "global:before:PASS",
+                "passOnly:before",
+                "global:after:PASS"
+        ), calls);
+    }
+
+    @Test
+    @DisplayName("ProcessActionDispatcher：重复注册启动期报错，未注册 DTO 抛业务异常")
+    void dispatcherGuardsRegistrationAndRouting() {
+        assertThrows(IllegalStateException.class,
+                () -> new ProcessActionDispatcher(List.of(claimHandler, claimHandler)));
+        assertThrows(BaseBusinessException.class,
+                () -> dispatcher.dispatch("unknown-dto", "10"));
+    }
+
+    @Test
+    @DisplayName("StartProcessHandler：经由 Dispatcher 路由，草稿按原版本启动并自动通过 applyNode")
+    void startFromDraftRoutesThroughDispatcher() {
         ProcessStartDTO dto = new ProcessStartDTO();
         dto.setId(7);
         dto.setTitle("采购申请");
@@ -129,20 +213,19 @@ class ProcessActionExecutorTest {
         when(runtimeService.startProcessInstanceById("process_buy:2:999", "7", Map.of())).thenReturn(rtInst);
         when(guard.resolveTaskRound(applyTask)).thenReturn(1);
 
-        ProcessInstanceDO started = executor.start(dto, "10");
+        ProcessInstanceDO started = dispatcher.dispatch(dto, "10");
 
         assertEquals("fi-7", started.getProcessInstanceId());
         assertEquals(ProcessStatusEnum.ACTIVE.getStatus(), started.getProcessStatus());
-        verify(runtimeService).startProcessInstanceById("process_buy:2:999", "7", Map.of());
         verify(taskService).complete("t-apply");
         verify(recorder).recordApply(started, "10");
-        verify(lifecycleHook).beforeStart(any());
-        verify(lifecycleHook).afterStart(any());
+        verify(hookDispatcher).before(any());
+        verify(hookDispatcher).after(any());
     }
 
     @Test
-    @DisplayName("claim / pass / autoPass / reject / back：凭 taskId 绑定上下文并触发记录与钩子")
-    void taskLifecycleActions() {
+    @DisplayName("Claim / Pass / Reject / Back / AutoPass 五类任务处理器全链路执行与统一记录")
+    void taskHandlersExecuteThroughAbstractTemplate() {
         ProcessInstanceDO inst = new ProcessInstanceDO()
                 .setId(8).setProcessDefinitionId(1).setProcessDefinitionVersion("1").setProcessInstanceId("fi-8");
         Task task = mock(Task.class);
@@ -155,11 +238,9 @@ class ProcessActionExecutorTest {
         when(guard.resolveCandidateTaskContext("t-1", "10")).thenReturn(ctx);
         ProcessTaskClaimDTO claimDTO = new ProcessTaskClaimDTO();
         claimDTO.setTaskId("t-1");
-        executor.claim(claimDTO, "10");
+        dispatcher.dispatch(claimDTO, "10");
         verify(taskService).claim("t-1", "10");
         verify(recorder).recordTaskHandle(inst, task, 1, "10", HandleTypeEnum.CLAIM, null, null);
-        verify(lifecycleHook).beforeClaim(any());
-        verify(lifecycleHook).afterClaim(any());
 
         // pass
         when(guard.resolveAssigneeTaskContext("t-1", "10")).thenReturn(ctx);
@@ -169,32 +250,35 @@ class ProcessActionExecutorTest {
         ProcessTaskPassDTO passDTO = new ProcessTaskPassDTO();
         passDTO.setTaskId("t-1");
         passDTO.setRemark("同意");
-        executor.pass(passDTO, "10");
+        dispatcher.dispatch(passDTO, "10");
         verify(taskService).complete("t-1", Map.of());
         verify(recorder).recordTaskHandle(inst, task, 1, "10", HandleTypeEnum.PASS, "同意", null);
-
-        // autoPass
-        when(guard.resolveSystemTaskContext("t-1")).thenReturn(ctx);
-        executor.autoPass("t-1");
-        verify(taskService).complete("t-1");
-        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"), eq(HandleTypeEnum.AUTO_PASS), anyString(), isNull());
 
         // reject
         ProcessTaskRejectDTO rejectDTO = new ProcessTaskRejectDTO();
         rejectDTO.setTaskId("t-1");
         rejectDTO.setRemark("预算超标");
-        executor.reject(rejectDTO, "10");
+        dispatcher.dispatch(rejectDTO, "10");
         verify(runtimeService).deleteProcessInstance("fi-8", "预算超标");
         verify(recorder).recordTaskHandle(inst, task, 1, "10", HandleTypeEnum.REJECT, "预算超标", null);
 
-        // back
+        // back（返回 extra 自动交由基类落库）
         when(backEngine.back(task, "u1")).thenReturn(new BackResult("u1", "初审"));
         ProcessTaskBackDTO backDTO = new ProcessTaskBackDTO();
         backDTO.setTaskId("t-1");
         backDTO.setTargetNodeId("u1");
         backDTO.setRemark("请补充附件");
-        executor.back(backDTO, "10");
-        verify(recorder).recordBack(inst, task, 1, "10", "请补充附件", "u1", "初审");
+        dispatcher.dispatch(backDTO, "10");
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"),
+                eq(HandleTypeEnum.BACK), eq("请补充附件"),
+                eq(Map.of("targetNodeId", "u1", "targetNodeName", "初审")));
+
+        // autoPass
+        when(guard.resolveSystemTaskContext("t-1")).thenReturn(ctx);
+        autoPassHandler.execute("t-1");
+        verify(taskService).complete("t-1");
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"),
+                eq(HandleTypeEnum.AUTO_PASS), anyString(), isNull());
     }
 
 }

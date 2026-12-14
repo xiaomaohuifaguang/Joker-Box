@@ -10,24 +10,30 @@ import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
 import com.cat.simple.process.engine.gateway.GatewayConditionEngine;
 import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
 import com.cat.simple.process.engine.guard.ProcessGuard;
-import com.cat.simple.process.mapper.ProcessDefinitionBytearrayMapper;
+import com.cat.simple.process.mapper.ProcessDefinitionContentMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionFormMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
+import com.cat.simple.process.mapper.ProcessDefinitionVersionMapper;
 import com.cat.simple.process.mapper.ProcessGatewayConditionMapper;
 import com.cat.simple.process.mapper.ProcessGatewayConditionNodeMapper;
 import com.cat.simple.process.mapper.ProcessNodeFieldPermissionMapper;
 import com.cat.simple.process.model.designer.RawData;
 import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
-import com.cat.simple.process.model.entity.ProcessDefinitionBytearrayDO;
+import com.cat.simple.process.model.entity.ProcessDefinitionContentDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
+import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionDO;
-import com.cat.simple.process.model.vo.ProcessDefinitionVO;
+import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.service.ProcessFormService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.engine.RepositoryService;
+import org.flowable.engine.repository.Deployment;
+import org.flowable.engine.repository.DeploymentBuilder;
+import org.flowable.engine.repository.ProcessDefinition;
+import org.flowable.engine.repository.ProcessDefinitionQuery;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +47,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -53,7 +60,8 @@ import static org.mockito.Mockito.*;
 class ProcessDefinitionServiceImplTest {
 
     @Mock private ProcessDefinitionMapper definitionMapper;
-    @Mock private ProcessDefinitionBytearrayMapper bytearrayMapper;
+    @Mock private ProcessDefinitionVersionMapper versionMapper;
+    @Mock private ProcessDefinitionContentMapper contentMapper;
     @Mock private ProcessDefinitionFormMapper definitionFormMapper;
     @Mock private ProcessNodeFieldPermissionMapper fieldPermissionMapper;
     @Mock private ProcessGatewayConditionMapper gatewayConditionMapper;
@@ -72,13 +80,13 @@ class ProcessDefinitionServiceImplTest {
     static void initMybatisLambdaCache() {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, ProcessGatewayConditionDO.class);
-        TableInfoHelper.initTableInfo(assistant, ProcessDefinitionBytearrayDO.class);
+        TableInfoHelper.initTableInfo(assistant, ProcessDefinitionVersionDO.class);
     }
 
     @BeforeEach
     void setUp() {
         service = new ProcessDefinitionServiceImpl(
-                definitionMapper, bytearrayMapper, definitionFormMapper, fieldPermissionMapper,
+                definitionMapper, versionMapper, contentMapper, definitionFormMapper, fieldPermissionMapper,
                 gatewayConditionMapper, gatewayConditionNodeMapper, repositoryServiceProvider,
                 flowableFacade, gatewayConditionValidator, gatewayConditionEngine,
                 processFormService, guard, userNameHelper);
@@ -93,14 +101,15 @@ class ProcessDefinitionServiceImplTest {
     }
 
     @Test
-    @DisplayName("add：非法流程分类被拦截，合法草稿调用网关校验并入库")
+    @DisplayName("add：非法流程分类被拦截，合法草稿分别写入版本元数据表与内容大字段表（共享主键）")
     void addValidatesCategoryAndPersistsDraft() {
         ProcessDefinitionCreateDTO bad = new ProcessDefinitionCreateDTO()
                 .setProcessName("测试").setProcessCategory("invalid").setRawData(new RawData());
         assertThrows(BaseBusinessException.class, () -> service.add(bad));
 
+        RawData rawData = new RawData();
         ProcessDefinitionCreateDTO dto = new ProcessDefinitionCreateDTO()
-                .setProcessName("请假流程").setProcessCategory("oa").setRawData(new RawData());
+                .setProcessName("请假流程").setProcessCategory("oa").setRawData(rawData);
         when(flowableFacade.buildBpmn(any(), any(), any(), any(), any()))
                 .thenReturn(new BpmnBuildResult(new BpmnModel(), "<xml/>", List.of(), List.of(), List.of()));
         doAnswer(inv -> {
@@ -108,28 +117,139 @@ class ProcessDefinitionServiceImplTest {
             entity.setId(100);
             return 1;
         }).when(definitionMapper).insert(any(ProcessDefinitionDO.class));
+        doAnswer(inv -> {
+            ProcessDefinitionVersionDO version = inv.getArgument(0);
+            version.setId(1001L);
+            return 1;
+        }).when(versionMapper).insert(any(ProcessDefinitionVersionDO.class));
         when(definitionMapper.selectById(100)).thenReturn(new ProcessDefinitionDO()
                 .setId(100).setProcessKey("process_abc").setProcessName("请假流程")
                 .setStatus(ProcessConstants.DEF_STATUS_DRAFT).setVersion(ProcessConstants.VERSION_DRAFT).setCreateBy("10"));
-        when(bytearrayMapper.selectOne(any())).thenReturn(new ProcessDefinitionBytearrayDO()
-                .setProcessDefinitionId(100).setVersion(ProcessConstants.VERSION_DRAFT).setRawData(new RawData()));
+        when(versionMapper.selectOne(any())).thenReturn(new ProcessDefinitionVersionDO()
+                .setId(1001L).setProcessDefinitionId(100).setVersion(ProcessConstants.VERSION_DRAFT).setVersionNum(0));
+        when(contentMapper.selectById(1001L)).thenReturn(new ProcessDefinitionContentDO()
+                .setVersionId(1001L).setProcessDefinitionId(100).setRawData(rawData));
         when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "测试员"));
 
-        ProcessDefinitionVO vo = service.add(dto);
+        ProcessDefinitionDetailVO vo = service.add(dto);
         assertEquals(100, vo.getId());
         assertEquals("测试员", vo.getCreateByName());
+        assertSame(rawData, vo.getRawData());
+
+        ArgumentCaptor<ProcessDefinitionVersionDO> verCaptor = ArgumentCaptor.forClass(ProcessDefinitionVersionDO.class);
+        verify(versionMapper).insert(verCaptor.capture());
+        assertEquals(ProcessConstants.VERSION_DRAFT, verCaptor.getValue().getVersion());
+        assertEquals(0, verCaptor.getValue().getVersionNum());
+
+        ArgumentCaptor<ProcessDefinitionContentDO> contentCaptor = ArgumentCaptor.forClass(ProcessDefinitionContentDO.class);
+        verify(contentMapper).insert(contentCaptor.capture());
+        assertEquals(1001L, contentCaptor.getValue().getVersionId());
+        assertEquals(100, contentCaptor.getValue().getProcessDefinitionId());
+        assertSame(rawData, contentCaptor.getValue().getRawData());
+
         verify(gatewayConditionValidator).validate(any());
         verify(processFormService).saveDraftBindings(eq(100), any(), any(), any(), eq("10"));
     }
 
     @Test
-    @DisplayName("rollback：回滚历史版本时同步将主表 status 置为 0 且 version 置为 DRAFT")
+    @DisplayName("deploy：记录 versionNum、Flowable 引擎映射 ID 与发布说明，写入内容表并清理 DRAFT")
+    void deployRecordsVersionMetadataContentAndCleansDraft() {
+        RawData rawData = new RawData();
+        ProcessDefinitionDO definition = new ProcessDefinitionDO()
+                .setId(1).setProcessKey("process_leave").setProcessName("请假流程")
+                .setProcessCategory("oa").setStatus(ProcessConstants.DEF_STATUS_DRAFT)
+                .setVersion(ProcessConstants.VERSION_DRAFT).setCreateBy("10");
+        ProcessDefinitionVersionDO draftVersion = new ProcessDefinitionVersionDO()
+                .setId(10L).setProcessDefinitionId(1).setVersion(ProcessConstants.VERSION_DRAFT).setVersionNum(0);
+        ProcessDefinitionContentDO draftContent = new ProcessDefinitionContentDO()
+                .setVersionId(10L).setProcessDefinitionId(1).setRawData(rawData);
+
+        when(definitionMapper.selectById(1)).thenReturn(definition);
+        // 第 1 次查 DRAFT，第 2 次 deleteVersionArtifacts 查 DRAFT，第 3 次 info 查新发布版本 "2"
+        ProcessDefinitionVersionDO publishedLoaded = new ProcessDefinitionVersionDO()
+                .setId(20L).setProcessDefinitionId(1).setVersion("2").setVersionNum(2)
+                .setFlowableDeploymentId("dep-99").setFlowableProcDefId("process_leave:2:88")
+                .setPublishRemark("新增会签节点");
+        when(versionMapper.selectOne(any())).thenReturn(draftVersion, draftVersion, publishedLoaded);
+        when(contentMapper.selectById(10L)).thenReturn(draftContent);
+        when(contentMapper.selectById(20L)).thenReturn(new ProcessDefinitionContentDO()
+                .setVersionId(20L).setProcessDefinitionId(1).setRawData(rawData)
+                .setXml("<definitions/>".getBytes(StandardCharsets.UTF_8)));
+        when(flowableFacade.buildBpmn(any(), any(), any(), any(), any()))
+                .thenReturn(new BpmnBuildResult(new BpmnModel(), "<definitions/>", List.of(), List.of(), List.of()));
+
+        RepositoryService repositoryService = mock(RepositoryService.class);
+        DeploymentBuilder deploymentBuilder = mock(DeploymentBuilder.class);
+        Deployment deployment = mock(Deployment.class);
+        ProcessDefinitionQuery pdQuery = mock(ProcessDefinitionQuery.class);
+        ProcessDefinition deployedPd = mock(ProcessDefinition.class);
+        when(repositoryServiceProvider.getIfAvailable()).thenReturn(repositoryService);
+        when(repositoryService.createDeployment()).thenReturn(deploymentBuilder);
+        when(deploymentBuilder.addBpmnModel(anyString(), any())).thenReturn(deploymentBuilder);
+        when(deploymentBuilder.name(any())).thenReturn(deploymentBuilder);
+        when(deploymentBuilder.category(any())).thenReturn(deploymentBuilder);
+        when(deploymentBuilder.key(any())).thenReturn(deploymentBuilder);
+        when(deploymentBuilder.deploy()).thenReturn(deployment);
+        when(deployment.getId()).thenReturn("dep-99");
+        when(repositoryService.createProcessDefinitionQuery()).thenReturn(pdQuery);
+        when(pdQuery.processDefinitionKey("process_leave")).thenReturn(pdQuery);
+        when(pdQuery.latestVersion()).thenReturn(pdQuery);
+        when(pdQuery.singleResult()).thenReturn(deployedPd);
+        when(deployedPd.getVersion()).thenReturn(2);
+        when(deployedPd.getId()).thenReturn("process_leave:2:88");
+
+        doAnswer(inv -> {
+            ProcessDefinitionVersionDO v = inv.getArgument(0);
+            v.setId(20L);
+            return 1;
+        }).when(versionMapper).insert(any(ProcessDefinitionVersionDO.class));
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "管理员"));
+
+        ProcessDefinitionDetailVO vo = service.deploy(1, "  新增会签节点  ");
+        assertEquals("2", vo.getVersion());
+        assertEquals("<definitions/>", vo.getXmlStr());
+
+        ArgumentCaptor<ProcessDefinitionVersionDO> verCaptor = ArgumentCaptor.forClass(ProcessDefinitionVersionDO.class);
+        verify(versionMapper).insert(verCaptor.capture());
+        ProcessDefinitionVersionDO savedVer = verCaptor.getValue();
+        assertEquals("2", savedVer.getVersion());
+        assertEquals(2, savedVer.getVersionNum());
+        assertEquals("dep-99", savedVer.getFlowableDeploymentId());
+        assertEquals("process_leave:2:88", savedVer.getFlowableProcDefId());
+        assertEquals("新增会签节点", savedVer.getPublishRemark());
+
+        ArgumentCaptor<ProcessDefinitionContentDO> contentCaptor = ArgumentCaptor.forClass(ProcessDefinitionContentDO.class);
+        verify(contentMapper).insert(contentCaptor.capture());
+        assertEquals(20L, contentCaptor.getValue().getVersionId());
+        assertArrayEquals("<definitions/>".getBytes(StandardCharsets.UTF_8), contentCaptor.getValue().getXml());
+
+        verify(contentMapper).deleteById(10L);
+        verify(versionMapper).deleteById(10L);
+    }
+
+    @Test
+    @DisplayName("rollback：回滚历史版本时复制内容到全新 DRAFT 并重置主表 status=0、version=DRAFT")
     void rollbackResetsVersionToDraft() {
+        RawData targetRaw = new RawData();
         ProcessDefinitionDO def = new ProcessDefinitionDO()
                 .setId(1).setProcessKey("p1").setStatus("1").setVersion("3").setCreateBy("10");
+        ProcessDefinitionVersionDO targetVer = new ProcessDefinitionVersionDO()
+                .setId(22L).setProcessDefinitionId(1).setVersion("2").setVersionNum(2);
+        ProcessDefinitionVersionDO newDraftVer = new ProcessDefinitionVersionDO()
+                .setId(33L).setProcessDefinitionId(1).setVersion(ProcessConstants.VERSION_DRAFT).setVersionNum(0);
+
         when(definitionMapper.selectById(1)).thenReturn(def);
-        when(bytearrayMapper.selectOne(any())).thenReturn(new ProcessDefinitionBytearrayDO()
-                .setProcessDefinitionId(1).setVersion("2"));
+        // 1: 查目标版本 "2"; 2: deleteVersionArtifacts 查旧 DRAFT (无); 3: info 查新 DRAFT
+        when(versionMapper.selectOne(any())).thenReturn(targetVer, null, newDraftVer);
+        when(contentMapper.selectById(22L)).thenReturn(new ProcessDefinitionContentDO()
+                .setVersionId(22L).setProcessDefinitionId(1).setRawData(targetRaw));
+        when(contentMapper.selectById(33L)).thenReturn(new ProcessDefinitionContentDO()
+                .setVersionId(33L).setProcessDefinitionId(1).setRawData(targetRaw));
+        doAnswer(inv -> {
+            ProcessDefinitionVersionDO v = inv.getArgument(0);
+            v.setId(33L);
+            return 1;
+        }).when(versionMapper).insert(any(ProcessDefinitionVersionDO.class));
         when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "管理员"));
 
         service.rollback(new ProcessDefinitionRollbackDTO().setId(1).setVersion("2"));
@@ -138,22 +258,32 @@ class ProcessDefinitionServiceImplTest {
         verify(definitionMapper).updateById(captor.capture());
         assertEquals(ProcessConstants.DEF_STATUS_DRAFT, captor.getValue().getStatus());
         assertEquals(ProcessConstants.VERSION_DRAFT, captor.getValue().getVersion());
-        verify(bytearrayMapper).copyVersion(1, "2", ProcessConstants.VERSION_DRAFT);
+
+        ArgumentCaptor<ProcessDefinitionContentDO> contentCaptor = ArgumentCaptor.forClass(ProcessDefinitionContentDO.class);
+        verify(contentMapper).insert(contentCaptor.capture());
+        assertEquals(33L, contentCaptor.getValue().getVersionId());
+        assertSame(targetRaw, contentCaptor.getValue().getRawData());
+        assertNull(contentCaptor.getValue().getXml());
     }
 
     @Test
-    @DisplayName("versionList：按数字版本号降序排序（10 排在 2 前面）")
-    void versionListSortedNumericallyDesc() {
-        when(bytearrayMapper.selectList(any())).thenReturn(List.of(
-                new ProcessDefinitionBytearrayDO().setId(1L).setProcessDefinitionId(1).setVersion("2").setCreateBy("10"),
-                new ProcessDefinitionBytearrayDO().setId(2L).setProcessDefinitionId(1).setVersion("10").setCreateBy("10"),
-                new ProcessDefinitionBytearrayDO().setId(3L).setProcessDefinitionId(1).setVersion("1").setCreateBy("10")
+    @DisplayName("versionList：仅查轻量版本元数据表，不触碰内容大字段表，并回填元数据字段")
+    void versionListQueriesOnlyLightweightVersionTable() {
+        when(versionMapper.selectList(any())).thenReturn(List.of(
+                new ProcessDefinitionVersionDO().setId(2L).setProcessDefinitionId(1).setVersion("10").setVersionNum(10)
+                        .setFlowableDeploymentId("dep-10").setPublishRemark("大版本升级").setCreateBy("10"),
+                new ProcessDefinitionVersionDO().setId(1L).setProcessDefinitionId(1).setVersion("2").setVersionNum(2)
+                        .setFlowableDeploymentId("dep-2").setCreateBy("10")
         ));
         when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三"));
 
         List<ProcessDefinitionVersionVO> versions = service.versionList(1);
-        assertEquals(List.of("10", "2", "1"), versions.stream().map(ProcessDefinitionVersionVO::getVersion).toList());
+        assertEquals(List.of("10", "2"), versions.stream().map(ProcessDefinitionVersionVO::getVersion).toList());
+        assertEquals(10, versions.get(0).getVersionNum());
+        assertEquals("dep-10", versions.get(0).getFlowableDeploymentId());
+        assertEquals("大版本升级", versions.get(0).getPublishRemark());
         assertEquals("张三", versions.get(0).getCreateByName());
+        verifyNoInteractions(contentMapper);
     }
 
     @Test
@@ -161,10 +291,11 @@ class ProcessDefinitionServiceImplTest {
     void removeRejectsPreviouslyPublishedDefinition() {
         when(definitionMapper.selectById(1)).thenReturn(new ProcessDefinitionDO()
                 .setId(1).setStatus(ProcessConstants.DEF_STATUS_DRAFT).setVersion(ProcessConstants.VERSION_DRAFT));
-        when(bytearrayMapper.selectCount(any())).thenReturn(1L);
+        when(versionMapper.selectCount(any())).thenReturn(1L);
 
         assertThrows(BaseBusinessException.class, () -> service.remove(1));
         verify(definitionMapper, never()).deleteById(any(Integer.class));
+        verifyNoInteractions(contentMapper);
     }
 
 }

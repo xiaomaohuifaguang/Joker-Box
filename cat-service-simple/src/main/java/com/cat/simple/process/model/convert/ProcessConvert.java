@@ -1,8 +1,8 @@
 package com.cat.simple.process.model.convert;
 
-import com.cat.simple.process.model.entity.ProcessDefinitionBytearrayDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
+import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionDO;
 import com.cat.simple.process.model.entity.ProcessHandleInfoDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
@@ -40,9 +40,9 @@ public interface ProcessConvert {
 
     List<ProcessDefinitionVO> toDefinitionVOList(List<ProcessDefinitionDO> entities);
 
-    ProcessDefinitionVersionVO toVersionVO(ProcessDefinitionBytearrayDO entity);
+    ProcessDefinitionVersionVO toVersionVO(ProcessDefinitionVersionDO entity);
 
-    List<ProcessDefinitionVersionVO> toVersionVOList(List<ProcessDefinitionBytearrayDO> entities);
+    List<ProcessDefinitionVersionVO> toVersionVOList(List<ProcessDefinitionVersionDO> entities);
 
     ProcessDefinitionFormVO toFormBindingVO(ProcessDefinitionFormDO entity);
 

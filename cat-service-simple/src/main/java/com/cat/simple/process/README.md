@@ -13,16 +13,17 @@
   - `engine/back/`：`BackEngine`（支持 `PREV`/`SPECIFIC`/`CHOOSE`、多实例与并行分支收敛退回、`AUTO`/`LAST_HANDLER`/`REASSIGN` 策略且保护 `CLAIM`/`RANDOM` 语义）
   - `engine/guard/`：`ProcessGuard`（凭 `taskId` 反查并绑定活跃实例，杜绝跨实例越权）
   - `engine/recorder/`：`HandleInfoRecorder`（单一写入入口 + Jackson `extra` 序列化）
-  - `engine/hook/`：`ProcessLifecycleHook` + `ProcessHookContext` 生命周期扩展点
-  - `engine/listener/`：`ApprovalTaskCreateListener`（`autoApproveIfSelf` 事务提交后独立事务自动通过）、`NodeRoundEventListener`、`ProcessInstanceEndListener`
-  - `engine/ProcessActionExecutor`：无状态事务编排器，统一执行发起/认领/通过/自动通过/拒绝/驳回
+  - `engine/hook/`：`ProcessLifecycleHook`（恒定 3 方法：`supports()` / `before()` / `after()`）、`ProcessHookDispatcher`（按 `@Order` 与 `supports()` 精准分发）、`ProcessHookContext` 及示例 `LoggingProcessLifecycleHook`
+  - `engine/listener/`：`ApprovalTaskCreateListener`（`autoApproveIfSelf` 事务提交后经 `AutoPassTaskHandler` 以 `REQUIRES_NEW` 独立事务自动通过）、`NodeRoundEventListener`、`ProcessInstanceEndListener`
+  - `engine/action/`：`ProcessActionHandler`、`AbstractTaskActionHandler`（统一任务动作 5 步模板）、`ProcessActionDispatcher`（按 DTO 类型自动路由）及 `handler/` 下 6 个独立无状态处理器（`Start` / `Claim` / `Pass` / `Reject` / `Back` / `AutoPass`）
 
-## 数据表映射（零 DDL 兼容 `joker-box-dev`）
+## 数据表映射
 
 | 表名 | 实体 | 说明 |
 |---|---|---|
 | `cat_process_definition` | `ProcessDefinitionDO` | 流程定义主表（含逻辑删除 `deleted`） |
-| `cat_process_definition_bytearray` | `ProcessDefinitionBytearrayDO` | 版本隔离的 BPMN XML 与画布 `raw_data` 快照 |
+| `cat_process_definition_version` | `ProcessDefinitionVersionDO` | 流程定义版本轻量元数据表（`version_num` 排序、`flowable_deployment_id` / `flowable_proc_def_id` 引擎映射、`publish_remark` 发布说明；列表/历史/删除判定仅查此表） |
+| `cat_process_definition_content` | `ProcessDefinitionContentDO` | 流程定义版本大字段内容表（与版本表 1:1 共享主键 `version_id`，隔离 `raw_data` 与 BPMN `xml` 大字段，仅详情/发布/复制时按主键回表） |
 | `cat_process_definition_form` | `ProcessDefinitionFormDO` | 流程定义与动态表单绑定（`GLOBAL` / `NODE`） |
 | `cat_process_node_field_permission` | `ProcessNodeFieldPermissionDO` | 节点级表单字段权限（`VISIBLE`/`READONLY`/`HIDDEN`/`REQUIRED`） |
 | `cat_process_gateway_condition` | `ProcessGatewayConditionDO` | 排他/包容网关连线条件（`NATIVE` / `CUSTOM` / 默认走向） |
@@ -31,7 +32,7 @@
 | `cat_process_instance_form` | `ProcessInstanceFormDO` | 流程实例与动态表单实例关联表 |
 | `cat_process_handle_info` | `ProcessHandleInfoDO` | 流程处理历史记录表（含节点轮次 `round` 与 JSON `extra`） |
 
-> 此外，多视角待办/待认领分页与引擎运行态读写 Flowable 既有 `ACT_*` 表；`application-dev.yaml` 显式关闭 `flowable.database-schema-update=false` 与 `flowable.check-process-definitions=false`，严禁任何 DDL 变更。
+> 此外，多视角待办/待认领分页与引擎运行态读写 Flowable `ACT_*` 表；`application-dev.yaml` 显式关闭 `flowable.database-schema-update=false` 与 `flowable.check-process-definitions=false`，表结构由手工 DDL 显式演进。
 
 ## 缓存 Key 与配置项
 

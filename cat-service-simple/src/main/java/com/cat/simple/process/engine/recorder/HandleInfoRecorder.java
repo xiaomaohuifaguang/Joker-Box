@@ -18,7 +18,6 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -83,22 +82,6 @@ public class HandleInfoRecorder {
                 .setRound(resolvedRound)
                 .setExtra(extraJson)
                 .setHandleTime(LocalDateTime.now()));
-    }
-
-    /**
-     * 便捷记录驳回动作（使用 Jackson 序列化目标节点信息，避免手拼 JSON 损坏）
-     */
-    public void recordBack(ProcessInstanceDO instance,
-                           Task task,
-                           Integer round,
-                           String operatorUserId,
-                           String remark,
-                           String targetNodeId,
-                           String targetNodeName) {
-        Map<String, Object> extra = new LinkedHashMap<>();
-        extra.put("targetNodeId", targetNodeId);
-        extra.put("targetNodeName", targetNodeName == null ? "" : targetNodeName);
-        recordTaskHandle(instance, task, round, operatorUserId, HandleTypeEnum.BACK, remark, extra);
     }
 
     /**

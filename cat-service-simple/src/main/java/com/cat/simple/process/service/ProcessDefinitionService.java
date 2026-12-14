@@ -31,7 +31,7 @@ public interface ProcessDefinitionService {
     /**
      * 部署发布流程定义（BPMN 拓扑 + 网关条件 + 表单版本全量校验，生成新数字版本快照并清理 DRAFT）
      */
-    ProcessDefinitionDetailVO deploy(Integer id);
+    ProcessDefinitionDetailVO deploy(Integer id, String publishRemark);
 
     /**
      * 删除从未发布过的草稿流程定义（级联清理 DRAFT 快照与派生配置）

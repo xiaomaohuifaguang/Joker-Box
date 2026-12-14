@@ -13,28 +13,27 @@ import lombok.experimental.Accessors;
 import java.time.LocalDateTime;
 
 /**
- * 流程定义 BPMN 与画布快照表（{@code cat_process_definition_bytearray}）持久化实体
+ * 流程定义版本大字段内容表（{@code cat_process_definition_content}）持久化实体
+ * <p>
+ * 与 {@link ProcessDefinitionVersionDO} 采用 1:1 共享主键 {@code version_id}。
+ * </p>
  */
 @Data
 @Accessors(chain = true)
-@TableName(value = "cat_process_definition_bytearray", autoResultMap = true)
-public class ProcessDefinitionBytearrayDO {
+@TableName(value = "cat_process_definition_content", autoResultMap = true)
+public class ProcessDefinitionContentDO {
 
-    @TableId(value = "id", type = IdType.AUTO)
-    private Long id;
+    @TableId(value = "version_id", type = IdType.INPUT)
+    private Long versionId;
 
     private Integer processDefinitionId;
-
-    private String version;
-
-    private byte[] xml;
 
     @TableField(value = "raw_data", typeHandler = ProcessRawDataTypeHandler.class)
     private RawData rawData;
 
-    private String createBy;
+    private byte[] xml;
 
-    @TableField(fill = FieldFill.INSERT)
-    private LocalDateTime createTime;
+    @TableField(fill = FieldFill.INSERT_UPDATE)
+    private LocalDateTime updateTime;
 
 }

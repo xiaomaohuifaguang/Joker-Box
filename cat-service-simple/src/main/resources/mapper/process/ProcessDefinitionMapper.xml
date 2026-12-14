@@ -40,13 +40,13 @@
             cpd.create_time,
             cpd.update_time,
             cpd.deleted,
-            cpdb.version
+            cpdv.version
         FROM cat_process_definition cpd
-        INNER JOIN cat_process_definition_bytearray cpdb
-            ON cpd.id = cpdb.process_definition_id
+        INNER JOIN cat_process_definition_version cpdv
+            ON cpd.id = cpdv.process_definition_id
         WHERE cpd.id = #{id}
           AND cpd.deleted = '0'
-          AND cpdb.version = #{version}
+          AND cpdv.version = #{version}
         LIMIT 1
     </select>
 

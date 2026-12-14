@@ -10,6 +10,7 @@ import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
 import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
@@ -91,7 +92,8 @@ class BackEngineAndGuardTest {
         when(task.getName()).thenReturn("审批");
         when(task.getTaskDefinitionKey()).thenReturn("u2");
 
-        recorder.recordBack(instance, task, 2, "10", "退回重填", "u1", "带\"引号\"节点");
+        recorder.recordTaskHandle(instance, task, 2, "10", HandleTypeEnum.BACK, "退回重填",
+                java.util.Map.of("targetNodeId", "u1", "targetNodeName", "带\"引号\"节点"));
 
         ArgumentCaptor<ProcessHandleInfoDO> captor = ArgumentCaptor.forClass(ProcessHandleInfoDO.class);
         verify(handleInfoMapper).insert(captor.capture());
