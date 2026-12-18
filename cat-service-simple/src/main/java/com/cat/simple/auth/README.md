@@ -15,7 +15,7 @@
 
 - **白名单与自服务路径**：
   - 免登录白名单（`cat.security.whitelist`）：`/auth/getToken`、`/auth/register`、`/auth/mailCode`、`/auth/avatar`。
-  - 登录后自服务路径（`AUTHENTICATED_SELF_PATHS`）：`/auth/logout`、`/auth/userInfo`、`/auth/changePassword`、`/auth/updateUserInfo`、`/auth/avatarUpload`。
+  - 登录后自服务与基础读路径（`AUTHENTICATED_SELF_PATHS`）：`/auth/logout`、`/auth/userInfo`、`/auth/changePassword`、`/auth/updateUserInfo`、`/auth/avatarUpload`、`/org/getOrgTree`、`/org/selectorInitByIds`、`/user/selectorByScope`、`/user/selectorInitByIds`、`/dynamicForm/fieldTypes`、`/dynamicForm/custom/action`。
 - **高频热路径零 SQL**：`GET /auth/userInfo` 完全基于 `LoginUser` + `RoleConstants.ALL_ROLES` + `OrgConstants.ORG_TREE` + `UserConstants.USER_EXTEND` + 菜单缓存组装。
 - **多端令牌淘汰**：使用 `UserConstants.USER_TOKENS` ZSet 维护每用户在线 `jti`，登录时清过期项并按 `max-login-devices` FIFO 淘汰最早设备；修改密码或修改用户名后在 `afterCommit` 清空 `USER_TOKENS` 强制重新登录。
 - **第三方 OAuth2 登录**：当前阶段暂不接入。

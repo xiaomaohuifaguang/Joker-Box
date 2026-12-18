@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.cat.simple.system.model.dto.UserQueryDTO;
 import com.cat.simple.system.model.entity.UserDO;
+import com.cat.simple.system.model.entity.UserOrgPair;
 import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.model.vo.UserVO;
 import org.apache.ibatis.annotations.Param;
@@ -21,6 +22,13 @@ public interface UserMapper extends BaseMapper<UserDO> {
     List<UserSelectorVO> selectUsersByRoleIds(@Param("roleIds") List<Integer> roleIds);
 
     List<UserSelectorVO> selectUsersByOrgIds(@Param("orgIds") List<Integer> orgIds);
+
+    List<UserSelectorVO> selectUsersByScope(@Param("orgIds") List<Integer> orgIds,
+                                            @Param("roleIds") List<Integer> roleIds,
+                                            @Param("search") String search,
+                                            @Param("limit") int limit);
+
+    List<UserOrgPair> selectUserOrgPairs(@Param("userIds") List<Integer> userIds);
 
     int insertUserAndRole(@Param("userId") Integer userId,
                           @Param("roleId") Integer roleId,

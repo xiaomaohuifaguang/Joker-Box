@@ -10,6 +10,13 @@ import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.form.constant.FormConstants;
+import com.cat.simple.form.enums.DynamicFormFieldType;
+import com.cat.simple.form.field.AbstractCustomFieldHandler;
+import com.cat.simple.form.field.AbstractFormFieldHandler;
+import com.cat.simple.form.field.FormFieldRegistry;
+import com.cat.simple.form.field.model.CustomActionContext;
+import com.cat.simple.form.field.model.FieldDefaultValueContext;
+import com.cat.simple.form.field.model.FieldTypeDescriptor;
 import com.cat.simple.form.mapper.DynamicFormFieldGroupMapper;
 import com.cat.simple.form.mapper.DynamicFormFieldInstanceMapper;
 import com.cat.simple.form.mapper.DynamicFormFieldMapper;
@@ -19,6 +26,7 @@ import com.cat.simple.form.mapper.DynamicFormLinkageRuleMapper;
 import com.cat.simple.form.mapper.DynamicFormMapper;
 import com.cat.simple.form.mapper.DynamicFormPublishHistoryMapper;
 import com.cat.simple.form.model.convert.DynamicFormConvert;
+import com.cat.simple.form.model.dto.CustomFieldActionDTO;
 import com.cat.simple.form.model.dto.DynamicFormCreateDTO;
 import com.cat.simple.form.model.dto.DynamicFormFieldDTO;
 import com.cat.simple.form.model.dto.DynamicFormFieldGroupDTO;
@@ -46,7 +54,9 @@ import com.cat.simple.form.model.vo.DynamicFormVO;
 import com.cat.simple.form.service.DynamicFormService;
 import com.cat.simple.form.support.FormDataValidator;
 import com.cat.simple.form.support.FormSchemaValidator;
+import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.UserSelectorVO;
+import com.cat.simple.system.service.OrgService;
 import com.cat.simple.system.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -56,6 +66,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -83,6 +94,8 @@ public class DynamicFormServiceImpl implements DynamicFormService {
     private final DynamicFormInstanceMapper dynamicFormInstanceMapper;
     private final DynamicFormFieldInstanceMapper dynamicFormFieldInstanceMapper;
     private final UserService userService;
+    private final OrgService orgService;
+    private final FormFieldRegistry formFieldRegistry;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -146,6 +159,11 @@ public class DynamicFormServiceImpl implements DynamicFormService {
 
     @Override
     public DynamicFormVO info(String id, String version) {
+        return info(id, version, false);
+    }
+
+    @Override
+    public DynamicFormVO info(String id, String version, boolean resolveDefault) {
         DynamicFormDO form = requireForm(id);
         String targetVersion;
         if (FormConstants.STATUS_PUBLISHED.equals(form.getStatus())) {
@@ -155,7 +173,28 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         } else {
             targetVersion = FormConstants.VERSION_DRAFT;
         }
-        return assembleFormVO(form, targetVersion, null);
+        return assembleFormVO(form, targetVersion, null, resolveDefault);
+    }
+
+    @Override
+    public List<FieldTypeDescriptor> listFieldTypes() {
+        return effectiveRegistry().listDescriptors();
+    }
+
+    @Override
+    public Object executeCustomAction(CustomFieldActionDTO dto) {
+        if (dto == null || !StringUtils.hasText(dto.getCustomType()) || !StringUtils.hasText(dto.getAction())) {
+            throw new BaseBusinessException("自定义字段动作参数不完整");
+        }
+        AbstractCustomFieldHandler<?, ?> handler = effectiveRegistry().getRequiredCustomHandler(dto.getCustomType());
+        LoginUser loginUser = SecurityUtils.getLoginUserOrNull();
+        CustomActionContext ctx = new CustomActionContext(
+                dto.getFormId(),
+                dto.getFieldId(),
+                dto.getFormData(),
+                loginUser
+        );
+        return handler.handleAction(dto.getAction().trim(), dto.getParams(), ctx);
     }
 
     @Override
@@ -176,8 +215,8 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         }
         requireOwnerOrAdmin(form.getCreateBy(), "仅创建人或管理员可发布该表单");
 
-        DynamicFormVO draftForm = assembleFormVO(form, FormConstants.VERSION_DRAFT, null);
-        FormSchemaValidator.validateBeforeDeploy(draftForm);
+        DynamicFormVO draftForm = assembleFormVO(form, FormConstants.VERSION_DRAFT, null, false);
+        FormSchemaValidator.validateBeforeDeploy(draftForm, effectiveRegistry());
 
         int nextVersionNum = 1;
         if (StringUtils.hasText(form.getVersion()) && !FormConstants.VERSION_DRAFT.equals(form.getVersion())) {
@@ -242,7 +281,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                 ? new LinkedHashMap<>()
                 : new LinkedHashMap<>(dto.getData());
         List<DynamicFormLinkageRuleVO> rules = loadLinkageRules(dto.getFormId(), version);
-        FormDataValidator.validate(fields, submittedData, rules);
+        FormDataValidator.validate(fields, submittedData, rules, effectiveRegistry(), SecurityUtils.getLoginUserOrNull());
 
         String userId = currentUserId();
         LocalDateTime now = LocalDateTime.now();
@@ -292,6 +331,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             version = resolvePublishedVersion(instance.getFormId(), instance.getVersion());
             fields = loadFieldDOs(instance.getFormId(), version);
             trimUnknownKeys(fields, incomingData);
+            normalizeIncomingData(fields, incomingData);
             instance.setUpdateTime(now);
             instance.mergeFormData(incomingData);
             dynamicFormInstanceMapper.updateById(instance);
@@ -302,6 +342,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             version = resolvePublishedVersion(dto.getFormId(), dto.getVersion());
             fields = loadFieldDOs(dto.getFormId(), version);
             trimUnknownKeys(fields, incomingData);
+            normalizeIncomingData(fields, incomingData);
             instance = new DynamicFormInstanceDO()
                     .setFormId(dto.getFormId())
                     .setVersion(version)
@@ -373,7 +414,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         }
         DynamicFormDO form = requireForm(instance.getFormId());
         Map<String, Object> dataMap = instance.getFormData() == null ? Map.of() : instance.getFormData();
-        return assembleFormVO(form, instance.getVersion(), dataMap)
+        return assembleFormVO(form, instance.getVersion(), dataMap, false)
                 .setVersion(instance.getVersion())
                 .setFormInstanceId(instance.getId());
     }
@@ -412,6 +453,50 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             return List.of();
         }
         return dynamicFormInstanceMapper.selectFieldInstances(formInstanceId);
+    }
+
+    @Override
+    public Boolean evaluateFieldCondition(String formId, String formVersion,
+                                          String fieldPath, Object actualValue,
+                                          String operator, Object expectedValue) {
+        if (!StringUtils.hasText(formId) || !StringUtils.hasText(formVersion) || !StringUtils.hasText(fieldPath)) {
+            return null;
+        }
+        FormFieldRegistry.FieldPath parsed = FormFieldRegistry.splitFieldPath(fieldPath);
+        DynamicFormFieldDO field = findFieldDO(formId, formVersion, parsed.rootFieldId());
+        if (field == null) {
+            return null;
+        }
+        AbstractFormFieldHandler<?, ?> handler = effectiveRegistry().findHandler(field.getType(), field.getCustomType());
+        if (handler == null) {
+            return null;
+        }
+        return handler.compare(field, actualValue, parsed.subKey(), operator, expectedValue);
+    }
+
+    @Override
+    public void validateFieldCondition(String formId, String formVersion,
+                                       String fieldPath, String operator, Object targetValue) {
+        if (!StringUtils.hasText(formId) || !StringUtils.hasText(formVersion) || !StringUtils.hasText(fieldPath)) {
+            return;
+        }
+        FormFieldRegistry.FieldPath parsed = FormFieldRegistry.splitFieldPath(fieldPath);
+        DynamicFormFieldDO fieldDO = findFieldDO(formId, formVersion, parsed.rootFieldId());
+        if (fieldDO == null) {
+            throw new BaseBusinessException("网关条件引用的表单字段不存在: " + fieldPath);
+        }
+        DynamicFormFieldVO fieldVO = DynamicFormConvert.INSTANCE.toFieldVO(fieldDO);
+        AbstractFormFieldHandler<?, ?> handler = effectiveRegistry().getRequiredHandler(
+                fieldVO.getType(), fieldVO.getCustomType());
+        if (!handler.supportsSubKey(fieldVO, parsed.subKey())) {
+            throw new BaseBusinessException("网关条件不支持该字段子维度: " + fieldPath);
+        }
+        String normalizedOp = operator == null ? "" : operator.trim().toUpperCase();
+        if (!handler.supportedOperators(fieldVO, parsed.subKey()).contains(normalizedOp)) {
+            throw new BaseBusinessException("字段 [" + fieldPath + "] 不支持的网关条件运算符: " + operator);
+        }
+        handler.validateConditionValue(fieldVO, parsed.subKey(), normalizedOp, targetValue,
+                "网关条件字段 [" + fieldPath + "]");
     }
 
     // ---------- private helpers ----------
@@ -459,7 +544,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                     .map(DynamicFormConvert.INSTANCE::toFieldVOFromDTO)
                     .forEach(allFields::add);
         }
-        FormSchemaValidator.validateDraftFields(allFields);
+        FormSchemaValidator.validateDraftFields(allFields, effectiveRegistry());
     }
 
     private void persistSchemaSnapshot(String formId, String version,
@@ -504,6 +589,11 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                     .setCreateBy(createBy)
                     .setCreateTime(now)
                     .setUpdateTime(now);
+            if (fieldDO.getType() == DynamicFormFieldType.CUSTOM) {
+                fieldDO.setCustomType(FormFieldRegistry.normalizeCustomType(fieldDO.getCustomType()));
+            } else {
+                fieldDO.setCustomType(null);
+            }
             if (fieldDO.getSort() == null) {
                 fieldDO.setSort(i);
             }
@@ -678,7 +768,8 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         }
     }
 
-    private DynamicFormVO assembleFormVO(DynamicFormDO form, String version, Map<String, Object> instanceValues) {
+    private DynamicFormVO assembleFormVO(DynamicFormDO form, String version,
+                                         Map<String, Object> instanceValues, boolean resolveDefault) {
         List<DynamicFormFieldGroupDO> groupDOs = dynamicFormFieldGroupMapper.selectList(
                 new LambdaQueryWrapper<DynamicFormFieldGroupDO>()
                         .eq(DynamicFormFieldGroupDO::getFormId, form.getId())
@@ -691,6 +782,9 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             for (DynamicFormFieldVO fieldVO : fieldVOs) {
                 fieldVO.setValue(instanceValues.get(fieldVO.getFieldId()));
             }
+            enrichFieldDisplayValues(fieldVOs, false);
+        } else if (resolveDefault) {
+            resolveDynamicDefaultsAndEnrich(fieldVOs);
         }
 
         Map<String, List<DynamicFormFieldVO>> groupFieldMap = fieldVOs.stream()
@@ -709,6 +803,76 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                 .setGroups(groupVOs)
                 .setFields(ungrouped)
                 .setLinkageRules(loadLinkageRules(form.getId(), version));
+    }
+
+    private void resolveDynamicDefaultsAndEnrich(List<DynamicFormFieldVO> fieldVOs) {
+        if (CollectionUtils.isEmpty(fieldVOs)) {
+            return;
+        }
+        FormFieldRegistry registry = effectiveRegistry();
+        LoginUser loginUser = SecurityUtils.getLoginUserOrNull();
+        boolean hasCustom = fieldVOs.stream().anyMatch(f -> f.getType() == DynamicFormFieldType.CUSTOM);
+        OrgTreeVO orgTree = (hasCustom && orgService != null) ? orgService.getOrgTree() : null;
+        FieldDefaultValueContext defaultCtx = new FieldDefaultValueContext(loginUser, orgTree);
+        for (DynamicFormFieldVO fieldVO : fieldVOs) {
+            AbstractFormFieldHandler<?, ?> handler = registry.findHandler(fieldVO.getType(), fieldVO.getCustomType());
+            if (handler != null) {
+                Object resolved = handler.resolveDefaultValue(fieldVO, defaultCtx);
+                fieldVO.setDefaultValue(resolved);
+            }
+        }
+        enrichFieldDisplayValues(fieldVOs, true);
+    }
+
+    private void enrichFieldDisplayValues(List<DynamicFormFieldVO> fieldVOs, boolean fromDefaultValue) {
+        if (CollectionUtils.isEmpty(fieldVOs)) {
+            return;
+        }
+        FormFieldRegistry registry = effectiveRegistry();
+        for (DynamicFormFieldVO fieldVO : fieldVOs) {
+            Object raw = fromDefaultValue ? fieldVO.getDefaultValue() : fieldVO.getValue();
+            if (raw == null) {
+                continue;
+            }
+            AbstractFormFieldHandler<?, ?> handler = registry.findHandler(fieldVO.getType(), fieldVO.getCustomType());
+            if (handler == null) {
+                continue;
+            }
+            List<Object> enriched = handler.batchEnrichDisplay(fieldVO, Collections.singletonList(raw));
+            Object displayVal = CollectionUtils.isEmpty(enriched) ? null : enriched.getFirst();
+            fieldVO.setDisplayValue(displayVal);
+            fieldVO.setDisplaySummary(handler.formatSummary(fieldVO, raw, displayVal));
+        }
+    }
+
+    private void normalizeIncomingData(List<DynamicFormFieldDO> fields, Map<String, Object> incomingData) {
+        if (CollectionUtils.isEmpty(fields) || CollectionUtils.isEmpty(incomingData)) {
+            return;
+        }
+        FormFieldRegistry registry = effectiveRegistry();
+        for (DynamicFormFieldDO field : fields) {
+            if (!incomingData.containsKey(field.getFieldId())) {
+                continue;
+            }
+            AbstractFormFieldHandler<?, ?> handler = registry.findHandler(field.getType(), field.getCustomType());
+            if (handler != null) {
+                Object normalized = handler.normalizeValue(field, incomingData.get(field.getFieldId()));
+                incomingData.put(field.getFieldId(), normalized);
+            }
+        }
+    }
+
+    private DynamicFormFieldDO findFieldDO(String formId, String version, String fieldId) {
+        return dynamicFormFieldMapper.selectOne(
+                new LambdaQueryWrapper<DynamicFormFieldDO>()
+                        .eq(DynamicFormFieldDO::getFormId, formId)
+                        .eq(DynamicFormFieldDO::getVersion, version)
+                        .eq(DynamicFormFieldDO::getFieldId, fieldId)
+                        .last("LIMIT 1"));
+    }
+
+    private FormFieldRegistry effectiveRegistry() {
+        return formFieldRegistry != null ? formFieldRegistry : FormFieldRegistry.defaultBasicRegistry();
     }
 
     private List<DynamicFormFieldDO> loadFieldDOs(String formId, String version) {

@@ -1,6 +1,8 @@
 package com.cat.simple.form.service;
 
 import com.cat.common.model.page.PageResult;
+import com.cat.simple.form.field.model.FieldTypeDescriptor;
+import com.cat.simple.form.model.dto.CustomFieldActionDTO;
 import com.cat.simple.form.model.dto.DynamicFormCreateDTO;
 import com.cat.simple.form.model.dto.DynamicFormQueryDTO;
 import com.cat.simple.form.model.dto.DynamicFormUpdateDTO;
@@ -33,9 +35,24 @@ public interface DynamicFormService {
     void update(DynamicFormUpdateDTO dto);
 
     /**
-     * 查询动态表单详情（已发布或已停用状态支持按 {@code version} 查看历史快照）
+     * 查询动态表单详情（已发布或已停用状态支持按 {@code version} 查看历史快照，默认不解析动态默认值）
      */
     DynamicFormVO info(String id, String version);
+
+    /**
+     * 查询动态表单详情（{@code resolveDefault = true} 时解析动态默认值写回 {@code defaultValue} 并水合 {@code displayValue} / {@code displaySummary}）
+     */
+    DynamicFormVO info(String id, String version, boolean resolveDefault);
+
+    /**
+     * 查询全部已注册字段类型元数据（含 19 种基础字段与所有 {@code CUSTOM} 组件）
+     */
+    List<FieldTypeDescriptor> listFieldTypes();
+
+    /**
+     * 执行自定义组件字段通用后端动作（路由至对应 {@code AbstractCustomFieldHandler.handleAction}）
+     */
+    Object executeCustomAction(CustomFieldActionDTO dto);
 
     /**
      * 分页查询动态表单列表（通过 {@code UserService} 批量回填创建人昵称）
@@ -91,5 +108,20 @@ public interface DynamicFormService {
      * 查询表单实例的全部字段定义及其当前值（按 sort 升序，供流程等内部调用）
      */
     List<DynamicFormFieldVO> listFieldInstances(String formInstanceId);
+
+    /**
+     * 按表单字段定义评估条件表达式（支持 {@code fieldId} 与 {@code fieldId.subKey}，供流程网关跨域委托调用）
+     *
+     * @return 命中字段定义并完成比较时返回对应布尔结果；字段未在指定表单版本中定义时返回 {@code null} 供调用方降级
+     */
+    Boolean evaluateFieldCondition(String formId, String formVersion,
+                                   String fieldPath, Object actualValue,
+                                   String operator, Object expectedValue);
+
+    /**
+     * 按表单字段定义校验条件配置合法性（供流程网关保存/发布前跨域委托调用）
+     */
+    void validateFieldCondition(String formId, String formVersion,
+                                String fieldPath, String operator, Object targetValue);
 
 }

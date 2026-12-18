@@ -102,7 +102,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
 
         BpmnBuildResult buildResult = flowableFacade.buildBpmn(
                 processKey, dto.getProcessName(), dto.getProcessDescription(), dto.getRawData(), globalForm);
-        gatewayConditionValidator.validate(buildResult.gatewayConditions());
+        validateGatewayConditionsWithForm(buildResult.gatewayConditions(), globalForm);
 
         LocalDateTime now = LocalDateTime.now();
         ProcessDefinitionDO entity = new ProcessDefinitionDO()
@@ -159,7 +159,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
         ProcessDefinitionFormDO globalForm = toGlobalFormDO(dto.getGlobalFormBinding());
         BpmnBuildResult buildResult = flowableFacade.buildBpmn(
                 existing.getProcessKey(), dto.getProcessName(), dto.getProcessDescription(), dto.getRawData(), globalForm);
-        gatewayConditionValidator.validate(buildResult.gatewayConditions());
+        validateGatewayConditionsWithForm(buildResult.gatewayConditions(), globalForm);
 
         LocalDateTime now = LocalDateTime.now();
         existing.setProcessName(dto.getProcessName())
@@ -242,7 +242,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
                 draftContent.getRawData(),
                 globalForm);
         flowableFacade.validateBpmnModel(buildResult.bpmnModel());
-        gatewayConditionValidator.validate(buildResult.gatewayConditions());
+        validateGatewayConditionsWithForm(buildResult.gatewayConditions(), globalForm);
         processFormService.validateFormBindingsForDeploy(id, ProcessConstants.VERSION_DRAFT);
 
         // 2. 部署到 Flowable 引擎并取得新版本号与引擎侧 ID
@@ -669,6 +669,16 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
                 .setFormId(dto.getFormId())
                 .setFormVersion(dto.getFormVersion())
                 .setBindType(ProcessConstants.BIND_TYPE_GLOBAL);
+    }
+
+    private void validateGatewayConditionsWithForm(List<ProcessGatewayConditionVO> conditions,
+                                                   ProcessDefinitionFormDO globalForm) {
+        if (globalForm != null && StringUtils.hasText(globalForm.getFormId())
+                && StringUtils.hasText(globalForm.getFormVersion())) {
+            gatewayConditionValidator.validate(conditions, globalForm.getFormId(), globalForm.getFormVersion());
+        } else {
+            gatewayConditionValidator.validate(conditions);
+        }
     }
 
     private void validateCategory(String category) {

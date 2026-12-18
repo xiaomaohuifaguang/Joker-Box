@@ -54,9 +54,15 @@ class AuthSecurityTest {
         LocalEndpointAuthorizer authorizer = new LocalEndpointAuthorizer(roleService);
         LoginUser user = TestSecuritySupport.defaultUser();
 
-        // 已登录访问自服务路径直接放行
+        // 已登录访问自服务路径与表单/组织基础读接口直接放行
         assertThat(authorizer.isAllowed(user, "joker-box", "GET", "/auth/userInfo")).isTrue();
         assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/auth/logout")).isTrue();
+        assertThat(authorizer.isAllowed(user, "joker-box", "GET", "/org/getOrgTree")).isTrue();
+        assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/org/selectorInitByIds")).isTrue();
+        assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/user/selectorByScope")).isTrue();
+        assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/user/selectorInitByIds")).isTrue();
+        assertThat(authorizer.isAllowed(user, "joker-box", "GET", "/dynamicForm/fieldTypes")).isTrue();
+        assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/dynamicForm/custom/action")).isTrue();
         verifyNoInteractions(roleService);
 
         // 未登录访问自服务路径不直放，仍委派 RoleService.allow（传空角色支持动态白名单）

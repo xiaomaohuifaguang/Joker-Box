@@ -175,7 +175,7 @@ public class ProcessFormServiceImpl implements ProcessFormService {
         String formId = ctx.globalBinding().getFormId();
         String formVersion = ctx.globalBinding().getFormVersion();
         dynamicFormService.assertPublishedVersionExists(formId, formVersion);
-        DynamicFormVO form = dynamicFormService.info(formId, formVersion);
+        DynamicFormVO form = dynamicFormService.info(formId, formVersion, true);
         applyFieldPermissions(form, ctx.permissions());
         return new TaskFormVO().setGlobalForm(form);
     }

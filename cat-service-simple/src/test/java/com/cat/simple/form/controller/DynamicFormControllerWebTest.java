@@ -1,6 +1,8 @@
 package com.cat.simple.form.controller;
 
 import com.cat.common.model.page.PageResult;
+import com.cat.simple.form.enums.DynamicFormFieldType;
+import com.cat.simple.form.field.model.FieldTypeDescriptor;
 import com.cat.simple.form.model.vo.DynamicFormInstanceVO;
 import com.cat.simple.form.model.vo.DynamicFormPublishedVersionVO;
 import com.cat.simple.form.model.vo.DynamicFormVO;
@@ -51,7 +53,12 @@ class DynamicFormControllerWebTest {
     @DisplayName("全部 11 个动态表单及实例接口应正确校验入参并路由至服务层")
     void allEndpointsShouldValidateAndRouteCorrectly() throws Exception {
         when(dynamicFormService.add(any())).thenReturn("f1");
-        when(dynamicFormService.info("f1", "1")).thenReturn(new DynamicFormVO().setId("f1").setName("请假单"));
+        when(dynamicFormService.info("f1", "1", false)).thenReturn(new DynamicFormVO().setId("f1").setName("请假单"));
+        when(dynamicFormService.info("f1", "1", true)).thenReturn(new DynamicFormVO().setId("f1").setName("请假单-动态默认"));
+        when(dynamicFormService.listFieldTypes()).thenReturn(List.of(
+                new FieldTypeDescriptor(DynamicFormFieldType.CUSTOM, "ORG_SELECTOR", "CUSTOM", "部门选择器",
+                        java.util.Map.of(), List.of(), List.of())));
+        when(dynamicFormService.executeCustomAction(any())).thenReturn(java.util.Map.of("ok", true));
         when(dynamicFormService.queryPage(any())).thenReturn(PageResult.of(List.of(), 0L, 1L, 10L));
         when(dynamicFormService.deploy("f1")).thenReturn("1");
         when(dynamicFormService.submit(any())).thenReturn("inst-1");
@@ -88,6 +95,24 @@ class DynamicFormControllerWebTest {
                         .with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("请假单"));
+
+        mockMvc.perform(get("/dynamicForm/info")
+                        .param("id", "f1").param("version", "1").param("resolveDefault", "true")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("请假单-动态默认"));
+
+        mockMvc.perform(get("/dynamicForm/fieldTypes")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].customType").value("ORG_SELECTOR"));
+
+        mockMvc.perform(post("/dynamicForm/custom/action")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customType\":\"ORG_SELECTOR\",\"action\":\"ping\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ok").value(true));
 
         mockMvc.perform(post("/dynamicForm/queryPage").with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk());

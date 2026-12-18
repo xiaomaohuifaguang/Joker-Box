@@ -3,6 +3,7 @@ package com.cat.simple.system.service;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.system.model.dto.UserQueryDTO;
+import com.cat.simple.system.model.dto.UserScopeSelectorDTO;
 import com.cat.simple.system.model.entity.UserDO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
@@ -73,9 +74,14 @@ public interface UserService {
     List<UserSelectorVO> selectorUserWithInfo(String search);
 
     /**
-     * 人员选择器按 ID 集合回显（ids 为空时直接返回空列表）
+     * 人员选择器按 ID 集合回显（ids 为空时直接返回空列表，附带所属机构 ID 与名称路径）
      */
     List<UserSelectorVO> selectorInitByIds(List<Integer> ids);
+
+    /**
+     * 按部门/角色/当前用户部门/关键字范围筛选人员（返回活跃用户，默认最多 50 条、上限 200 条）
+     */
+    List<UserSelectorVO> selectorByScope(UserScopeSelectorDTO dto);
 
     /**
      * 按角色 ID 集合批量查询未删除用户（内部跨域协作边界，roleIds 为空时返回空列表）

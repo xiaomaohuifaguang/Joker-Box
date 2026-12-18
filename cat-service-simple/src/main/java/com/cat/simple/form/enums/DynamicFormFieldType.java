@@ -22,5 +22,7 @@ public enum DynamicFormFieldType {
     CASCADER,
     MULTICASCADER,
     DATERANGE,
-    TABLE
+    TABLE,
+    /** 自定义组件字段（二级类型由 customType 指定） */
+    CUSTOM
 }

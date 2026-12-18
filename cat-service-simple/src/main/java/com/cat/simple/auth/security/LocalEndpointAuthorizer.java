@@ -18,14 +18,20 @@ import java.util.Set;
 public class LocalEndpointAuthorizer implements EndpointAuthorizer {
 
     /**
-     * 已登录用户的个人基础接口：登录态有效即放行，未登录仍由下游拒绝并返回 401
+     * 已登录用户的个人自服务与表单/组织基础读接口：登录态有效即放行，未登录仍由下游拒绝并返回 401
      */
     private static final Set<String> AUTHENTICATED_SELF_PATHS = Set.of(
             "/auth/logout",
             "/auth/userInfo",
             "/auth/changePassword",
             "/auth/updateUserInfo",
-            "/auth/avatarUpload"
+            "/auth/avatarUpload",
+            "/org/getOrgTree",
+            "/org/selectorInitByIds",
+            "/user/selectorByScope",
+            "/user/selectorInitByIds",
+            "/dynamicForm/fieldTypes",
+            "/dynamicForm/custom/action"
     );
 
     private final RoleService roleService;

@@ -223,6 +223,7 @@ class UserControllerWebTest {
         item.setNickname("爱丽丝");
         when(userService.selectorUserWithInfo("")).thenReturn(List.of(item));
         when(userService.selectorInitByIds(List.of(1001))).thenReturn(List.of(item));
+        when(userService.selectorByScope(any())).thenReturn(List.of(item));
 
         mockMvc.perform(get("/user/selectorUserWithInfo")
                         .param("search", "")
@@ -239,8 +240,17 @@ class UserControllerWebTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data[0].id").value(1001));
 
+        mockMvc.perform(post("/user/selectorByScope")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orgIds\":[10],\"includeSubOrg\":true,\"limit\":20}")
+                        .with(TestSecuritySupport.asDefaultUser()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data[0].id").value(1001));
+
         verify(userService).selectorUserWithInfo("");
         verify(userService).selectorInitByIds(List.of(1001));
+        verify(userService).selectorByScope(any());
     }
 
 }

@@ -57,6 +57,7 @@
             cdff.group_id,
             cdff.title,
             cdff.type,
+            cdff.custom_type,
             cdff.required,
             cdff.default_value,
             cdff.placeholder,

@@ -32,6 +32,9 @@ public class DynamicFormFieldDTO implements Serializable {
     @Schema(description = "字段类型")
     private DynamicFormFieldType type;
 
+    @Schema(description = "自定义字段二级类型编码（仅 type=CUSTOM 时必填）")
+    private String customType;
+
     @Schema(description = "必填标识（1 必填 / 0 选填）")
     private String required;
 

@@ -24,6 +24,9 @@ public interface UserConvert {
 
     UserExtendVO toExtendVO(UserExtendDO entity);
 
+    @Mapping(target = "orgIds", ignore = true)
+    @Mapping(target = "orgNames", ignore = true)
+    @Mapping(target = "deleted", ignore = true)
     UserSelectorVO toSelectorVO(UserDO entity);
 
     List<UserSelectorVO> toSelectorVOList(List<UserDO> list);

@@ -4,8 +4,11 @@ import com.cat.common.model.page.PageResult;
 import com.cat.simple.system.model.dto.OrgCreateDTO;
 import com.cat.simple.system.model.dto.OrgQueryDTO;
 import com.cat.simple.system.model.dto.OrgUpdateDTO;
+import com.cat.simple.system.model.vo.OrgDisplayVO;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
+
+import java.util.List;
 
 /**
  * 组织机构服务接口
@@ -41,5 +44,15 @@ public interface OrgService {
      * 获取完整组织机构树（以虚拟节点 -1 为根，基于机构树缓存返回）
      */
     OrgTreeVO getOrgTree();
+
+    /**
+     * 按机构 ID 集合批量回显机构信息（基于机构树缓存 0 SQL，保留顺序去重，不存在项返回 {@code deleted=true} 兜底）
+     */
+    List<OrgDisplayVO> selectorInitByIds(List<Integer> ids);
+
+    /**
+     * 从机构树缓存展开指定机构集合及其全部下级子孙机构 ID（0 SQL）
+     */
+    List<Integer> listSubTreeOrgIds(List<Integer> rootOrgIds);
 
 }

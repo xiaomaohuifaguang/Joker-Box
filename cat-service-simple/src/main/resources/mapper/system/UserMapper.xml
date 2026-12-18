@@ -65,6 +65,55 @@
         ORDER BY cu.id ASC
     </select>
 
+    <select id="selectUsersByScope" resultType="com.cat.simple.system.model.vo.UserSelectorVO">
+        SELECT DISTINCT
+            cu.id,
+            cu.username,
+            cu.nickname
+        FROM cat_user cu
+        <if test="orgIds != null and orgIds.size() > 0">
+            INNER JOIN cat_org_user cou ON cu.id = cou.user_id
+        </if>
+        <if test="roleIds != null and roleIds.size() > 0">
+            INNER JOIN cat_user_role cur ON cu.id = cur.user_id
+        </if>
+        <where>
+            cu.deleted = '0'
+            <if test="orgIds != null and orgIds.size() > 0">
+                AND cou.org_id IN
+                <foreach collection="orgIds" item="orgId" open="(" separator="," close=")">
+                    #{orgId}
+                </foreach>
+            </if>
+            <if test="roleIds != null and roleIds.size() > 0">
+                AND cur.role_id IN
+                <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
+                    #{roleId}
+                </foreach>
+            </if>
+            <if test="search != null and search != ''">
+                AND (
+                    cu.username LIKE CONCAT('%', #{search}, '%')
+                    OR cu.nickname LIKE CONCAT('%', #{search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY cu.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectUserOrgPairs" resultType="com.cat.simple.system.model.entity.UserOrgPair">
+        SELECT
+            cou.user_id,
+            cou.org_id
+        FROM cat_org_user cou
+        WHERE cou.user_id IN
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+            #{userId}
+        </foreach>
+        ORDER BY cou.user_id ASC, cou.org_id ASC
+    </select>
+
     <insert id="insertUserAndRole">
         INSERT INTO cat_user_role
         SELECT

@@ -27,4 +27,4 @@
 - **系统内置保护**：超管用户（`ID = 1`）不可删除、不可撤销超管角色（`roleId = 1`）；默认角色（`roleId = 2`）不可解绑；组织根虚拟节点为 `-1`（`全部`）；菜单根 `-1` 为后台、`-2` 为前台。
 - **ID 类型约定**：User / Role / Org / Menu 主键统一 `Integer`（仅 `cat_menu.user_id` 因原表为 `varchar` 保留 `String`）。
 - **清缓存边界**：绑定/解绑角色或机构仅清 `LOGIN_USER`（不踢下线）；重置密码清 `LOGIN_USER + USER_TOKENS`；删除用户清全部 3 项用户缓存；修改 `ApiPath` / `Role` / `Menu` 权限关系后在 `afterCommit` 清理 `API_PATH_AUTH`。
-- **兼容细节**：`GET /user/selectorUserWithInfo` 允许空串或省略 `search` 返回默认前 10 条；`RoleSaveDTO` / `MenuSaveDTO` 的 `apiPathTree` 通过包装类型 `Boolean roleBind` 同时兼容“仅传选中项”与“传全量树”。
+- **兼容细节**：`GET /user/selectorUserWithInfo` 允许空串或省略 `search` 返回默认前 10 条；`POST /user/selectorByScope` 支持按部门（含子部门展开）、角色、当前用户所属部门与关键字筛选活跃用户（返回附带 `orgIds`/`orgNames`/`deleted`）；`POST /org/selectorInitByIds` 基于 `ORG_TREE` 缓存 0 SQL 批量回显机构路径（已删除项返回 `deleted=true` 兜底）；`RoleSaveDTO` / `MenuSaveDTO` 的 `apiPathTree` 通过包装类型 `Boolean roleBind` 同时兼容“仅传选中项”与“传全量树”。

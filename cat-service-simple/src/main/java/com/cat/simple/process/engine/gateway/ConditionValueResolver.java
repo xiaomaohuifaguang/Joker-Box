@@ -18,9 +18,24 @@ public class ConditionValueResolver {
             return null;
         }
         return switch (category) {
-            case FORM_FIELD -> context.globalFormValues().get(fieldKey);
+            case FORM_FIELD -> resolveFormFieldValue(fieldKey, context);
             case PROCESS_VARIABLE -> context.processVariables().get(fieldKey);
         };
+    }
+
+    /**
+     * 解析表单字段值：兼容直接键 {@code fieldId} 与复合字段子维度路径 {@code fieldId.subKey}
+     */
+    private Object resolveFormFieldValue(String fieldKey, ConditionValueContext context) {
+        if (context.globalFormValues().containsKey(fieldKey)) {
+            return context.globalFormValues().get(fieldKey);
+        }
+        int dotIdx = fieldKey.indexOf('.');
+        if (dotIdx > 0) {
+            String rootFieldId = fieldKey.substring(0, dotIdx);
+            return context.globalFormValues().get(rootFieldId);
+        }
+        return null;
     }
 
 }

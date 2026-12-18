@@ -8,6 +8,7 @@ import com.cat.common.model.page.PageResult;
 import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.mybatis.util.TransactionUtils;
 import com.cat.common.security.model.LoginUser;
+import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.system.constant.OrgConstants;
 import com.cat.simple.system.constant.RoleConstants;
 import com.cat.simple.system.constant.UserConstants;
@@ -18,9 +19,11 @@ import com.cat.simple.system.mapper.UserMapper;
 import com.cat.simple.system.model.convert.RoleConvert;
 import com.cat.simple.system.model.convert.UserConvert;
 import com.cat.simple.system.model.dto.UserQueryDTO;
+import com.cat.simple.system.model.dto.UserScopeSelectorDTO;
 import com.cat.simple.system.model.entity.RoleDO;
 import com.cat.simple.system.model.entity.UserDO;
 import com.cat.simple.system.model.entity.UserExtendDO;
+import com.cat.simple.system.model.entity.UserOrgPair;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
@@ -40,9 +43,11 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -236,7 +241,64 @@ public class UserServiceImpl implements UserService {
         List<UserDO> users = userMapper.selectList(Wrappers.<UserDO>lambdaQuery()
                 .select(UserDO::getId, UserDO::getUsername, UserDO::getNickname)
                 .in(UserDO::getId, ids));
-        return UserConvert.INSTANCE.toSelectorVOList(users);
+        List<UserSelectorVO> result = UserConvert.INSTANCE.toSelectorVOList(users);
+        enrichSelectorOrgs(result);
+        return result;
+    }
+
+    @Override
+    public List<UserSelectorVO> selectorByScope(UserScopeSelectorDTO dto) {
+        UserScopeSelectorDTO param = dto == null ? new UserScopeSelectorDTO() : dto;
+        boolean includeSubOrg = !Boolean.FALSE.equals(param.getIncludeSubOrg());
+
+        List<Integer> effectiveOrgIds = null;
+        if (Boolean.TRUE.equals(param.getCurrentUserOrgOnly())) {
+            LoginUser loginUser = SecurityUtils.getLoginUser();
+            List<Integer> selfOrgs = loginUser == null || CollectionUtils.isEmpty(loginUser.getOrgIds())
+                    ? Collections.emptyList()
+                    : loginUser.getOrgIds().stream()
+                            .filter(id -> id != null && !OrgConstants.ROOT_PARENT_ID.equals(id))
+                            .distinct()
+                            .toList();
+            if (selfOrgs.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<Integer> expandedSelf = includeSubOrg ? orgService.listSubTreeOrgIds(selfOrgs) : selfOrgs;
+            if (!CollectionUtils.isEmpty(param.getOrgIds())) {
+                List<Integer> reqOrgs = cleanOrgIds(param.getOrgIds());
+                if (!reqOrgs.isEmpty()) {
+                    List<Integer> expandedReq = includeSubOrg ? orgService.listSubTreeOrgIds(reqOrgs) : reqOrgs;
+                    Set<Integer> selfSet = new LinkedHashSet<>(expandedSelf);
+                    effectiveOrgIds = expandedReq.stream().filter(selfSet::contains).distinct().toList();
+                    if (effectiveOrgIds.isEmpty()) {
+                        return Collections.emptyList();
+                    }
+                } else {
+                    effectiveOrgIds = expandedSelf;
+                }
+            } else {
+                effectiveOrgIds = expandedSelf;
+            }
+        } else if (!CollectionUtils.isEmpty(param.getOrgIds())) {
+            List<Integer> cleaned = cleanOrgIds(param.getOrgIds());
+            if (!cleaned.isEmpty()) {
+                effectiveOrgIds = includeSubOrg ? orgService.listSubTreeOrgIds(cleaned) : cleaned;
+            }
+        }
+
+        List<Integer> roleIds = CollectionUtils.isEmpty(param.getRoleIds())
+                ? null
+                : param.getRoleIds().stream().filter(Objects::nonNull).distinct().toList();
+        if (roleIds != null && roleIds.isEmpty()) {
+            roleIds = null;
+        }
+
+        String keyword = StringUtils.hasText(param.getSearch()) ? param.getSearch().trim() : null;
+        int limit = param.getLimit() == null ? 50 : Math.min(Math.max(param.getLimit(), 1), 200);
+
+        List<UserSelectorVO> users = userMapper.selectUsersByScope(effectiveOrgIds, roleIds, keyword, limit);
+        enrichSelectorOrgs(users);
+        return users;
     }
 
     @Override
@@ -315,6 +377,62 @@ public class UserServiceImpl implements UserService {
             if (extend != null) {
                 vo.setUserExtend(UserConvert.INSTANCE.toExtendVO(extend));
             }
+        }
+    }
+
+    private List<Integer> cleanOrgIds(List<Integer> orgIds) {
+        if (CollectionUtils.isEmpty(orgIds)) {
+            return Collections.emptyList();
+        }
+        List<Integer> filtered = orgIds.stream()
+                .filter(id -> id != null && !OrgConstants.ROOT_PARENT_ID.equals(id))
+                .distinct()
+                .toList();
+        // 若入参包含虚拟根 -1 且无其他具体机构，则视为全员不限制机构
+        return filtered;
+    }
+
+    private void enrichSelectorOrgs(List<UserSelectorVO> users) {
+        if (CollectionUtils.isEmpty(users)) {
+            return;
+        }
+        List<Integer> userIds = users.stream()
+                .map(UserSelectorVO::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (userIds.isEmpty()) {
+            return;
+        }
+        List<UserOrgPair> pairs = userMapper.selectUserOrgPairs(userIds);
+        Map<Integer, List<Integer>> userOrgMap = new HashMap<>();
+        if (!CollectionUtils.isEmpty(pairs)) {
+            for (UserOrgPair pair : pairs) {
+                if (pair == null || pair.getUserId() == null || pair.getOrgId() == null
+                        || OrgConstants.ROOT_PARENT_ID.equals(pair.getOrgId())) {
+                    continue;
+                }
+                userOrgMap.computeIfAbsent(pair.getUserId(), k -> new ArrayList<>()).add(pair.getOrgId());
+            }
+        }
+        Map<Integer, String> fullPathMap = userOrgMap.isEmpty()
+                ? Collections.emptyMap()
+                : buildOrgFullPathMap(orgService.getOrgTree());
+        for (UserSelectorVO vo : users) {
+            List<Integer> boundOrgs = userOrgMap.getOrDefault(vo.getId(), Collections.emptyList());
+            List<Integer> validOrgIds = new ArrayList<>(boundOrgs.size());
+            List<String> validOrgNames = new ArrayList<>(boundOrgs.size());
+            for (Integer orgId : boundOrgs) {
+                if (fullPathMap.isEmpty() || fullPathMap.containsKey(orgId)) {
+                    validOrgIds.add(orgId);
+                    if (fullPathMap.containsKey(orgId)) {
+                        validOrgNames.add(fullPathMap.get(orgId));
+                    }
+                }
+            }
+            vo.setOrgIds(validOrgIds);
+            vo.setOrgNames(validOrgNames);
+            vo.setDeleted(Boolean.FALSE);
         }
     }
 

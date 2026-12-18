@@ -3,6 +3,7 @@ package com.cat.simple.system.controller;
 import com.cat.common.model.page.PageResult;
 import com.cat.simple.support.CatWebMvcTest;
 import com.cat.simple.support.TestSecuritySupport;
+import com.cat.simple.system.model.vo.OrgDisplayVO;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.service.OrgService;
@@ -58,6 +59,8 @@ class OrgControllerWebTest {
         when(orgService.info(10)).thenReturn(vo);
         when(orgService.queryPage(any())).thenReturn(PageResult.of(List.of(vo), 1L, 1L, 10L));
         when(orgService.getOrgTree()).thenReturn(tree);
+        when(orgService.selectorInitByIds(List.of(10))).thenReturn(List.of(
+                new OrgDisplayVO().setId(10).setName("研发部").setFullPath("研发部").setDeleted(false)));
 
         // 缺少必填 name 应返回 400
         mockMvc.perform(post("/org/add")
@@ -96,6 +99,13 @@ class OrgControllerWebTest {
         mockMvc.perform(get("/org/getOrgTree").with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("全部"));
+
+        mockMvc.perform(post("/org/selectorInitByIds")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[10]")
+                        .with(TestSecuritySupport.asDefaultUser()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].fullPath").value("研发部"));
 
         mockMvc.perform(post("/org/remove").param("id", "10").with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk());

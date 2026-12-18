@@ -5,6 +5,7 @@ import com.cat.common.model.response.HttpResult;
 import com.cat.simple.system.model.dto.OrgCreateDTO;
 import com.cat.simple.system.model.dto.OrgQueryDTO;
 import com.cat.simple.system.model.dto.OrgUpdateDTO;
+import com.cat.simple.system.model.vo.OrgDisplayVO;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.service.OrgService;
@@ -20,6 +21,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 组织机构管理接口
@@ -69,6 +72,12 @@ public class OrgController {
     @GetMapping("/getOrgTree")
     public HttpResult<OrgTreeVO> getOrgTree() {
         return HttpResult.back(orgService.getOrgTree());
+    }
+
+    @Operation(summary = "组织机构选择器按 ID 批量回显")
+    @PostMapping("/selectorInitByIds")
+    public HttpResult<List<OrgDisplayVO>> selectorInitByIds(@RequestBody(required = false) List<Integer> ids) {
+        return HttpResult.back(orgService.selectorInitByIds(ids));
     }
 
 }

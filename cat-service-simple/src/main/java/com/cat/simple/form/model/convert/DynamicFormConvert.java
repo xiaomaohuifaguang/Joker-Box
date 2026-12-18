@@ -37,6 +37,8 @@ public interface DynamicFormConvert {
 
     @Mapping(target = "permission", ignore = true)
     @Mapping(target = "value", ignore = true)
+    @Mapping(target = "displayValue", ignore = true)
+    @Mapping(target = "displaySummary", ignore = true)
     DynamicFormFieldVO toFieldVO(DynamicFormFieldDO entity);
 
     @Mapping(target = "id", ignore = true)
@@ -53,6 +55,8 @@ public interface DynamicFormConvert {
     @Mapping(target = "groupId", ignore = true)
     @Mapping(target = "permission", ignore = true)
     @Mapping(target = "value", ignore = true)
+    @Mapping(target = "displayValue", ignore = true)
+    @Mapping(target = "displaySummary", ignore = true)
     DynamicFormFieldVO toFieldVOFromDTO(DynamicFormFieldDTO dto);
 
     @Mapping(target = "fields", ignore = true)

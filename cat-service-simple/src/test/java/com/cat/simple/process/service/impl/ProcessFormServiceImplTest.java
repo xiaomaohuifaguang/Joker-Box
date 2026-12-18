@@ -75,7 +75,7 @@ class ProcessFormServiceImplTest {
                         new DynamicFormFieldVO().setFieldId("amount"),
                         new DynamicFormFieldVO().setFieldId("remark")
                 ));
-        when(dynamicFormService.info("form-1", "1")).thenReturn(formVO);
+        when(dynamicFormService.info("form-1", "1", true)).thenReturn(formVO);
 
         TaskFormVO taskForm = service.renderStartForm(1, "1", "start1");
         assertNotNull(taskForm);

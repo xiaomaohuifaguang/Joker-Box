@@ -2,26 +2,24 @@ package com.cat.simple.form.support;
 
 import com.cat.simple.form.constant.FormConstants;
 import com.cat.simple.form.enums.DynamicFormLinkageActionType;
+import com.cat.simple.form.field.AbstractFormFieldHandler;
+import com.cat.simple.form.field.FieldCompareUtils;
+import com.cat.simple.form.field.FormFieldRegistry;
+import com.cat.simple.form.model.entity.DynamicFormFieldDO;
 import com.cat.simple.form.model.vo.DynamicFormLinkageNodeVO;
 import com.cat.simple.form.model.vo.DynamicFormLinkageRuleVO;
 import org.springframework.util.CollectionUtils;
-import org.springframework.util.StringUtils;
 
-import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /**
  * 动态表单字段联动规则评估引擎（无状态纯逻辑）。
  * <p>
- * 支持 {@code AND} / {@code OR} / {@code CONDITION} 树形嵌套条件与 11 种比较运算符，
- * 计算各目标字段最终的显隐、必填覆写、禁用、正则与栅格宽度效果。
+ * 支持 {@code AND} / {@code OR} / {@code CONDITION} 树形嵌套条件、复合字段子维度路径（{@code fieldId.subKey}）
+ * 与多态字段处理器语义比较，计算各目标字段最终的显隐、必填覆写、禁用、正则与栅格宽度效果。
  */
 public final class LinkageEngine {
 
@@ -43,24 +41,47 @@ public final class LinkageEngine {
     }
 
     /**
-     * 计算全部受影响字段的完整联动效果
-     *
-     * @param rules 联动规则列表（按 {@code sortOrder} 有序，{@code conditionTree} 已组装成树）
-     * @param data  当前表单提交数据
-     * @return {@code fieldId -> FieldEffect}
+     * 计算全部受影响字段的完整联动效果（无字段元数据时的向后兼容重载）
      */
     public static Map<String, FieldEffect> evalFieldEffects(List<DynamicFormLinkageRuleVO> rules,
                                                             Map<String, Object> data) {
+        return evalFieldEffects(rules, data, null, null);
+    }
+
+    /**
+     * 计算全部受影响字段的完整联动效果（委托给 {@link FormFieldRegistry} 按字段类型执行语义比较）
+     *
+     * @param rules    联动规则列表（按 {@code sortOrder} 有序，{@code conditionTree} 已组装成树）
+     * @param data     当前表单提交数据
+     * @param fields   表单字段定义列表（用于按字段类型分发比较器，可为 {@code null}）
+     * @param registry 字段处理器注册中心（可为 {@code null}）
+     * @return {@code fieldId -> FieldEffect}
+     */
+    public static Map<String, FieldEffect> evalFieldEffects(List<DynamicFormLinkageRuleVO> rules,
+                                                            Map<String, Object> data,
+                                                            List<DynamicFormFieldDO> fields,
+                                                            FormFieldRegistry registry) {
         if (CollectionUtils.isEmpty(rules) || data == null) {
             return Collections.emptyMap();
         }
+        Map<String, DynamicFormFieldDO> fieldMap = Collections.emptyMap();
+        if (!CollectionUtils.isEmpty(fields)) {
+            fieldMap = new HashMap<>(fields.size());
+            for (DynamicFormFieldDO f : fields) {
+                if (f != null && f.getFieldId() != null) {
+                    fieldMap.put(f.getFieldId(), f);
+                }
+            }
+        }
+        FormFieldRegistry effectiveRegistry = registry == null ? FormFieldRegistry.defaultBasicRegistry() : registry;
+
         Map<String, MutableEffect> effects = new HashMap<>();
         for (DynamicFormLinkageRuleVO rule : rules) {
             if (Boolean.FALSE.equals(rule.getEnable()) || CollectionUtils.isEmpty(rule.getConditionTree())) {
                 continue;
             }
             DynamicFormLinkageNodeVO root = rule.getConditionTree().getFirst();
-            if (evaluateNode(root, data)) {
+            if (evaluateNode(root, data, fieldMap, effectiveRegistry)) {
                 MutableEffect effect = effects.computeIfAbsent(rule.getTargetFieldId(), k -> new MutableEffect());
                 applyAction(effect, rule.getActionType(), rule.getActionValue());
             }
@@ -82,12 +103,15 @@ public final class LinkageEngine {
         return result;
     }
 
-    private static boolean evaluateNode(DynamicFormLinkageNodeVO node, Map<String, Object> data) {
+    private static boolean evaluateNode(DynamicFormLinkageNodeVO node,
+                                        Map<String, Object> data,
+                                        Map<String, DynamicFormFieldDO> fieldMap,
+                                        FormFieldRegistry registry) {
         if (node == null) {
             return false;
         }
         if (FormConstants.NODE_TYPE_CONDITION.equals(node.getNodeType())) {
-            return match(data.get(node.getTriggerFieldId()), node.getTriggerCondition(), node.getTriggerValue());
+            return evaluateCondition(node, data, fieldMap, registry);
         }
         List<DynamicFormLinkageNodeVO> children = node.getChildren();
         if (CollectionUtils.isEmpty(children)) {
@@ -95,7 +119,7 @@ public final class LinkageEngine {
         }
         boolean isAnd = FormConstants.NODE_TYPE_AND.equals(node.getNodeType());
         for (DynamicFormLinkageNodeVO child : children) {
-            boolean childResult = evaluateNode(child, data);
+            boolean childResult = evaluateNode(child, data, fieldMap, registry);
             if (isAnd && !childResult) {
                 return false;
             }
@@ -104,6 +128,27 @@ public final class LinkageEngine {
             }
         }
         return isAnd;
+    }
+
+    private static boolean evaluateCondition(DynamicFormLinkageNodeVO node,
+                                             Map<String, Object> data,
+                                             Map<String, DynamicFormFieldDO> fieldMap,
+                                             FormFieldRegistry registry) {
+        FormFieldRegistry.FieldPath path = FormFieldRegistry.splitFieldPath(node.getTriggerFieldId());
+        DynamicFormFieldDO triggerField = fieldMap.get(path.rootFieldId());
+        if (triggerField != null && registry != null) {
+            AbstractFormFieldHandler<?, ?> handler = registry.findHandler(
+                    triggerField.getType(), triggerField.getCustomType());
+            if (handler != null) {
+                Object actual = data.get(path.rootFieldId());
+                return handler.compare(triggerField, actual, path.subKey(),
+                        node.getTriggerCondition(), node.getTriggerValue());
+            }
+        }
+        Object actual = data.containsKey(node.getTriggerFieldId())
+                ? data.get(node.getTriggerFieldId())
+                : data.get(path.rootFieldId());
+        return FieldCompareUtils.compareLegacy(actual, node.getTriggerCondition(), node.getTriggerValue());
     }
 
     private static void applyAction(MutableEffect effect, DynamicFormLinkageActionType actionType, Object actionValue) {
@@ -137,109 +182,6 @@ public final class LinkageEngine {
                 // OPTION / VALUE 由前端运行时处理，不影响服务端显隐/校验状态
             }
         }
-    }
-
-    private static boolean match(Object actual, String condition, Object expect) {
-        if (!StringUtils.hasText(condition)) {
-            return false;
-        }
-        String strActual = actual == null ? "" : actual.toString();
-        String strExpect = expect == null ? "" : expect.toString();
-        return switch (condition) {
-            case "EQ" -> Objects.equals(strActual, strExpect);
-            case "NE" -> !Objects.equals(strActual, strExpect);
-            case "EMPTY" -> isEmptyValue(actual);
-            case "NOT_EMPTY" -> !isEmptyValue(actual);
-            case "GT", "LT", "GE", "LE" -> compareNumber(actual, condition, expect);
-            case "IN" -> matchIn(actual, expect);
-            case "NOT_IN" -> matchNotIn(actual, expect);
-            case "REGEX" -> {
-                if (!StringUtils.hasText(strActual) || expect == null) {
-                    yield false;
-                }
-                try {
-                    yield Pattern.matches(strExpect, strActual);
-                } catch (PatternSyntaxException ex) {
-                    yield false;
-                }
-            }
-            default -> false;
-        };
-    }
-
-    private static boolean matchIn(Object actual, Object expect) {
-        List<?> actualList = toCollectionIfMulti(actual);
-        List<?> expectList = toCollectionIfMulti(expect);
-        if (actualList != null) {
-            if (expectList != null) {
-                return actualList.stream().anyMatch(expectList::contains);
-            }
-            return actualList.stream().anyMatch(item -> Objects.equals(item, expect));
-        }
-        if (expectList != null) {
-            return expectList.contains(actual);
-        }
-        return Objects.equals(actual, expect);
-    }
-
-    private static boolean matchNotIn(Object actual, Object expect) {
-        List<?> actualList = toCollectionIfMulti(actual);
-        List<?> expectList = toCollectionIfMulti(expect);
-        if (actualList != null) {
-            if (expectList != null) {
-                return actualList.stream().noneMatch(expectList::contains);
-            }
-            return actualList.stream().noneMatch(item -> Objects.equals(item, expect));
-        }
-        if (expectList != null) {
-            return !expectList.contains(actual);
-        }
-        return !Objects.equals(actual, expect);
-    }
-
-    private static List<?> toCollectionIfMulti(Object value) {
-        if (value instanceof Collection<?> c) {
-            return List.copyOf(c);
-        }
-        if (value instanceof Object[] arr) {
-            return Arrays.asList(arr);
-        }
-        return null;
-    }
-
-    private static boolean compareNumber(Object actual, String condition, Object expect) {
-        if (actual == null || expect == null) {
-            return false;
-        }
-        try {
-            double a = Double.parseDouble(actual.toString());
-            double e = Double.parseDouble(expect.toString());
-            return switch (condition) {
-                case "GT" -> a > e;
-                case "LT" -> a < e;
-                case "GE" -> a >= e;
-                case "LE" -> a <= e;
-                default -> false;
-            };
-        } catch (NumberFormatException ex) {
-            return false;
-        }
-    }
-
-    private static boolean isEmptyValue(Object value) {
-        if (value == null) {
-            return true;
-        }
-        if (value instanceof String s) {
-            return !StringUtils.hasText(s);
-        }
-        if (value instanceof Collection<?> c) {
-            return c.isEmpty();
-        }
-        if (value instanceof Object[] arr) {
-            return arr.length == 0;
-        }
-        return !StringUtils.hasText(value.toString());
     }
 
     private static final class MutableEffect {

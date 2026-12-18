@@ -9,7 +9,7 @@
   - `config/`：`FlowableEngineConfigurer`（仅 `flowable.process.enabled=true` 时生效，注册 Pre-parse 处理器与合并事件监听器）
   - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`）、`BpmnValidator`（支持直接校验内存 `BpmnModel`）、`BpmnModelGetter`
   - `engine/approval/`：`ApprovalContext`、`ApprovalUserTaskParseHandler`（10 种审批类型转译）、`CandidateResolver`（按用户/角色/机构展开候选人并收口 `CHOOSE*` 选人校验）
-  - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 可扩展变量取值层 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`）
+  - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 支持 `fieldId` 与复合字段子维度 `fieldId.subKey` 取值 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`；绑定全局表单时对 `FORM_FIELD` 节点经由 `DynamicFormService` 委托字段处理器执行校验与比较，支持 `UNDER_ORG` / `NOT_UNDER_ORG` / `CONTAINS_ALL`）
   - `engine/back/`：`BackEngine`（支持 `PREV`/`SPECIFIC`/`CHOOSE`、多实例与并行分支收敛退回、`AUTO`/`LAST_HANDLER`/`REASSIGN` 策略且保护 `CLAIM`/`RANDOM` 语义）
   - `engine/guard/`：`ProcessGuard`（凭 `taskId` 反查并绑定活跃实例，杜绝跨实例越权）
   - `engine/recorder/`：`HandleInfoRecorder`（单一写入入口 + Jackson `extra` 序列化）
@@ -44,7 +44,7 @@
 ## 跨域边界与核心约束
 
 1. **严格域间解耦**：
-   - 动态表单全部经由 `DynamicFormService` 读写与校验，严禁直连 `form` 域 Mapper；
+   - 动态表单全部经由 `DynamicFormService` 读写、校验、发起态动态默认值解析（`info(..., true)`）及网关表单字段条件求值，严禁直连 `form` 域 Mapper；
    - 用户昵称与候选人展开全部经由 `UserService`（`selectorInitByIds` / `listUsersByRoleIds` / `listUsersByOrgIds`），严禁 `INNER JOIN cat_user` 或直连 `UserMapper`。
 2. **操作类入参统一规范**：
    - 运行态任务操作抽象基类 `ProcessTaskActionDTO(taskId, remark)`，所有动作各自定义独立具名子类（`ProcessTaskClaimDTO` / `ProcessTaskRejectDTO` / `ProcessTaskPassDTO` / `ProcessTaskBackDTO`），Controller 严禁裸用基类；

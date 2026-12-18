@@ -40,6 +40,9 @@ public class DynamicFormFieldVO implements Serializable {
     @Schema(description = "字段类型")
     private DynamicFormFieldType type;
 
+    @Schema(description = "自定义字段二级类型编码（仅 type=CUSTOM 时有效）")
+    private String customType;
+
     @Schema(description = "是否必填（1 必填 / 0 选填）")
     private String required;
 
@@ -93,5 +96,11 @@ public class DynamicFormFieldVO implements Serializable {
 
     @Schema(description = "运行时实例回填值")
     private Object value;
+
+    @Schema(description = "运行时批量水合的只读展示值（不影响纯净存储值 value）")
+    private Object displayValue;
+
+    @Schema(description = "运行时纯文本摘要（供未知组件降级展示与审批摘要使用）")
+    private String displaySummary;
 
 }

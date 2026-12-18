@@ -3,6 +3,7 @@ package com.cat.simple.system.controller;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.system.model.dto.UserQueryDTO;
+import com.cat.simple.system.model.dto.UserScopeSelectorDTO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
 import com.cat.simple.system.model.vo.UserSelectorVO;
@@ -120,6 +121,12 @@ public class UserController {
     @PostMapping("/selectorInitByIds")
     public HttpResult<List<UserSelectorVO>> selectorInitByIds(@RequestBody(required = false) List<Integer> ids) {
         return HttpResult.back(userService.selectorInitByIds(ids));
+    }
+
+    @Operation(summary = "按部门/角色/关键字范围筛选人员选择器")
+    @PostMapping("/selectorByScope")
+    public HttpResult<List<UserSelectorVO>> selectorByScope(@RequestBody(required = false) UserScopeSelectorDTO dto) {
+        return HttpResult.back(userService.selectorByScope(dto));
     }
 
 }

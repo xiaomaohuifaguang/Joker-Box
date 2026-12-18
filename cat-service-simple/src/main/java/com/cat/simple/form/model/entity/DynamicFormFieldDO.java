@@ -50,6 +50,9 @@ public class DynamicFormFieldDO implements Serializable {
 
     private DynamicFormFieldType type;
 
+    /** 自定义字段二级类型编码（仅 type=CUSTOM 时有效） */
+    private String customType;
+
     /** 必填标识：1 必填、0 选填 */
     private String required;
 

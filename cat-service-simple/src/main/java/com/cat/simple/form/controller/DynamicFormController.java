@@ -2,6 +2,8 @@ package com.cat.simple.form.controller;
 
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
+import com.cat.simple.form.field.model.FieldTypeDescriptor;
+import com.cat.simple.form.model.dto.CustomFieldActionDTO;
 import com.cat.simple.form.model.dto.DynamicFormCreateDTO;
 import com.cat.simple.form.model.dto.DynamicFormQueryDTO;
 import com.cat.simple.form.model.dto.DynamicFormUpdateDTO;
@@ -61,15 +63,29 @@ public class DynamicFormController {
         return HttpResult.back();
     }
 
-    @Operation(summary = "查询动态表单详情（支持按版本号查看历史快照）")
+    @Operation(summary = "查询动态表单详情（支持按版本号查看历史快照及可选解析动态默认值）")
     @GetMapping("/info")
     public HttpResult<DynamicFormVO> info(
             @Parameter(description = "表单 ID", required = true)
             @NotBlank(message = "表单 ID 不能为空")
             @RequestParam String id,
             @Parameter(description = "版本号（已发布表单留空时默认取当前线上版本；草稿/已停用留空默认取 DRAFT）")
-            @RequestParam(required = false) String version) {
-        return HttpResult.back(dynamicFormService.info(id, version));
+            @RequestParam(required = false) String version,
+            @Parameter(description = "是否解析动态默认值并水合默认展示信息（设计态默认 false，填报态传 true）")
+            @RequestParam(required = false, defaultValue = "false") boolean resolveDefault) {
+        return HttpResult.back(dynamicFormService.info(id, version, resolveDefault));
+    }
+
+    @Operation(summary = "查询动态表单全部字段类型元数据（含基础字段与已注册自定义组件）")
+    @GetMapping("/fieldTypes")
+    public HttpResult<List<FieldTypeDescriptor>> fieldTypes() {
+        return HttpResult.back(dynamicFormService.listFieldTypes());
+    }
+
+    @Operation(summary = "执行自定义组件字段通用后端动作")
+    @PostMapping("/custom/action")
+    public HttpResult<Object> customAction(@Valid @RequestBody CustomFieldActionDTO dto) {
+        return HttpResult.back(dynamicFormService.executeCustomAction(dto));
     }
 
     @Operation(summary = "分页查询动态表单列表")

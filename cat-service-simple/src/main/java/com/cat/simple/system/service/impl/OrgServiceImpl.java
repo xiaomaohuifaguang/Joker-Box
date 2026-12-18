@@ -14,6 +14,7 @@ import com.cat.simple.system.model.dto.OrgCreateDTO;
 import com.cat.simple.system.model.dto.OrgQueryDTO;
 import com.cat.simple.system.model.dto.OrgUpdateDTO;
 import com.cat.simple.system.model.entity.OrgDO;
+import com.cat.simple.system.model.vo.OrgDisplayVO;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.service.OrgService;
@@ -21,9 +22,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -125,6 +130,115 @@ public class OrgServiceImpl implements OrgService {
                 OrgTreeVO.class,
                 this::loadOrgTreeFromDb
         );
+    }
+
+    @Override
+    public List<OrgDisplayVO> selectorInitByIds(List<Integer> ids) {
+        if (CollectionUtils.isEmpty(ids)) {
+            return Collections.emptyList();
+        }
+        OrgTreeVO root = getOrgTree();
+        Map<Integer, OrgDisplayVO> indexMap = new HashMap<>();
+        if (root != null) {
+            indexMap.put(OrgConstants.ROOT_PARENT_ID, new OrgDisplayVO()
+                    .setId(OrgConstants.ROOT_PARENT_ID)
+                    .setName(OrgConstants.ROOT_ORG_NAME)
+                    .setParentId(null)
+                    .setFullPath(OrgConstants.ROOT_ORG_NAME)
+                    .setDeleted(Boolean.FALSE));
+            if (!CollectionUtils.isEmpty(root.getChildren())) {
+                for (OrgTreeVO top : root.getChildren()) {
+                    indexOrgDisplay(top, "", indexMap);
+                }
+            }
+        }
+        Set<Integer> seen = new LinkedHashSet<>();
+        List<OrgDisplayVO> result = new ArrayList<>(ids.size());
+        for (Integer id : ids) {
+            if (id == null || !seen.add(id)) {
+                continue;
+            }
+            OrgDisplayVO existing = indexMap.get(id);
+            if (existing != null) {
+                result.add(existing);
+            } else {
+                String fallbackName = "已删除部门(ID:" + id + ")";
+                result.add(new OrgDisplayVO()
+                        .setId(id)
+                        .setName(fallbackName)
+                        .setParentId(null)
+                        .setFullPath(fallbackName)
+                        .setDeleted(Boolean.TRUE));
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public List<Integer> listSubTreeOrgIds(List<Integer> rootOrgIds) {
+        if (CollectionUtils.isEmpty(rootOrgIds)) {
+            return Collections.emptyList();
+        }
+        OrgTreeVO root = getOrgTree();
+        if (root == null) {
+            return rootOrgIds.stream().filter(Objects::nonNull).distinct().toList();
+        }
+        Map<Integer, OrgTreeVO> nodeMap = new HashMap<>();
+        indexOrgNode(root, nodeMap);
+        Set<Integer> collected = new LinkedHashSet<>();
+        for (Integer rootId : rootOrgIds) {
+            if (rootId == null) {
+                continue;
+            }
+            OrgTreeVO node = nodeMap.get(rootId);
+            if (node != null) {
+                collectSubTreeIds(node, collected);
+            } else {
+                collected.add(rootId);
+            }
+        }
+        return new ArrayList<>(collected);
+    }
+
+    private void indexOrgDisplay(OrgTreeVO node, String prefix, Map<Integer, OrgDisplayVO> indexMap) {
+        if (node == null || node.getId() == null) {
+            return;
+        }
+        String fullPath = StringUtils.hasText(prefix) ? prefix + "/" + node.getName() : node.getName();
+        indexMap.put(node.getId(), new OrgDisplayVO()
+                .setId(node.getId())
+                .setName(node.getName())
+                .setParentId(node.getParentId())
+                .setFullPath(fullPath)
+                .setDeleted(Boolean.FALSE));
+        if (!CollectionUtils.isEmpty(node.getChildren())) {
+            for (OrgTreeVO child : node.getChildren()) {
+                indexOrgDisplay(child, fullPath, indexMap);
+            }
+        }
+    }
+
+    private void indexOrgNode(OrgTreeVO node, Map<Integer, OrgTreeVO> nodeMap) {
+        if (node == null || node.getId() == null) {
+            return;
+        }
+        nodeMap.put(node.getId(), node);
+        if (!CollectionUtils.isEmpty(node.getChildren())) {
+            for (OrgTreeVO child : node.getChildren()) {
+                indexOrgNode(child, nodeMap);
+            }
+        }
+    }
+
+    private void collectSubTreeIds(OrgTreeVO node, Set<Integer> collected) {
+        if (node == null || node.getId() == null || !collected.add(node.getId())) {
+            return;
+        }
+        if (!CollectionUtils.isEmpty(node.getChildren())) {
+            for (OrgTreeVO child : node.getChildren()) {
+                collectSubTreeIds(child, collected);
+            }
+        }
     }
 
     private OrgTreeVO loadOrgTreeFromDb() {
