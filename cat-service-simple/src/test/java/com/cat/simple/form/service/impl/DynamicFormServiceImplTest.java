@@ -347,6 +347,39 @@ class DynamicFormServiceImplTest {
         assertThat(dynamicFormService.listFieldInstances("")).isEmpty();
     }
 
+    @Test
+    @DisplayName("历史表单实例包含未注册或已关闭开关的 customType 时应安全返回原值与兜底摘要而不抛 500")
+    void infoInstanceShouldGracefullyFallbackForUnregisteredCustomType() {
+        DynamicFormDO form = new DynamicFormDO()
+                .setId("f-demo").setName("历史演示单").setVersion("1").setStatus(FormConstants.STATUS_PUBLISHED);
+        DynamicFormInstanceDO inst = new DynamicFormInstanceDO()
+                .setId("inst-demo").setFormId("f-demo").setVersion("1")
+                .setFormData(new HashMap<>(Map.of(
+                        "company", Map.of("companyName", "北京星辰智能科技有限公司", "creditScore", 92),
+                        "purchase", Map.of("itemCount", 2, "totalAmount", 13998)
+                )));
+        DynamicFormFieldDO fCompany = new DynamicFormFieldDO()
+                .setId("fd-c").setFormId("f-demo").setVersion("1")
+                .setFieldId("company").setTitle("合作企业")
+                .setType(DynamicFormFieldType.CUSTOM).setCustomType("DEMO_COMPANY_CARD");
+        DynamicFormFieldDO fPurchase = new DynamicFormFieldDO()
+                .setId("fd-p").setFormId("f-demo").setVersion("1")
+                .setFieldId("purchase").setTitle("采购清单")
+                .setType(DynamicFormFieldType.CUSTOM).setCustomType("DEMO_PURCHASE_ITEMS");
+
+        when(dynamicFormInstanceMapper.selectById("inst-demo")).thenReturn(inst);
+        when(dynamicFormMapper.selectById("f-demo")).thenReturn(form);
+        when(dynamicFormFieldGroupMapper.selectList(any())).thenReturn(List.of());
+        when(dynamicFormFieldMapper.selectList(any())).thenReturn(List.of(fCompany, fPurchase));
+        when(dynamicFormLinkageRuleMapper.selectList(any())).thenReturn(List.of());
+
+        DynamicFormVO vo = dynamicFormService.infoInstance("inst-demo");
+        assertThat(vo.getFields()).hasSize(2);
+        assertThat(vo.getFields().get(0).getDisplayValue()).isNull();
+        assertThat(vo.getFields().get(0).getDisplaySummary()).isEqualTo("北京星辰智能科技有限公司");
+        assertThat(vo.getFields().get(1).getDisplaySummary()).isEqualTo("共 2 项 · 合计 13998");
+    }
+
     private static void loginAs(int userId, boolean admin) {
         LoginUser user = new LoginUser()
                 .setUserId(userId)

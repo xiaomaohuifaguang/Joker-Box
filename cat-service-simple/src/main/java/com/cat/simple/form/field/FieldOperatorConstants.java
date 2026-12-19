@@ -61,6 +61,16 @@ public final class FieldOperatorConstants {
     /** 仅判空运算符 */
     public static final List<String> EMPTY_ONLY_OPERATORS = List.of(EMPTY, NOT_EMPTY);
 
+    /** 数值子维度标准比较运算符 */
+    public static final List<String> NUMBER_DIMENSION_OPERATORS = List.of(
+            EQ, NE, GT, GE, LT, LE, EMPTY, NOT_EMPTY
+    );
+
+    /** 字符串枚举子维度标准比较运算符 */
+    public static final List<String> ENUM_STRING_OPERATORS = List.of(
+            EQ, NE, IN, NOT_IN, EMPTY, NOT_EMPTY
+    );
+
     /** 通用联动动作（不含 VALUE / SET_PATTERN / OPTION） */
     public static final List<DynamicFormLinkageActionType> COMMON_LINKAGE_ACTIONS = List.of(
             DynamicFormLinkageActionType.SHOW,

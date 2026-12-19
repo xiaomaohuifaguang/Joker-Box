@@ -836,6 +836,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             }
             AbstractFormFieldHandler<?, ?> handler = registry.findHandler(fieldVO.getType(), fieldVO.getCustomType());
             if (handler == null) {
+                fieldVO.setDisplaySummary(extractFallbackSummary(raw));
                 continue;
             }
             List<Object> enriched = handler.batchEnrichDisplay(fieldVO, Collections.singletonList(raw));
@@ -843,6 +844,30 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             fieldVO.setDisplayValue(displayVal);
             fieldVO.setDisplaySummary(handler.formatSummary(fieldVO, raw, displayVal));
         }
+    }
+
+    /**
+     * 当自定义字段处理器未注册（例如关闭 Demo 开关或前端遇到未知 customType）时，提取安全轻量摘要供降级只读展示
+     */
+    private String extractFallbackSummary(Object raw) {
+        if (raw instanceof Map<?, ?> map) {
+            for (String key : List.of("companyName", "name", "title", "label")) {
+                Object val = map.get(key);
+                if (val != null && StringUtils.hasText(val.toString())) {
+                    return val.toString().trim();
+                }
+            }
+            Object itemCount = map.get("itemCount");
+            Object totalAmount = map.get("totalAmount");
+            if (itemCount != null && totalAmount != null) {
+                return "共 " + itemCount + " 项 · 合计 " + totalAmount;
+            }
+        } else if (raw instanceof String s && StringUtils.hasText(s)) {
+            return s.trim();
+        } else if (raw instanceof Number || raw instanceof Boolean) {
+            return String.valueOf(raw);
+        }
+        return null;
     }
 
     private void normalizeIncomingData(List<DynamicFormFieldDO> fields, Map<String, Object> incomingData) {

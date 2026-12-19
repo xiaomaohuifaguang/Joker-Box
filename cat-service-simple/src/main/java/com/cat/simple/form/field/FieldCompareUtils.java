@@ -4,6 +4,7 @@ import com.cat.simple.system.model.vo.OrgTreeVO;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -97,6 +98,153 @@ public final class FieldCompareUtils {
             case FieldOperatorConstants.NOT_UNDER_ORG -> !isUnderAnyOrg(actualSet, targetSet, orgTree);
             default -> false;
         };
+    }
+
+    /**
+     * 精确数值维度比较（基于 {@link BigDecimal}，严格遵循空值与互逆真值表）
+     */
+    public static boolean compareDecimal(BigDecimal actual, String operator, Object expectRaw) {
+        if (!StringUtils.hasText(operator)) {
+            return false;
+        }
+        String op = operator.trim().toUpperCase();
+        BigDecimal target = tryParseBigDecimal(expectRaw);
+        return switch (op) {
+            case FieldOperatorConstants.EMPTY -> actual == null;
+            case FieldOperatorConstants.NOT_EMPTY -> actual != null;
+            case FieldOperatorConstants.EQ -> {
+                if (actual == null && target == null) {
+                    yield true;
+                }
+                if (actual == null || target == null) {
+                    yield false;
+                }
+                yield actual.compareTo(target) == 0;
+            }
+            case FieldOperatorConstants.NE -> {
+                if (actual == null && target == null) {
+                    yield false;
+                }
+                if (actual == null || target == null) {
+                    yield true;
+                }
+                yield actual.compareTo(target) != 0;
+            }
+            case FieldOperatorConstants.GT -> actual != null && target != null && actual.compareTo(target) > 0;
+            case FieldOperatorConstants.GE -> actual != null && target != null && actual.compareTo(target) >= 0;
+            case FieldOperatorConstants.LT -> actual != null && target != null && actual.compareTo(target) < 0;
+            case FieldOperatorConstants.LE -> actual != null && target != null && actual.compareTo(target) <= 0;
+            default -> false;
+        };
+    }
+
+    /**
+     * 字符串枚举维度比较（忽略首尾空白并转大写，保证 EQ/NE、IN/NOT_IN、EMPTY/NOT_EMPTY 严格互逆）
+     */
+    public static boolean compareUpperString(String actualRaw, String operator, Object expectRaw) {
+        if (!StringUtils.hasText(operator)) {
+            return false;
+        }
+        String op = operator.trim().toUpperCase();
+        String actual = StringUtils.hasText(actualRaw) ? actualRaw.trim().toUpperCase() : null;
+        return switch (op) {
+            case FieldOperatorConstants.EMPTY -> actual == null;
+            case FieldOperatorConstants.NOT_EMPTY -> actual != null;
+            case FieldOperatorConstants.EQ -> {
+                String target = parseSingleUpperString(expectRaw);
+                yield Objects.equals(actual, target);
+            }
+            case FieldOperatorConstants.NE -> {
+                String target = parseSingleUpperString(expectRaw);
+                yield !Objects.equals(actual, target);
+            }
+            case FieldOperatorConstants.IN -> {
+                Set<String> targetSet = parseUpperStringSet(expectRaw);
+                yield actual != null && targetSet.contains(actual);
+            }
+            case FieldOperatorConstants.NOT_IN -> {
+                Set<String> targetSet = parseUpperStringSet(expectRaw);
+                yield actual == null || !targetSet.contains(actual);
+            }
+            default -> false;
+        };
+    }
+
+    /**
+     * 安全解析 {@link BigDecimal}（兼容 Number 与数字字符串，非法或空串返回 {@code null}）
+     */
+    public static BigDecimal tryParseBigDecimal(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof BigDecimal bd) {
+            return bd;
+        }
+        if (raw instanceof Number n) {
+            double d = n.doubleValue();
+            if (!Double.isFinite(d)) {
+                return null;
+            }
+            return new BigDecimal(n.toString());
+        }
+        String str = raw.toString().trim();
+        if (str.isEmpty()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(str);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 解析大写字符串集合（兼容集合、数组、逗号分隔字符串与单值）
+     */
+    public static Set<String> parseUpperStringSet(Object raw) {
+        if (raw == null) {
+            return Collections.emptySet();
+        }
+        Set<String> result = new LinkedHashSet<>();
+        if (raw instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item != null && StringUtils.hasText(item.toString())) {
+                    result.add(item.toString().trim().toUpperCase());
+                }
+            }
+        } else if (raw instanceof Object[] arr) {
+            for (Object item : arr) {
+                if (item != null && StringUtils.hasText(item.toString())) {
+                    result.add(item.toString().trim().toUpperCase());
+                }
+            }
+        } else {
+            String str = raw.toString().trim();
+            if (!str.isEmpty()) {
+                for (String part : str.split(",")) {
+                    if (StringUtils.hasText(part)) {
+                        result.add(part.trim().toUpperCase());
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private static String parseSingleUpperString(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (item != null && StringUtils.hasText(item.toString())) {
+                    return item.toString().trim().toUpperCase();
+                }
+            }
+            return null;
+        }
+        String str = raw.toString().trim();
+        return str.isEmpty() ? null : str.toUpperCase();
     }
 
     /**
