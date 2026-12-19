@@ -128,17 +128,19 @@ class WebCommonTest {
 
         MockHttpServletResponse res = new MockHttpServletResponse();
         BeanPropertyBindingResult binding = new BeanPropertyBindingResult(new Object(), "dto");
-        binding.addError(new FieldError("dto", "name", "不能为空"));
+        binding.addError(new FieldError("dto", "name", "名称不能为空"));
+        binding.addError(new FieldError("dto", "age", null));
         HttpResult<?> bindRes = handler.handleBind(new BindException(binding), req, res);
         assertThat(res.getStatus()).isEqualTo(400);
-        assertThat(bindRes.getMsg()).contains("name 不能为空");
+        assertThat(bindRes.getCode()).isEqualTo(400L);
+        assertThat(bindRes.getMsg()).isEqualTo("名称不能为空；age 不合法");
 
         ConstraintViolation<?> violation = mock(ConstraintViolation.class);
-        when(violation.getMessage()).thenReturn("id 不能为空");
+        when(violation.getMessage()).thenReturn("ID 不能为空");
         HttpResult<?> cvRes = handler.handleConstraintViolation(
                 new ConstraintViolationException(Set.of(violation)), req, new MockHttpServletResponse());
         assertThat(cvRes.getCode()).isEqualTo(400L);
-        assertThat(cvRes.getMsg()).contains("id 不能为空");
+        assertThat(cvRes.getMsg()).isEqualTo("ID 不能为空");
 
         HttpResult<?> missRes = handler.handleMissingParam(
                 new MissingServletRequestParameterException("id", "String"), req, new MockHttpServletResponse());
@@ -164,6 +166,7 @@ class WebCommonTest {
         HttpResult<?> methodRes = handler.handleMethodNotSupported(
                 new HttpRequestMethodNotSupportedException("DELETE"), req, res405);
         assertThat(res405.getStatus()).isEqualTo(405);
+        assertThat(methodRes.getCode()).isEqualTo(405L);
         assertThat(methodRes.getMsg()).contains("DELETE");
 
         MockHttpServletResponse res429 = new MockHttpServletResponse();

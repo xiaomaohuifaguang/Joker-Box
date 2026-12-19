@@ -93,8 +93,8 @@ class AuthServiceImplTest {
     }
 
     @Test
-    @DisplayName("登录密码不匹配时应抛出 401 业务异常，且不签发令牌或写缓存")
-    void loginShouldThrowUnauthorizedWhenPasswordDoesNotMatch() {
+    @DisplayName("登录密码不匹配时应抛出通用业务异常（code=-1），且不签发令牌或写缓存")
+    void loginShouldThrowBusinessErrorWhenPasswordDoesNotMatch() {
         // given
         LoginDTO dto = new LoginDTO();
         dto.setUsername("alice");
@@ -113,7 +113,7 @@ class AuthServiceImplTest {
                 .isInstanceOf(BaseBusinessException.class)
                 .hasMessage("用户名或密码错误")
                 .extracting(ex -> ((BaseBusinessException) ex).getCode())
-                .isEqualTo(HttpResultStatus.UNAUTHORIZED.code());
+                .isEqualTo(HttpResultStatus.ERROR.code());
 
         verifyNoInteractions(jwtTokenProvider, cacheService);
     }

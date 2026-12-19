@@ -240,13 +240,18 @@ class AiChatServiceImplTest {
         verify(chatMessageMapper, times(2)).insert(any(ChatMessageDO.class));
         verify(qaVectorProducer).send(any(QaVectorMessage.class));
 
-        // 异常分支
+        // 异常分支：推送标准错误帧后结束流，且不向前端泄露内部异常堆栈
         AtomicBoolean errStarted = new AtomicBoolean(false);
         TokenStream errorStream = buildMockTokenStream(false, errStarted);
         when(catAiService.chatStream(anyString(), anyString(), anyList(), any())).thenReturn(errorStream);
         Object errRes = aiChatService.chat(new ChatRequestDTO().setModelId("m-1").setContent("触发异常").setStream(true));
         assertThat(errRes).isInstanceOf(SseEmitter.class);
         assertThat(errStarted.get()).isTrue();
+
+        assertThat(aiChatService.resolveStreamErrorMessage(new BaseBusinessException("模型余额不足")))
+                .isEqualTo("模型余额不足");
+        assertThat(aiChatService.resolveStreamErrorMessage(new IllegalStateException("internal sql error")))
+                .isEqualTo("AI 服务响应异常，请稍后重试");
     }
 
     @Test

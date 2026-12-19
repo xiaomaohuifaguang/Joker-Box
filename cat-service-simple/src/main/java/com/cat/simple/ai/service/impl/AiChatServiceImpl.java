@@ -3,6 +3,7 @@ package com.cat.simple.ai.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.response.HttpResult;
+import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.TransactionUtils;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.ai.config.AiProperties;
@@ -55,6 +56,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -210,10 +212,13 @@ public class AiChatServiceImpl implements AiChatService {
                                         InvocationParameters invocationParameters) {
         long timeoutMs = Math.max(10_000L, aiProperties.getSseTimeoutMs());
         SseEmitter sseEmitter = new SseEmitter(timeoutMs);
+        AtomicBoolean completed = new AtomicBoolean(false);
         sseEmitter.onTimeout(() -> {
             log.warn("[AI-SSE] 流式连接超时 sessionId={}, messageId={}",
                     chatSession.getSessionId(), ansMessage.getMessageId());
-            sseEmitter.complete();
+            if (completed.compareAndSet(false, true)) {
+                sendSseErrorAndComplete(sseEmitter, "对话响应超时，请稍后重试");
+            }
         });
 
         TokenStream tokenStream = catAiService.chatStream(
@@ -239,13 +244,17 @@ public class AiChatServiceImpl implements AiChatService {
                 .onCompleteResponse(response -> {
                     fillAssistantMessage(ansMessage, response);
                     persistTurnAndDispatchQa(chatSession, isNewSession, askMessage, ansMessage);
-                    sendSseChunk(sseEmitter, HttpResult.back("[DONE]"));
-                    sseEmitter.complete();
+                    if (completed.compareAndSet(false, true)) {
+                        sendSseChunk(sseEmitter, HttpResult.back("[DONE]"));
+                        sseEmitter.complete();
+                    }
                 })
                 .onError(throwable -> {
                     log.error("[AI-SSE] 流式对话异常 sessionId={}, messageId={}",
                             chatSession.getSessionId(), ansMessage.getMessageId(), throwable);
-                    sseEmitter.completeWithError(throwable);
+                    if (completed.compareAndSet(false, true)) {
+                        sendSseErrorAndComplete(sseEmitter, resolveStreamErrorMessage(throwable));
+                    }
                 })
                 .start();
 
@@ -398,6 +407,23 @@ public class AiChatServiceImpl implements AiChatService {
             log.warn("[AI-SSE] 推送分片失败（客户端可能已断开）: {}", ex.getMessage());
             sseEmitter.completeWithError(ex);
         }
+    }
+
+    private void sendSseErrorAndComplete(SseEmitter sseEmitter, String message) {
+        try {
+            sseEmitter.send(HttpResult.back(HttpResultStatus.ERROR.code(), null, message));
+            sseEmitter.complete();
+        } catch (IOException | IllegalStateException ex) {
+            log.warn("[AI-SSE] 推送错误帧失败（客户端可能已断开）: {}", ex.getMessage());
+            sseEmitter.completeWithError(ex);
+        }
+    }
+
+    String resolveStreamErrorMessage(Throwable throwable) {
+        if (throwable instanceof BaseBusinessException biz && StringUtils.hasText(biz.getMessage())) {
+            return biz.getMessage();
+        }
+        return "AI 服务响应异常，请稍后重试";
     }
 
     private String buildDefaultTitle(String content) {

@@ -3,7 +3,6 @@ package com.cat.simple.auth.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
-import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.TransactionUtils;
 import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.util.SecurityUtils;
@@ -65,7 +64,7 @@ public class AuthServiceImpl implements AuthService {
     public String login(LoginDTO dto) {
         UserDO user = userService.getByUsername(dto.getUsername());
         if (user == null || !passwordEncoder.matches(dto.getPassword(), user.getPassword())) {
-            throw new BaseBusinessException(HttpResultStatus.UNAUTHORIZED, "用户名或密码错误");
+            throw new BaseBusinessException("用户名或密码错误");
         }
 
         long expireSeconds = authProperties.getTokenExpireSeconds();

@@ -68,10 +68,20 @@ public class GlobalExceptionHandler {
     public HttpResult<?> handleBind(BindException e, HttpServletRequest request, HttpServletResponse response) {
         String detail = e.getBindingResult().getFieldErrors().stream()
                 .map(GlobalExceptionHandler::formatFieldError)
-                .collect(Collectors.joining("; "));
-        log.warn("[{} {}] 参数校验失败: {}", request.getMethod(), request.getRequestURI(), detail);
+                .filter(msg -> !msg.isBlank())
+                .distinct()
+                .collect(Collectors.joining("；"));
+        if (detail.isBlank()) {
+            detail = e.getBindingResult().getGlobalErrors().stream()
+                    .map(err -> err.getDefaultMessage() == null ? "" : err.getDefaultMessage().trim())
+                    .filter(msg -> !msg.isBlank())
+                    .distinct()
+                    .collect(Collectors.joining("；"));
+        }
+        String message = detail.isBlank() ? HttpResultStatus.BAD_REQUEST.msg() : detail;
+        log.warn("[{} {}] 参数校验失败: {}", request.getMethod(), request.getRequestURI(), message);
         response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "参数校验失败: " + detail);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, message);
     }
 
     /**
@@ -81,10 +91,14 @@ public class GlobalExceptionHandler {
     public HttpResult<?> handleConstraintViolation(ConstraintViolationException e, HttpServletRequest request, HttpServletResponse response) {
         String detail = e.getConstraintViolations().stream()
                 .map(ConstraintViolation::getMessage)
-                .collect(Collectors.joining("; "));
-        log.warn("[{} {}] 参数校验失败: {}", request.getMethod(), request.getRequestURI(), detail);
+                .filter(msg -> msg != null && !msg.isBlank())
+                .map(String::trim)
+                .distinct()
+                .collect(Collectors.joining("；"));
+        String message = detail.isBlank() ? HttpResultStatus.BAD_REQUEST.msg() : detail;
+        log.warn("[{} {}] 参数校验失败: {}", request.getMethod(), request.getRequestURI(), message);
         response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, "参数校验失败: " + detail);
+        return HttpResult.back(HttpResultStatus.BAD_REQUEST.code(), null, message);
     }
 
     /**
@@ -134,7 +148,7 @@ public class GlobalExceptionHandler {
     public HttpResult<?> handleMethodNotSupported(HttpRequestMethodNotSupportedException e, HttpServletRequest request, HttpServletResponse response) {
         log.warn("[{} {}] 方法不支持: {}", request.getMethod(), request.getRequestURI(), e.getMethod());
         response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-        return HttpResult.back(HttpResultStatus.ERROR.code(), null, "请求方法不支持: " + e.getMethod());
+        return HttpResult.back(HttpResultStatus.METHOD_NOT_ALLOWED.code(), null, "请求方法不支持: " + e.getMethod());
     }
 
     /**
@@ -148,7 +162,11 @@ public class GlobalExceptionHandler {
     }
 
     private static String formatFieldError(FieldError fe) {
-        return fe.getField() + " " + (fe.getDefaultMessage() == null ? "不合法" : fe.getDefaultMessage());
+        String defaultMessage = fe.getDefaultMessage();
+        if (defaultMessage != null && !defaultMessage.isBlank()) {
+            return defaultMessage.trim();
+        }
+        return fe.getField() + " 不合法";
     }
 
 }
