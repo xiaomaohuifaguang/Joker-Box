@@ -4,7 +4,7 @@
 
 ## 涉及数据表与路由
 
-- **数据表**：`cat_web_log`（Mapper XML：`mapper/log/WebLogMapper.xml`）
+- **数据表**：`cat_web_log`（归档表：`cat_web_log_bak`，Mapper XML：`mapper/log/WebLogMapper.xml`，表结构演进需两表同步维护）
 - **路由前缀**：`/webLog`（仅只读 `GET /webLog/info`、`POST /webLog/queryPage`，Knife4j 分组：`05-审计日志`）
 - **核心切面**：`aspect.WebLogAspect`
 
@@ -20,4 +20,5 @@
 
 - **非阻塞异步落库**：持久化任务投递至 `ThreadPoolConfig.WEB_LOG_EXECUTOR`（队列满时限频告警并淘汰最老任务，绝不阻塞主业务请求）。
 - **敏感字段脱敏**：采集阶段基于 Jackson 递归脱敏 `password`、`token`、`secret`、`authorization`、`apiKey` 等字段，并对 `/auth/getToken` 响应体做脱敏处理。
-- **归档预留**：`WebLogService.archiveBefore` 已预留接口，待后续迁移 `task` 定时任务域时接入定期清理。
+- **链路追踪关联**：切面在主请求线程阶段捕获 SLF4J MDC 中的 `traceId`（对应响应头 `X-Trace-Id`）写入 `trace_id` 字段，分页查询支持按 `traceId` 精确检索。
+- **定期归档**：由 `task` 域的 `WebLogBakTask` 每日定时调用 `WebLogMapper.archiveBefore` 将过期日志归档至 `cat_web_log_bak` 并清理主表。

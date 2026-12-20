@@ -2,26 +2,31 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cat.simple.log.mapper.WebLogMapper">
 
+    <sql id="Base_Column_List">
+        id,
+        req_path,
+        req_method,
+        req_args,
+        class_name,
+        rep_args,
+        method_name,
+        remote_addr,
+        create_time,
+        end_time,
+        res_time,
+        user_id,
+        trace_id
+    </sql>
+
     <insert id="archiveBefore">
-        INSERT INTO cat_web_log_bak
-        SELECT * FROM cat_web_log
+        INSERT INTO cat_web_log_bak (<include refid="Base_Column_List"/>)
+        SELECT <include refid="Base_Column_List"/>
+        FROM cat_web_log
         WHERE end_time &lt; #{endDate}
     </insert>
 
     <select id="selectWebLogPage" resultType="com.cat.simple.log.model.vo.WebLogVO">
-        SELECT
-            id,
-            req_path,
-            req_method,
-            req_args,
-            class_name,
-            rep_args,
-            method_name,
-            remote_addr,
-            create_time,
-            end_time,
-            res_time,
-            user_id
+        SELECT <include refid="Base_Column_List"/>
         FROM cat_web_log
         <where>
             <if test="query != null and query.reqPath != null and query.reqPath != ''">
@@ -32,6 +37,9 @@
             </if>
             <if test="query != null and query.userId != null and query.userId != ''">
                 AND user_id = #{query.userId}
+            </if>
+            <if test="query != null and query.traceId != null and query.traceId != ''">
+                AND trace_id = #{query.traceId}
             </if>
             <if test="query != null and query.startTime != null">
                 AND create_time &gt;= #{query.startTime}
@@ -45,6 +53,7 @@
                     OR method_name LIKE CONCAT('%', #{query.search}, '%')
                     OR remote_addr LIKE CONCAT('%', #{query.search}, '%')
                     OR user_id LIKE CONCAT('%', #{query.search}, '%')
+                    OR trace_id LIKE CONCAT('%', #{query.search}, '%')
                 )
             </if>
         </where>

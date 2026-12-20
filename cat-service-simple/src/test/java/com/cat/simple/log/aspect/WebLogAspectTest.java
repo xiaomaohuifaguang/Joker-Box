@@ -2,6 +2,7 @@ package com.cat.simple.log.aspect;
 
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.response.HttpResult;
+import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.simple.log.config.WebLogProperties;
 import com.cat.simple.log.model.entity.WebLogDO;
 import com.cat.simple.log.service.WebLogService;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -54,14 +56,16 @@ class WebLogAspectTest {
 
     @AfterEach
     void tearDown() {
+        MDC.remove(TraceIdFilter.MDC_KEY);
         RequestContextHolder.resetRequestAttributes();
         TestSecuritySupport.clear();
     }
 
     @Test
-    @DisplayName("应递归脱敏请求与响应中的敏感字段、Bearer 字符串与文件参数，并记录真实 IP 与操作人")
+    @DisplayName("应递归脱敏请求与响应中的敏感字段、Bearer 字符串与文件参数，并记录真实 IP、操作人与 traceId")
     void shouldRedactSensitiveFieldsAndRecordClientIpAndUserId() throws Throwable {
         // given
+        MDC.put(TraceIdFilter.MDC_KEY, "trace-aspect-001");
         TestSecuritySupport.setCurrentUser(TestSecuritySupport.defaultUser());
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/auth/changePassword");
         request.setServletPath("/auth/changePassword");
@@ -90,6 +94,7 @@ class WebLogAspectTest {
         assertThat(saved.getReqPath()).isEqualTo("/auth/changePassword");
         assertThat(saved.getRemoteAddr()).isEqualTo("10.1.2.3");
         assertThat(saved.getUserId()).isEqualTo("1001");
+        assertThat(saved.getTraceId()).isEqualTo("trace-aspect-001");
         assertThat(saved.getReqArgs())
                 .contains("alice", "demo.png", "******")
                 .doesNotContain("OldSecret123", "NewSecret456", "raw-api-key", "raw-jwt-token");

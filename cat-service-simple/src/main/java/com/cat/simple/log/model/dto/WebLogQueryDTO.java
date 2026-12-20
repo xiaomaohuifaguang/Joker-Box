@@ -24,6 +24,9 @@ public class WebLogQueryDTO extends PageQuery {
     @Schema(description = "操作用户 ID")
     private String userId;
 
+    @Schema(description = "链路追踪 ID（精确匹配）")
+    private String traceId;
+
     @Schema(description = "开始时间（包含）")
     private LocalDateTime startTime;
 

@@ -8,6 +8,7 @@ import com.cat.simple.support.TestSecuritySupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -15,6 +16,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -51,6 +54,7 @@ class WebLogControllerWebTest {
         vo.setId(1);
         vo.setReqPath("/user/userInfo");
         vo.setReqMethod("GET");
+        vo.setTraceId("trace-web-001");
         vo.setCreateTime(LocalDateTime.of(2025, 6, 1, 14, 0, 0));
 
         when(webLogService.info(1)).thenReturn(vo);
@@ -59,11 +63,18 @@ class WebLogControllerWebTest {
         mockMvc.perform(get("/webLog/info").param("id", "1").with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.reqPath").value("/user/userInfo"))
+                .andExpect(jsonPath("$.data.traceId").value("trace-web-001"))
                 .andExpect(jsonPath("$.data.createTime").value("2025-06-01 14:00:00"));
 
-        mockMvc.perform(post("/webLog/queryPage").with(TestSecuritySupport.asAdmin()))
+        mockMvc.perform(post("/webLog/queryPage")
+                        .with(TestSecuritySupport.asAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"traceId\":\"trace-web-001\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.total").value(1));
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].traceId").value("trace-web-001"));
+
+        verify(webLogService).queryPage(argThat(q -> q != null && "trace-web-001".equals(q.getTraceId())));
     }
 
 }

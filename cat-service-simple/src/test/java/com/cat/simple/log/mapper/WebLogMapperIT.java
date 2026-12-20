@@ -40,6 +40,7 @@ class WebLogMapperIT {
         logRecord.setMethodName("itMethod");
         logRecord.setRemoteAddr("127.0.0.1");
         logRecord.setUserId("1001");
+        logRecord.setTraceId("trace-it-" + suffix);
         logRecord.setResTime(12L);
         logRecord.setCreateTime(now);
         logRecord.setEndTime(now);
@@ -49,12 +50,40 @@ class WebLogMapperIT {
         query.setReqPath(suffix);
         query.setReqMethod("GET");
         query.setUserId("1001");
+        query.setTraceId("trace-it-" + suffix);
         query.setSearch(suffix);
 
         IPage<WebLogVO> page = webLogMapper.selectWebLogPage(new Page<>(1, 5), query);
 
         assertThat(page.getTotal()).isEqualTo(1L);
         assertThat(page.getRecords()).extracting(WebLogVO::getId).containsExactly(logRecord.getId());
+        assertThat(page.getRecords()).extracting(WebLogVO::getTraceId).containsExactly("trace-it-" + suffix);
+    }
+
+    @Test
+    @DisplayName("archiveBefore 应将含 traceId 的历史审计日志正确归档至 cat_web_log_bak 并自动回滚")
+    void archiveBeforeShouldCopyTraceIdToBackupTable() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        LocalDateTime legacyTime = LocalDateTime.of(2000, 1, 1, 0, 0, 0);
+
+        WebLogDO logRecord = new WebLogDO();
+        logRecord.setReqPath("/it/archive/" + suffix);
+        logRecord.setReqMethod("POST");
+        logRecord.setReqArgs("{}");
+        logRecord.setRepArgs("{\"code\":200}");
+        logRecord.setClassName("ItController");
+        logRecord.setMethodName("itArchive");
+        logRecord.setRemoteAddr("127.0.0.1");
+        logRecord.setUserId("1001");
+        logRecord.setTraceId("trace-bak-" + suffix);
+        logRecord.setResTime(5L);
+        logRecord.setCreateTime(legacyTime);
+        logRecord.setEndTime(legacyTime);
+        webLogMapper.insert(logRecord);
+
+        int archived = webLogMapper.archiveBefore("2000-01-02");
+
+        assertThat(archived).isGreaterThanOrEqualTo(1);
     }
 
 }

@@ -15,7 +15,7 @@ public interface WebLogMapper extends BaseMapper<WebLogDO> {
     IPage<WebLogVO> selectWebLogPage(IPage<?> page, @Param("query") WebLogQueryDTO query);
 
     /**
-     * 归档指定时间之前的审计日志至 cat_web_log_bak（供后续定时任务复用）
+     * 归档指定时间之前的审计日志至 cat_web_log_bak（由 WebLogBakTask 定时调用）
      */
     int archiveBefore(@Param("endDate") String endDate);
 

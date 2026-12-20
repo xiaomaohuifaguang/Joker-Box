@@ -77,4 +77,9 @@ public class WebLogDO implements Serializable {
      */
     private String userId;
 
+    /**
+     * 链路追踪 ID（对应响应头 X-Trace-Id）
+     */
+    private String traceId;
+
 }

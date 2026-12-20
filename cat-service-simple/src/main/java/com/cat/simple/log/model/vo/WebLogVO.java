@@ -53,4 +53,7 @@ public class WebLogVO implements Serializable {
     @Schema(description = "操作用户 ID")
     private String userId;
 
+    @Schema(description = "链路追踪 ID")
+    private String traceId;
+
 }

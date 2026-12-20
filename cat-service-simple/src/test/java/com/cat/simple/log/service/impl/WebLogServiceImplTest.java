@@ -40,11 +40,14 @@ class WebLogServiceImplTest {
         WebLogDO entity = new WebLogDO();
         entity.setId(1);
         entity.setReqPath("/user/userInfo");
+        entity.setTraceId("trace-svc-001");
         webLogService.save(entity);
         verify(webLogMapper).insert(entity);
 
         when(webLogMapper.selectById(1)).thenReturn(entity);
-        assertThat(webLogService.info(1).getReqPath()).isEqualTo("/user/userInfo");
+        WebLogVO detail = webLogService.info(1);
+        assertThat(detail.getReqPath()).isEqualTo("/user/userInfo");
+        assertThat(detail.getTraceId()).isEqualTo("trace-svc-001");
 
         when(webLogMapper.selectById(999)).thenReturn(null);
         assertThatThrownBy(() -> webLogService.info(999))

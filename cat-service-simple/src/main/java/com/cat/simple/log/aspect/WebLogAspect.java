@@ -1,6 +1,7 @@
 package com.cat.simple.log.aspect;
 
 import com.cat.common.security.util.SecurityUtils;
+import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.common.web.util.ServletUtils;
 import com.cat.simple.config.ThreadPoolConfig;
 import com.cat.simple.log.config.WebLogProperties;
@@ -18,6 +19,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Pointcut;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -43,7 +45,7 @@ import java.util.concurrent.Executor;
  * <ul>
  *   <li>异步落库（不阻塞主请求响应）</li>
  *   <li>自动脱敏敏感字段（password / token / secret / authorization 等）与敏感响应体</li>
- *   <li>记录真实客户端 IP（经 {@link ServletUtils#getClientIp}）与操作人 ID</li>
+ *   <li>记录真实客户端 IP（经 {@link ServletUtils#getClientIp}）、操作人 ID 与链路追踪 {@code traceId}</li>
  * </ul>
  */
 @Slf4j
@@ -146,6 +148,10 @@ public class WebLogAspect {
         Integer userId = SecurityUtils.getUserIdOrNull();
         if (userId != null) {
             webLog.setUserId(String.valueOf(userId));
+        }
+        String traceId = MDC.get(TraceIdFilter.MDC_KEY);
+        if (StringUtils.hasText(traceId)) {
+            webLog.setTraceId(traceId);
         }
         return webLog;
     }
