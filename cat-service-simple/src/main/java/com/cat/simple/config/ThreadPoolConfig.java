@@ -68,6 +68,11 @@ public class ThreadPoolConfig {
      */
     public static final String SSE_HEARTBEAT_SCHEDULER = "sseHeartbeatScheduler";
 
+    /**
+     * AI 流式消费与后台生成专用线程池（与通用池舱壁隔离，避免阻塞式 Redis Stream XREAD 占满 commonTaskExecutor）
+     */
+    public static final String AI_STREAM_EXECUTOR = "aiStreamTaskExecutor";
+
     private static final TaskDecorator CONTEXT_COPYING_DECORATOR = new ContextCopyingTaskDecorator();
 
     /**
@@ -86,6 +91,11 @@ public class ThreadPoolConfig {
     @Bean(name = WEB_LOG_EXECUTOR)
     public ThreadPoolTaskExecutor webLogTaskExecutor() {
         return buildExecutor(2, 2, 500, "web-log-", new LoggingDiscardOldestPolicy(WEB_LOG_EXECUTOR), 5);
+    }
+
+    @Bean(name = AI_STREAM_EXECUTOR)
+    public ThreadPoolTaskExecutor aiStreamTaskExecutor() {
+        return buildExecutor(32, 32, 64, "ai-stream-", new LoggingCallerRunsPolicy(AI_STREAM_EXECUTOR), 5);
     }
 
     /**

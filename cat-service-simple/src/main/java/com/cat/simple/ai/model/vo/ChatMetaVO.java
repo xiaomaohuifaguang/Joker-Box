@@ -24,11 +24,20 @@ public class ChatMetaVO implements Serializable {
     @Schema(description = "会话唯一标识（UUID）")
     private String sessionId;
 
+    @Schema(description = "本轮用户提问消息唯一标识（UUID）")
+    private String askMessageId;
+
     @Schema(description = "助手消息唯一标识（UUID）")
     private String messageId;
 
+    @Schema(description = "本轮流式生成任务唯一标识（UUID）")
+    private String runId;
+
     @JsonProperty("isNewSession")
-    @Schema(description = "是否为本轮新建且尚未落库的会话（true 时前端仅在收到 [DONE] 后锁定）")
+    @Schema(description = "是否为本轮新建会话（预落库完成后发出）")
     private boolean newSession;
+
+    @Schema(description = "会话标题（供前端新建会话时乐观顶插侧边栏）")
+    private String title;
 
 }

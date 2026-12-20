@@ -53,6 +53,26 @@ public class AiProperties {
     private long sseHeartbeatIntervalMs = 15_000L;
 
     /**
+     * 单用户允许同时后台运行的最大不同会话生成任务数（默认 3）
+     */
+    private int maxActiveRunsPerUser = 3;
+
+    /**
+     * 集群流式生成任务执行节点租约 TTL（毫秒，默认 45 秒；超过后其他节点可判定原节点宕机并自动接管收口）
+     */
+    private long runLeaseMs = 45_000L;
+
+    /**
+     * 写入 Redis Stream 前的增量文本微批合并窗口（毫秒，默认 60 毫秒；0 表示不合并立即写入）
+     */
+    private long runStreamCoalesceMs = 60L;
+
+    /**
+     * 后台生成期间向 MySQL 周期刷盘已生成内容快照的间隔（毫秒，默认 5 秒）
+     */
+    private long runDbFlushIntervalMs = 5_000L;
+
+    /**
      * 会话记忆窗口最大消息条数（默认 30 条）
      */
     private int maxMemoryMessages = 30;

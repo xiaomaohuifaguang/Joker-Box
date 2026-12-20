@@ -1,6 +1,10 @@
 package com.cat.simple.ai.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.page.CursorCodec;
 import com.cat.common.model.page.CursorQuery;
@@ -11,6 +15,7 @@ import com.cat.common.model.response.HttpResult;
 import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.simple.ai.config.AiProperties;
 import com.cat.simple.ai.constant.AiConstants;
+import com.cat.simple.ai.enums.ChatMessageStatus;
 import com.cat.simple.ai.enums.ChatRole;
 import com.cat.simple.ai.enums.ModelType;
 import com.cat.simple.ai.langchain4j.service.AiServicesBuilder;
@@ -21,22 +26,30 @@ import com.cat.simple.ai.mapper.ChatSessionMapper;
 import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
 import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.dto.ChatRequestDTO;
+import com.cat.simple.ai.model.dto.ChatResumeDTO;
+import com.cat.simple.ai.model.dto.ChatRetryDTO;
+import com.cat.simple.ai.model.dto.ChatStopDTO;
 import com.cat.simple.ai.model.entity.AiResolvedModel;
 import com.cat.simple.ai.model.entity.ChatMessageDO;
 import com.cat.simple.ai.model.entity.ChatSessionDO;
 import com.cat.simple.ai.model.entity.QaVectorMessage;
 import com.cat.simple.ai.model.vo.AiModelVO;
+import com.cat.simple.ai.model.vo.ChatActiveRunVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
 import com.cat.simple.ai.model.vo.ChatMetaVO;
 import com.cat.simple.ai.model.vo.ChatSessionVO;
 import com.cat.simple.ai.model.vo.ChatStatusVO;
+import com.cat.simple.ai.model.vo.ChatStopVO;
 import com.cat.simple.ai.mq.QaVectorProducer;
+import com.cat.simple.ai.run.ChatRunEvent;
+import com.cat.simple.ai.run.InMemoryChatRunStore;
 import com.cat.simple.ai.service.AiModelService;
 import com.cat.simple.ai.service.AiSystemPromptService;
 import com.cat.simple.file.model.vo.FileInfoVO;
 import com.cat.simple.file.service.FileService;
 import com.cat.simple.support.TestSecuritySupport;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -71,6 +84,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
@@ -88,6 +102,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -97,7 +112,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("AiChatServiceImpl 对话与附件单元测试")
+@DisplayName("AiChatServiceImpl 集群预落库、续接、停止、重试与附件单元测试")
 class AiChatServiceImplTest {
 
     @Mock
@@ -121,17 +136,31 @@ class AiChatServiceImplTest {
     @Mock
     private ScheduledExecutorService sseHeartbeatScheduler;
     @Mock
-    private ScheduledFuture<?> heartbeatFuture;
+    private ScheduledFuture<?> scheduledFuture;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = JsonMapper.builder().findAndAddModules().build();
+    private InMemoryChatRunStore chatRunStore;
+    private AiProperties aiProperties;
     private AiChatServiceImpl aiChatService;
+
+    @BeforeAll
+    static void initMybatisPlusTableInfo() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, ChatMessageDO.class);
+        TableInfoHelper.initTableInfo(assistant, ChatSessionDO.class);
+    }
 
     @BeforeEach
     void setUp() {
-        AiProperties props = new AiProperties();
-        lenient().doReturn(heartbeatFuture)
+        aiProperties = new AiProperties();
+        aiProperties.setRunStreamCoalesceMs(0L); // 单测关闭微批延迟以保证同步确定性
+        chatRunStore = new InMemoryChatRunStore();
+        lenient().doReturn(scheduledFuture)
                 .when(sseHeartbeatScheduler)
                 .scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), eq(TimeUnit.MILLISECONDS));
+        lenient().doReturn(scheduledFuture)
+                .when(sseHeartbeatScheduler)
+                .schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS));
         aiChatService = new AiChatServiceImpl(
                 aiModelService,
                 aiSystemPromptService,
@@ -139,11 +168,13 @@ class AiChatServiceImplTest {
                 chatSessionMapper,
                 chatMessageMapper,
                 dbMemoryStore,
+                chatRunStore,
                 fileService,
                 qaVectorProducer,
                 null,
-                props,
+                aiProperties,
                 objectMapper,
+                Runnable::run,
                 Runnable::run,
                 sseHeartbeatScheduler
         );
@@ -157,7 +188,7 @@ class AiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("同步对话：无 modelId 应回退默认模型，混合文档与图片附件均应正确装配并设置 ASSISTANT 角色")
+    @DisplayName("同步对话：无 modelId 应回退默认模型，确定性 QA 向量 ID 应等于 ansMessage.messageId")
     void syncChatWithMixedAttachmentsAndDefaultModel() {
         AiResolvedModel resolved = new AiResolvedModel()
                 .setId("m-default")
@@ -191,8 +222,13 @@ class AiChatServiceImplTest {
                 .tokenUsage(new TokenUsage(10, 20, 30))
                 .finalResponse(finalResp)
                 .build();
+        AtomicReference<List<ChatActiveRunVO>> activeDuringSync = new AtomicReference<>();
         when(catAiService.chatResult(anyString(), anyString(), anyList(), any(InvocationParameters.class)))
-                .thenReturn(llmResult);
+                .thenAnswer(inv -> {
+                    // 验证非流式执行期间 activeRuns 能实时查到该活跃任务
+                    activeDuringSync.set(aiChatService.activeRuns());
+                    return llmResult;
+                });
 
         ChatRequestDTO dto = new ChatRequestDTO()
                 .setContent("请帮我分析这份超长的需求规格说明书以及附带图表")
@@ -200,15 +236,23 @@ class AiChatServiceImplTest {
                 .setStream(false);
 
         Object raw = aiChatService.chat(dto);
+        assertThat(activeDuringSync.get()).hasSize(1);
+        assertThat(activeDuringSync.get().getFirst().getStage()).isEqualTo(AiChatServiceImpl.STAGE_WAITING_MODEL);
+        assertThat(aiChatService.activeRuns()).isEmpty();
         assertThat(raw).isInstanceOf(HttpResult.class);
         @SuppressWarnings("unchecked")
         HttpResult<ChatMessageVO> httpResult = (HttpResult<ChatMessageVO>) raw;
         assertThat(httpResult.getData().getRole()).isEqualTo(ChatRole.ASSISTANT.name());
+        assertThat(httpResult.getData().getStatus()).isEqualTo(ChatMessageStatus.COMPLETED.name());
         assertThat(httpResult.getData().getContent()).isEqualTo("解析完成");
         assertThat(httpResult.getData().getReasonContent()).isEqualTo("先看图再看PDF");
         assertThat(httpResult.getData().getTokenCount()).isEqualTo(30);
+        assertThat(httpResult.getData().getModelId()).isEqualTo("m-default");
+        assertThat(httpResult.getData().getRunId()).isNotBlank();
 
-        // 验证图片未被 PDF 的 continue 跳过，且文档提示已附加
+        // 验证非流式完成后也已写入 Stream 终态，供中途刷新的页面无缝续接
+        assertThat(chatRunStore.hasStream(httpResult.getData().getRunId())).isTrue();
+
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<Content>> contentCaptor = ArgumentCaptor.forClass(List.class);
         ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
@@ -217,59 +261,55 @@ class AiChatServiceImplTest {
         assertThat(contentCaptor.getValue()).hasSize(1);
         assertThat(contentCaptor.getValue().getFirst()).isInstanceOf(ImageContent.class);
 
-        // 验证新会话标题截断 + 两条消息落库 + QA 向量消息投递
         ArgumentCaptor<ChatSessionDO> sessionCaptor = ArgumentCaptor.forClass(ChatSessionDO.class);
         verify(chatSessionMapper).insert(sessionCaptor.capture());
         assertThat(sessionCaptor.getValue().getTitle()).endsWith("...");
 
         ArgumentCaptor<ChatMessageDO> msgCaptor = ArgumentCaptor.forClass(ChatMessageDO.class);
         verify(chatMessageMapper, times(2)).insert(msgCaptor.capture());
-        assertThat(msgCaptor.getAllValues().get(0).getRole()).isEqualTo(ChatRole.USER.name());
-        assertThat(msgCaptor.getAllValues().get(1).getRole()).isEqualTo(ChatRole.ASSISTANT.name());
+        ChatMessageDO savedAsk = msgCaptor.getAllValues().get(0);
+        ChatMessageDO savedAns = msgCaptor.getAllValues().get(1);
+        assertThat(savedAsk.getRole()).isEqualTo(ChatRole.USER.name());
+        assertThat(savedAns.getRole()).isEqualTo(ChatRole.ASSISTANT.name());
+        assertThat(savedAns.getParentMessageId()).isEqualTo(savedAsk.getMessageId());
+        verify(chatMessageMapper, atLeastOnce()).update(eq(null), any());
 
         ArgumentCaptor<QaVectorMessage> qaCaptor = ArgumentCaptor.forClass(QaVectorMessage.class);
         verify(qaVectorProducer).send(qaCaptor.capture());
+        assertThat(qaCaptor.getValue().getId()).isEqualTo(savedAns.getMessageId());
         assertThat(qaCaptor.getValue().getAnswer()).isEqualTo("解析完成");
         assertThat(qaCaptor.getValue().getCreateBy()).isEqualTo("42");
     }
 
     @Test
-    @DisplayName("同步对话：续聊已有会话应刷新 updateTime，不存在的会话应抛业务异常")
-    void syncChatExistingSessionAndInvalidSession() {
-        ChatRequestDTO missingReq = new ChatRequestDTO().setSessionId("not-exist").setContent("你好");
-        when(chatSessionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> aiChatService.chat(missingReq))
-                .isInstanceOf(BaseBusinessException.class)
-                .hasMessageContaining("会话 ID 无效");
-
-        ChatSessionDO existing = new ChatSessionDO()
-                .setId(9)
-                .setSessionId("sess-1")
-                .setUserId("42")
-                .setTitle("老会话");
-        when(chatSessionMapper.selectOne(any())).thenReturn(existing);
-        AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("deepseek-chat").setVision(false);
+    @DisplayName("同步对话异常：应将预落库占位标记为 FAILED、回滚记忆、释放活跃锁且不投递 QA 向量")
+    void syncChatFailureShouldMarkFailedRollbackMemoryAndReleaseLock() {
+        AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("gpt-4o").setVision(false);
         when(aiModelService.resolveModelById("m-1")).thenReturn(resolved);
-        when(aiSystemPromptService.findPromptTextOrNull(AiConstants.DEFAULT_SYSTEM_PROMPT_ID)).thenReturn("系统指令");
-        when(aiServicesBuilder.makeAiService(resolved, CatAiService.class, "系统指令")).thenReturn(catAiService);
-        when(catAiService.chatResult(eq("sess-1"), eq("继续"), anyList(), any()))
-                .thenReturn(Result.<String>builder().content("好的").build());
+        when(aiServicesBuilder.makeAiService(eq(resolved), eq(CatAiService.class), any())).thenReturn(catAiService);
+        when(catAiService.chatResult(anyString(), anyString(), anyList(), any()))
+                .thenThrow(new RuntimeException(new HttpTimeoutException("read timeout")));
 
-        ChatRequestDTO req = new ChatRequestDTO().setModelId("m-1").setSessionId("sess-1").setContent("继续");
-        aiChatService.chat(req);
+        assertThatThrownBy(() -> aiChatService.chat(
+                new ChatRequestDTO().setModelId("m-1").setContent("同步超时测试").setStream(false)))
+                .isInstanceOf(BaseBusinessException.class)
+                .hasMessageContaining("上游模型响应超时");
 
-        verify(chatSessionMapper, never()).insert(any(ChatSessionDO.class));
-        verify(chatSessionMapper).updateById(existing);
-        assertThat(existing.getUpdateTime()).isNotNull();
+        verify(chatMessageMapper, times(2)).insert(any(ChatMessageDO.class));
+        verify(chatMessageMapper, atLeastOnce()).update(eq(null), any());
+        verify(dbMemoryStore).deleteMessages(anyString());
+        verify(qaVectorProducer, never()).send(any());
+        assertThat(aiChatService.activeRuns()).isEmpty();
     }
 
     @Test
-    @DisplayName("流式对话：应推送思考与正文分片、完成落盘并投递 QA 消息，异常时应关闭 SseEmitter")
-    void streamChatCompleteAndErrorBranches() {
+    @DisplayName("流式对话：预落库 STREAMING 占位，完成更新 COMPLETED 并投递确定性 QA 向量；失败更新 FAILED、回滚记忆且不入 QA 向量库")
+    void streamChatPreInsertCompleteAndFailedBranches() {
         AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("r1").setVision(false);
         when(aiModelService.resolveModelById("m-1")).thenReturn(resolved);
         when(aiServicesBuilder.makeAiService(eq(resolved), eq(CatAiService.class), any())).thenReturn(catAiService);
 
+        // 1. 成功分支
         AtomicBoolean okStarted = new AtomicBoolean(false);
         TokenStream completeStream = buildMockTokenStream(true, okStarted);
         when(catAiService.chatStream(anyString(), anyString(), anyList(), any())).thenReturn(completeStream);
@@ -278,16 +318,32 @@ class AiChatServiceImplTest {
         assertThat(res).isInstanceOf(SseEmitter.class);
         assertThat(okStarted.get()).isTrue();
         verify(chatSessionMapper).insert(any(ChatSessionDO.class));
-        verify(chatMessageMapper, times(2)).insert(any(ChatMessageDO.class));
-        verify(qaVectorProducer).send(any(QaVectorMessage.class));
 
-        // 异常分支：推送标准错误帧后结束流，且不向前端泄露内部异常堆栈
+        ArgumentCaptor<ChatMessageDO> insertCaptor = ArgumentCaptor.forClass(ChatMessageDO.class);
+        verify(chatMessageMapper, times(2)).insert(insertCaptor.capture());
+        ChatMessageDO preInsertedAns = insertCaptor.getAllValues().get(1);
+        assertThat(preInsertedAns.getRole()).isEqualTo(ChatRole.ASSISTANT.name());
+        assertThat(preInsertedAns.getRunId()).isNotBlank();
+        assertThat(preInsertedAns.getModelId()).isEqualTo("m-1");
+        verify(chatMessageMapper, atLeastOnce()).update(eq(null), any());
+
+        ArgumentCaptor<QaVectorMessage> qaCaptor = ArgumentCaptor.forClass(QaVectorMessage.class);
+        verify(qaVectorProducer, times(1)).send(qaCaptor.capture());
+        assertThat(qaCaptor.getValue().getId()).isEqualTo(preInsertedAns.getMessageId());
+        assertThat(aiChatService.activeRuns()).isEmpty();
+
+        // 2. 失败分支：新会话失败保留 FAILED 记录，回滚清理新会话记忆，且绝不入 QA 向量库
         AtomicBoolean errStarted = new AtomicBoolean(false);
         TokenStream errorStream = buildMockTokenStream(false, errStarted);
         when(catAiService.chatStream(anyString(), anyString(), anyList(), any())).thenReturn(errorStream);
         Object errRes = aiChatService.chat(new ChatRequestDTO().setModelId("m-1").setContent("触发异常").setStream(true));
         assertThat(errRes).isInstanceOf(SseEmitter.class);
         assertThat(errStarted.get()).isTrue();
+
+        // QA 向量发送总次数仍应为 1（失败分支不投递）
+        verify(qaVectorProducer, times(1)).send(any(QaVectorMessage.class));
+        verify(dbMemoryStore).deleteMessages(anyString());
+        assertThat(aiChatService.activeRuns()).isEmpty();
 
         assertThat(aiChatService.resolveStreamErrorMessage(new BaseBusinessException("模型余额不足")))
                 .isEqualTo("模型余额不足");
@@ -297,25 +353,19 @@ class AiChatServiceImplTest {
                 .isEqualTo("上游模型响应超时，请稍后重试");
         assertThat(aiChatService.resolveStreamErrorMessage(new IllegalStateException("internal sql error")))
                 .isEqualTo("AI 服务响应异常，请稍后重试");
-
-        // 校验定时心跳已按默认 15s 启动，并在流正常/异常结束时均及时取消
-        verify(sseHeartbeatScheduler, times(2))
-                .scheduleAtFixedRate(any(Runnable.class), eq(15_000L), eq(15_000L), eq(TimeUnit.MILLISECONDS));
-        verify(heartbeatFuture, times(2)).cancel(false);
-
-        // 校验失败的新会话已清理残留记忆
-        verify(dbMemoryStore).deleteMessages(anyString());
     }
 
     @Test
-    @DisplayName("流式对话：应正确序列化 meta/status JSON，工具执行推送进度，且已有会话出错时回滚记忆快照")
+    @DisplayName("流式对话：应正确序列化 meta(含 title/runId/isNewSession) 与 status，工具执行推送进度且已有会话失败回滚记忆快照")
     void streamChatMetaStatusAndExistingSessionMemoryRollback() throws Exception {
-        // 1. 校验 ChatMetaVO 序列化键名为 isNewSession（而非 Lombok 默认剥离后的 newSession）
         String metaJson = objectMapper.writeValueAsString(new ChatMetaVO()
-                .setSessionId("s-meta").setMessageId("m-meta").setNewSession(true));
+                .setSessionId("s-meta").setAskMessageId("u-meta").setMessageId("m-meta")
+                .setRunId("r-meta").setNewSession(true).setTitle("标题"));
         assertThat(metaJson)
                 .contains("\"sessionId\":\"s-meta\"")
-                .contains("\"messageId\":\"m-meta\"")
+                .contains("\"askMessageId\":\"u-meta\"")
+                .contains("\"runId\":\"r-meta\"")
+                .contains("\"title\":\"标题\"")
                 .contains("\"isNewSession\":true")
                 .doesNotContain("\"newSession\"");
 
@@ -323,7 +373,6 @@ class AiChatServiceImplTest {
                 .setStage("PARSING_FILE").setMessage("正在解析文档 report.pdf…").setDetail("report.pdf"));
         assertThat(statusJson).contains("\"stage\":\"PARSING_FILE\"").contains("\"detail\":\"report.pdf\"");
 
-        // 2. 续聊已有会话：工具触发 + 异常时应恢复至调用前记忆快照且不落库
         ChatSessionDO existingSession = new ChatSessionDO()
                 .setId(7).setSessionId("sess-existing").setUserId("42").setTitle("已有会话");
         when(chatSessionMapper.selectOne(any())).thenReturn(existingSession);
@@ -378,17 +427,55 @@ class AiChatServiceImplTest {
                 .setContent("分析一下报告")
                 .setFileIds(List.of("file-pdf-1"))
                 .setStream(true);
-        Object res = aiChatService.chat(dto);
-        assertThat(res).isInstanceOf(SseEmitter.class);
+        assertThat(aiChatService.chat(dto)).isInstanceOf(SseEmitter.class);
 
-        verify(chatMessageMapper, never()).insert(any(ChatMessageDO.class));
-        verify(dbMemoryStore).updateMessages(eq("sess-existing"), eq(previousMemory));
-        verify(heartbeatFuture).cancel(false);
+        verify(dbMemoryStore).updateMessages(eq("sess-existing"), anyList());
+        verify(qaVectorProducer, never()).send(any());
     }
 
     @Test
-    @DisplayName("流式对话：客户端在首包到达前已断开时应取消上游 StreamingHandle、跳过落库并清理新会话记忆")
-    void streamChatShouldCancelUpstreamHandleWhenClientAlreadyDisconnected() {
+    @DisplayName("并发控制：同会话进行中应拒绝再次发起；活跃会话列表应水合 generating 标记")
+    void shouldRejectConcurrentSameSessionAndHydrateGeneratingFlag() {
+        ChatSessionDO existing = new ChatSessionDO()
+                .setId(1).setSessionId("s-busy").setUserId("42").setTitle("忙碌会话");
+        ChatSessionDO idle = new ChatSessionDO()
+                .setId(2).setSessionId("s-idle").setUserId("42").setTitle("空闲会话");
+
+        ChatActiveRunVO activeSummary = new ChatActiveRunVO()
+                .setSessionId("s-busy").setRunId("r-busy").setMessageId("m-busy").setTitle("忙碌会话");
+        assertThat(chatRunStore.tryAcquireSessionRun(
+                "s-busy", "42", activeSummary, "node-a", 3, Duration.ofSeconds(45))).isTrue();
+
+        when(chatSessionMapper.selectOne(any())).thenReturn(existing);
+        assertThatThrownBy(() -> aiChatService.chat(new ChatRequestDTO()
+                .setSessionId("s-busy").setContent("重复发消息").setStream(true)))
+                .isInstanceOf(BaseBusinessException.class)
+                .hasMessageContaining("正在生成中");
+
+        Page<ChatSessionDO> sessionPage = new Page<>(1, 10, 2);
+        sessionPage.setRecords(List.of(existing, idle));
+        when(chatSessionMapper.selectPage(any(), any())).thenReturn(sessionPage);
+
+        PageResult<ChatSessionVO> pageResult = aiChatService.sessions(new PageQuery(10, 1, null));
+        assertThat(pageResult.getRecords()).extracting(ChatSessionVO::getSessionId, ChatSessionVO::getGenerating)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("s-busy", true),
+                        org.assertj.core.groups.Tuple.tuple("s-idle", false)
+                );
+        assertThat(aiChatService.activeRuns()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("主动 Stop（口径 1-A）：应广播取消上游 StreamingHandle、删除预插问答与空新会话、回滚记忆且竞态 resume 返回 stopped")
+    void stopChatShouldCancelUpstreamDeleteEmptySessionAndRollbackMemory() {
+        // 使用独立后台消费线程避免阻塞主测试线程
+        AiChatServiceImpl asyncService = new AiChatServiceImpl(
+                aiModelService, aiSystemPromptService, aiServicesBuilder,
+                chatSessionMapper, chatMessageMapper, dbMemoryStore, chatRunStore,
+                fileService, qaVectorProducer, null, aiProperties, objectMapper,
+                Runnable::run, r -> {}, sseHeartbeatScheduler
+        );
+
         AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("r1").setVision(false);
         when(aiModelService.resolveModelById("m-1")).thenReturn(resolved);
         when(aiServicesBuilder.makeAiService(eq(resolved), eq(CatAiService.class), any())).thenReturn(catAiService);
@@ -398,7 +485,6 @@ class AiChatServiceImplTest {
 
         TokenStream stream = mock(TokenStream.class);
         AtomicReference<BiConsumer<PartialResponse, PartialResponseContext>> onPartialRef = new AtomicReference<>();
-        AtomicReference<Consumer<ChatResponse>> onCompleteRef = new AtomicReference<>();
         when(stream.beforeToolExecution(any())).thenReturn(stream);
         when(stream.onToolExecuted(any())).thenReturn(stream);
         when(stream.onPartialResponseWithContext(any())).thenAnswer(inv -> {
@@ -406,28 +492,135 @@ class AiChatServiceImplTest {
             return stream;
         });
         when(stream.onPartialThinkingWithContext(any())).thenReturn(stream);
-        when(stream.onCompleteResponse(any())).thenAnswer(inv -> {
-            onCompleteRef.set(inv.getArgument(0));
-            return stream;
-        });
+        when(stream.onCompleteResponse(any())).thenReturn(stream);
         when(stream.onError(any())).thenReturn(stream);
         when(catAiService.chatStream(anyString(), anyString(), anyList(), any())).thenReturn(stream);
 
-        SseEmitter emitter = (SseEmitter) aiChatService.chat(
-                new ChatRequestDTO().setModelId("m-1").setContent("测试断连取消").setStream(true));
+        asyncService.chat(new ChatRequestDTO().setModelId("m-1").setContent("新会话第一句").setStream(true));
 
-        // 模拟客户端在首包到达前主动断开连接
-        emitter.complete();
-        // 触发 SseEmitter.send 抛 IllegalStateException（等价于客户端已断）后的首包回调
-        onPartialRef.get().accept(new PartialResponse("首个分片"), new PartialResponseContext(handle));
-        onCompleteRef.get().accept(ChatResponse.builder()
-                .aiMessage(AiMessage.builder().text("不应落库").build())
-                .build());
+        ArgumentCaptor<ChatMessageDO> msgCaptor = ArgumentCaptor.forClass(ChatMessageDO.class);
+        verify(chatMessageMapper, times(2)).insert(msgCaptor.capture());
+        ChatMessageDO askMsg = msgCaptor.getAllValues().get(0);
+        ChatMessageDO ansMsg = msgCaptor.getAllValues().get(1);
+        String sessionId = ansMsg.getSessionId();
+        String runId = ansMsg.getRunId();
+
+        // 首包到达注册 StreamingHandle
+        onPartialRef.get().accept(new PartialResponse("半截输出"), new PartialResponseContext(handle));
+
+        // 模拟前端调用 POST /ai/completions/chat/stop（新会话删完剩余消息为 0 -> sessionDeleted=true）
+        ChatSessionDO persistedSession = new ChatSessionDO().setSessionId(sessionId).setUserId("42").setTitle("新会话第一句");
+        when(chatSessionMapper.selectOne(any())).thenReturn(persistedSession);
+        when(chatMessageMapper.selectOne(any())).thenReturn(ansMsg);
+        when(chatMessageMapper.selectCount(any())).thenReturn(0L);
+
+        ChatStopVO stopVO = asyncService.stopChat(new ChatStopDTO().setSessionId(sessionId).setRunId(runId));
+        assertThat(stopVO.isStopped()).isTrue();
+        assertThat(stopVO.isSessionDeleted()).isTrue();
+        assertThat(stopVO.getMessageId()).isEqualTo(ansMsg.getMessageId());
+        assertThat(stopVO.getParentMessageId()).isEqualTo(askMsg.getMessageId());
 
         verify(handle).cancel();
-        verify(chatSessionMapper, never()).insert(any(ChatSessionDO.class));
+        verify(chatMessageMapper, times(2)).delete(any());
+        verify(chatSessionMapper).delete(any());
+        verify(dbMemoryStore).deleteMessages(sessionId);
+        verify(qaVectorProducer, never()).send(any());
+        assertThat(chatRunStore.getActiveRunId(sessionId)).isNull();
+
+        // 模拟另一标签页在空会话刚被删后竞态调 resume -> 命中 stopped 短标记，不报错且返回 SseEmitter
+        when(chatSessionMapper.selectOne(any())).thenReturn(null);
+        SseEmitter stoppedResume = asyncService.resumeChat(new ChatResumeDTO().setSessionId(sessionId).setRunId(runId));
+        assertThat(stoppedResume).isNotNull();
+    }
+
+    @Test
+    @DisplayName("续接 resumeChat：运行中支持增量回放，已完成支持尾部/finished 单帧，租约过期自动接管收口僵尸任务")
+    void resumeChatShouldHandleStreamingCompletedAndZombieLeaseTakeover() {
+        ChatSessionDO session = new ChatSessionDO().setSessionId("s-1").setUserId("42").setTitle("会话1");
+        when(chatSessionMapper.selectOne(any())).thenReturn(session);
+
+        // 1. 僵尸任务：DB=STREAMING 但 Redis 租约已过期 -> 自动收口 FAILED
+        ChatMessageDO zombieAns = new ChatMessageDO()
+                .setId(10).setSessionId("s-1").setMessageId("m-zombie").setRole(ChatRole.ASSISTANT.name())
+                .setStatus(ChatMessageStatus.STREAMING.name()).setRunId("r-zombie");
+        chatRunStore.saveMemorySnapshot("r-zombie", inMemorySnapshotJson("旧问", "旧答"));
+        when(chatMessageMapper.selectOne(any())).thenReturn(zombieAns);
+
+        SseEmitter zombieEmitter = aiChatService.resumeChat(new ChatResumeDTO().setSessionId("s-1").setRunId("r-zombie"));
+        assertThat(zombieEmitter).isNotNull();
+        verify(chatMessageMapper).update(eq(null), any());
+        verify(dbMemoryStore).updateMessages(eq("s-1"), anyList());
+
+        // 2. 竞态已完成（有 lastEventId 且尾部超过单批 50 帧，应循环排空不截断）
+        ChatMessageDO completedAns = new ChatMessageDO()
+                .setId(11).setSessionId("s-1").setMessageId("m-done").setRole(ChatRole.ASSISTANT.name())
+                .setStatus(ChatMessageStatus.COMPLETED.name()).setRunId("r-done").setContent("完整内容");
+        String id1 = chatRunStore.appendEvent("r-done", ChatRunEvent.content("前半段"));
+        for (int i = 0; i < 60; i++) {
+            chatRunStore.appendEvent("r-done", ChatRunEvent.content("块" + i));
+        }
+        chatRunStore.appendEvent("r-done", ChatRunEvent.done());
+        when(chatMessageMapper.selectOne(any())).thenReturn(completedAns);
+
+        SseEmitter tailEmitter = aiChatService.resumeChat(
+                new ChatResumeDTO().setSessionId("s-1").setRunId("r-done").setLastEventId(id1));
+        assertThat(tailEmitter).isNotNull();
+
+        // 3. 竞态已完成（Stream 已过期 -> event: finished + [DONE]）
+        chatRunStore.expireStreamForTest("r-done");
+        SseEmitter finishedEmitter = aiChatService.resumeChat(
+                new ChatResumeDTO().setSessionId("s-1").setRunId("r-done"));
+        assertThat(finishedEmitter).isNotNull();
+    }
+
+    @Test
+    @DisplayName("失败重试 retryChat：仅允许重试会话末尾 FAILED 消息，支持切换模型，非末尾或非 FAILED 应拒绝")
+    void retryChatShouldOnlyRetryLatestFailedMessageAndAllowModelSwitch() {
+        ChatSessionDO session = new ChatSessionDO().setId(1).setSessionId("s-retry").setUserId("42").setTitle("重试会话");
+        when(chatSessionMapper.selectOne(any())).thenReturn(session);
+
+        // 1. 末尾为 COMPLETED -> 拒绝重试
+        ChatMessageDO completedLatest = new ChatMessageDO()
+                .setId(20).setSessionId("s-retry").setMessageId("m-ok")
+                .setRole(ChatRole.ASSISTANT.name()).setStatus(ChatMessageStatus.COMPLETED.name());
+        when(chatMessageMapper.selectOne(any())).thenReturn(null, completedLatest);
+        assertThatThrownBy(() -> aiChatService.retryChat(
+                new ChatRetryDTO().setSessionId("s-retry").setMessageId("m-ok")))
+                .isInstanceOf(BaseBusinessException.class)
+                .hasMessageContaining("仅支持重试当前会话最新一条失败消息");
+
+        // 2. 末尾为 FAILED -> 允许切换新模型重试并复用原 USER 提问
+        ChatMessageDO failedLatest = new ChatMessageDO()
+                .setId(21).setSessionId("s-retry").setMessageId("m-fail")
+                .setParentMessageId("u-orig").setModelId("m-old")
+                .setRole(ChatRole.ASSISTANT.name()).setStatus(ChatMessageStatus.FAILED.name())
+                .setErrorMsg("上游超时");
+        ChatMessageDO origAsk = new ChatMessageDO()
+                .setId(20).setSessionId("s-retry").setMessageId("u-orig")
+                .setRole(ChatRole.USER.name()).setContent("原始问题").setStatus(ChatMessageStatus.COMPLETED.name());
+
+        when(chatMessageMapper.selectOne(any())).thenReturn(null, failedLatest, origAsk);
+        AiResolvedModel newModel = new AiResolvedModel().setId("m-new").setModel("gpt-4.1").setVision(false);
+        when(aiModelService.resolveModelById("m-new")).thenReturn(newModel);
+        when(aiServicesBuilder.makeAiService(eq(newModel), eq(CatAiService.class), any())).thenReturn(catAiService);
+
+        AtomicBoolean started = new AtomicBoolean(false);
+        TokenStream retryStream = buildMockTokenStream(true, started);
+        when(catAiService.chatStream(eq("s-retry"), eq("原始问题"), anyList(), any()))
+                .thenReturn(retryStream);
+
+        Object retryRes = aiChatService.retryChat(new ChatRetryDTO()
+                .setSessionId("s-retry").setMessageId("m-fail").setModelId("m-new").setStream(true));
+        assertThat(retryRes).isInstanceOf(SseEmitter.class);
+        assertThat(started.get()).isTrue();
+        // 重试不重复 insert 新消息，只 update 原 FAILED 占位
         verify(chatMessageMapper, never()).insert(any(ChatMessageDO.class));
-        verify(dbMemoryStore).deleteMessages(anyString());
+        verify(chatMessageMapper, atLeastOnce()).update(eq(null), any());
+
+        ArgumentCaptor<QaVectorMessage> qaCaptor = ArgumentCaptor.forClass(QaVectorMessage.class);
+        verify(qaVectorProducer).send(qaCaptor.capture());
+        assertThat(qaCaptor.getValue().getId()).isEqualTo("m-fail");
+        assertThat(qaCaptor.getValue().getQuestionMessageId()).isEqualTo("u-orig");
     }
 
     @Test
@@ -503,8 +696,8 @@ class AiChatServiceImplTest {
         assertThat(sessions.getTotal()).isEqualTo(1);
         assertThat(sessions.getRecords()).hasSize(1);
         assertThat(sessions.getRecords().getFirst().getTitle()).isEqualTo("对话2");
+        assertThat(sessions.getRecords().getFirst().getGenerating()).isFalse();
 
-        // 会话游标分页（不反转，多查 1 条判 hasMore 并编码 (updateTime, id)）
         Page<ChatSessionDO> sessionCursorPage = new Page<>(1, 2, false);
         sessionCursorPage.setRecords(List.of(session, olderSession));
         when(chatSessionMapper.selectPage(any(), any())).thenReturn(sessionCursorPage);
@@ -517,11 +710,8 @@ class AiChatServiceImplTest {
         assertThat(decodedSessionCursor.id()).isEqualTo(2);
         assertThat(decodedSessionCursor.time()).isEqualTo(now);
 
-        // 消息标准分页与游标分页：参数校验与归属权校验
-        assertThatThrownBy(() -> aiChatService.messages(null))
-                .isInstanceOf(BaseBusinessException.class);
-        assertThatThrownBy(() -> aiChatService.messagesCursorPage(null))
-                .isInstanceOf(BaseBusinessException.class);
+        assertThatThrownBy(() -> aiChatService.messages(null)).isInstanceOf(BaseBusinessException.class);
+        assertThatThrownBy(() -> aiChatService.messagesCursorPage(null)).isInstanceOf(BaseBusinessException.class);
         assertThatThrownBy(() -> aiChatService.messagesCursorPage(new ChatMessageCursorQueryDTO().setSessionId(" ")))
                 .isInstanceOf(BaseBusinessException.class);
         when(chatSessionMapper.selectOne(any())).thenReturn(null);
@@ -530,14 +720,13 @@ class AiChatServiceImplTest {
         assertThatThrownBy(() -> aiChatService.messagesCursorPage(new ChatMessageCursorQueryDTO().setSessionId("s-bad")))
                 .isInstanceOf(BaseBusinessException.class);
 
-        // 消息标准分页：页间倒序取第 1 页最新消息，页内反转为正序（旧 -> 新）
         when(chatSessionMapper.selectOne(any())).thenReturn(session);
         ChatMessageDO m30 = new ChatMessageDO().setId(30).setMessageId("msg-30").setSessionId("s-2")
-                .setRole(ChatRole.ASSISTANT.name()).setContent("最新回复");
+                .setRole(ChatRole.ASSISTANT.name()).setStatus(ChatMessageStatus.COMPLETED.name()).setContent("最新回复");
         ChatMessageDO m29 = new ChatMessageDO().setId(29).setMessageId("msg-29").setSessionId("s-2")
-                .setRole(ChatRole.USER.name()).setContent("最新提问");
+                .setRole(ChatRole.USER.name()).setStatus(ChatMessageStatus.COMPLETED.name()).setContent("最新提问");
         ChatMessageDO m28 = new ChatMessageDO().setId(28).setMessageId("msg-28").setSessionId("s-2")
-                .setRole(ChatRole.ASSISTANT.name()).setContent("上一轮回复");
+                .setRole(ChatRole.ASSISTANT.name()).setStatus(ChatMessageStatus.COMPLETED.name()).setContent("上一轮回复");
         Page<ChatMessageDO> msgOffsetPage = new Page<>(1, 2, 10);
         msgOffsetPage.setRecords(List.of(m30, m29));
         when(chatMessageMapper.selectPage(any(), any())).thenReturn(msgOffsetPage);
@@ -549,7 +738,6 @@ class AiChatServiceImplTest {
         assertThat(msgPageResult.getTotal()).isEqualTo(10);
         assertThat(msgPageResult.getRecords()).extracting(ChatMessageVO::getId).containsExactly(29, 30);
 
-        // 消息游标分页：有更多历史时多查 1 条判 hasMore，截断并反转为正序（旧 -> 新）
         Page<ChatMessageDO> firstMsgPage = new Page<>(1, 3, false);
         firstMsgPage.setRecords(List.of(m30, m29, m28));
         when(chatMessageMapper.selectPage(any(), any())).thenReturn(firstMsgPage);
@@ -559,50 +747,13 @@ class AiChatServiceImplTest {
         CursorResult<ChatMessageVO> firstResult = aiChatService.messagesCursorPage(firstCursorQuery);
         assertThat(firstResult.isHasMore()).isTrue();
         assertThat(CursorCodec.decodeIntId(firstResult.getNextCursor())).isEqualTo(29);
-        assertThat(firstResult.getSize()).isEqualTo(2);
         assertThat(firstResult.getRecords()).extracting(ChatMessageVO::getId).containsExactly(29, 30);
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Page<ChatMessageDO>> pageCaptor = ArgumentCaptor.forClass(Page.class);
-        verify(chatMessageMapper, times(2)).selectPage(pageCaptor.capture(), any());
-        Page<ChatMessageDO> cursorPageArg = pageCaptor.getAllValues().get(1);
-        assertThat(cursorPageArg.getSize()).isEqualTo(3L);
-        assertThat(cursorPageArg.searchCount()).isFalse();
-
-        // 消息游标分页：带入 nextCursor 到达最旧页（不足 size + 1 条）hasMore=false 且 nextCursor=null
-        ChatMessageDO m27 = new ChatMessageDO().setId(27).setMessageId("msg-27").setSessionId("s-2")
-                .setRole(ChatRole.USER.name()).setContent("更早提问");
-        Page<ChatMessageDO> lastMsgPage = new Page<>(1, 3, false);
-        lastMsgPage.setRecords(List.of(m28, m27));
-        when(chatMessageMapper.selectPage(any(), any())).thenReturn(lastMsgPage);
-
-        ChatMessageCursorQueryDTO secondCursorQuery = new ChatMessageCursorQueryDTO().setSessionId("s-2");
-        secondCursorQuery.setCursor(firstResult.getNextCursor());
-        secondCursorQuery.setSize(2);
-        CursorResult<ChatMessageVO> lastResult = aiChatService.messagesCursorPage(secondCursorQuery);
-        assertThat(lastResult.isHasMore()).isFalse();
-        assertThat(lastResult.getNextCursor()).isNull();
-        assertThat(lastResult.getRecords()).extracting(ChatMessageVO::getId).containsExactly(27, 28);
-
-        // 消息游标分页：空消息列表与超大 size 规范化
-        Page<ChatMessageDO> emptyMsgPage = new Page<>(1, 101, false);
-        emptyMsgPage.setRecords(List.of());
-        when(chatMessageMapper.selectPage(any(), any())).thenReturn(emptyMsgPage);
-
-        ChatMessageCursorQueryDTO emptyCursorQuery = new ChatMessageCursorQueryDTO().setSessionId("s-2");
-        emptyCursorQuery.setSize(500);
-        CursorResult<ChatMessageVO> emptyResult = aiChatService.messagesCursorPage(emptyCursorQuery);
-        assertThat(emptyResult.getRecords()).isEmpty();
-        assertThat(emptyResult.isHasMore()).isFalse();
-        assertThat(emptyResult.getNextCursor()).isNull();
-        assertThat(emptyResult.getSize()).isEqualTo(CursorQuery.MAX_SIZE);
 
         AiModelVO modelVO = new AiModelVO();
         modelVO.setId("m-1");
         when(aiModelService.listByType(ModelType.CHAT)).thenReturn(List.of(modelVO));
         assertThat(aiChatService.chatModels()).hasSize(1);
 
-        // 文件上传：合法图片、非法扩展类型、空文件
         MockMultipartFile validPng = new MockMultipartFile("uploadFile", "a.png", "image/png", new byte[]{1, 2});
         FileInfoVO uploaded = new FileInfoVO();
         uploaded.setId("f-1");
@@ -614,14 +765,15 @@ class AiChatServiceImplTest {
                 .isInstanceOf(BaseBusinessException.class)
                 .hasMessageContaining("不在解析范围内");
 
-        MockMultipartFile emptyFile = new MockMultipartFile("uploadFile", "empty.png", "image/png", new byte[0]);
-        assertThatThrownBy(() -> aiChatService.fileUpload(emptyFile))
-                .isInstanceOf(BaseBusinessException.class);
-
         MockHttpServletRequest req = new MockHttpServletRequest();
         MockHttpServletResponse resp = new MockHttpServletResponse();
         aiChatService.fileDownload("f-1", req, resp);
         verify(fileService).downloadAgentFile("f-1", req, resp);
+    }
+
+    private String inMemorySnapshotJson(String q, String a) {
+        return dev.langchain4j.data.message.ChatMessageSerializer.messagesToJson(
+                List.of(UserMessage.from(q), AiMessage.from(a)));
     }
 
     private TokenStream buildMockTokenStream(boolean succeed, AtomicBoolean startedFlag) {

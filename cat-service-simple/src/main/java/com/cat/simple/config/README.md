@@ -17,6 +17,7 @@
 | `commonTaskExecutor`（`COMMON_EXECUTOR`，别名 `applicationTaskExecutor`） | `8 / 8 / 200` | `LoggingCallerRunsPolicy` | `10s` | 裸 `@Async` 默认池、MVC 异步请求池（`SseEmitter`）、Flowable 等依赖 `applicationTaskExecutor` 的生态组件及通用异步任务 |
 | `mailTaskExecutor` (`MAIL_EXECUTOR`) | `4 / 4 / 100` | `LoggingCallerRunsPolicy` | `10s` | 邮件异步发送（`application-dev.yaml` 已配 SMTP 5s/10s/10s 超时） |
 | `webLogTaskExecutor` (`WEB_LOG_EXECUTOR`) | `2 / 2 / 500` | `LoggingDiscardOldestPolicy` | `5s` | 审计日志落库（**仅限 fire-and-forget**，禁止用于 `Future`） |
-| `sseHeartbeatScheduler` (`SSE_HEARTBEAT_SCHEDULER`) | 调度线程 `2`（守护线程，`removeOnCancelPolicy=true`） | — | `shutdownNow` | SSE 流式连接定时心跳保活调度（不实现 `TaskScheduler`，不干扰 `cat-common-schedule`） |
+| `aiStreamTaskExecutor` (`AI_STREAM_EXECUTOR`) | `32 / 32 / 64` | `LoggingCallerRunsPolicy` | `5s` | AI 流式 SSE Redis Stream 消费者专用池（与 `commonTaskExecutor` 舱壁隔离，防止阻塞 `XREAD` 占满通用池） |
+| `sseHeartbeatScheduler` (`SSE_HEARTBEAT_SCHEDULER`) | 调度线程 `2`（守护线程，`removeOnCancelPolicy=true`） | — | `shutdownNow` | SSE 定时心跳、集群租约续期与微批刷盘调度（不实现 `TaskScheduler`，不干扰 `cat-common-schedule`） |
 
 > 所有池均开启 `allowCoreThreadTimeOut(true)`（空闲 60s 回收）并挂载 `ContextCopyingTaskDecorator`（快照 MDC、`Authentication`、`LocaleContext`）。停机最坏总耗时 ≈ `Web 优雅停机 + 25s`。

@@ -9,8 +9,10 @@ import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
 import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.vo.AiChannelVO;
 import com.cat.simple.ai.model.vo.AiModelVO;
+import com.cat.simple.ai.model.vo.ChatActiveRunVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
 import com.cat.simple.ai.model.vo.ChatSessionVO;
+import com.cat.simple.ai.model.vo.ChatStopVO;
 import com.cat.simple.ai.service.AiChannelService;
 import com.cat.simple.ai.service.AiChatService;
 import com.cat.simple.file.model.vo.FileInfoVO;
@@ -101,6 +103,58 @@ class AiControllerWebTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-cache, no-transform"))
                 .andExpect(header().string("X-Accel-Buffering", "no"));
+
+        // 断线/刷新续接流（静态路由 + 防缓冲响应头 + 参数校验）
+        mockMvc.perform(post("/ai/completions/chat/resume")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isBadRequest());
+
+        SseEmitter resumeEmitter = new SseEmitter(5_000L);
+        resumeEmitter.complete();
+        when(aiChatService.resumeChat(any())).thenReturn(resumeEmitter);
+        mockMvc.perform(post("/ai/completions/chat/resume")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"s-1\",\"runId\":\"r-1\",\"lastEventId\":\"100-0\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-cache, no-transform"))
+                .andExpect(header().string("X-Accel-Buffering", "no"));
+
+        // 主动停止流式生成
+        ChatStopVO stopVO = new ChatStopVO()
+                .setStopped(true).setSessionDeleted(true).setSessionId("s-1").setMessageId("m-1").setParentMessageId("u-1");
+        when(aiChatService.stopChat(any())).thenReturn(stopVO);
+        mockMvc.perform(post("/ai/completions/chat/stop")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"s-1\",\"runId\":\"r-1\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stopped").value(true))
+                .andExpect(jsonPath("$.data.sessionDeleted").value(true))
+                .andExpect(jsonPath("$.data.parentMessageId").value("u-1"));
+
+        // 末尾失败消息重试（流式）
+        SseEmitter retryEmitter = new SseEmitter(5_000L);
+        retryEmitter.complete();
+        when(aiChatService.retryChat(any())).thenReturn(retryEmitter);
+        mockMvc.perform(post("/ai/completions/chat/retry")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"s-1\",\"messageId\":\"m-1\",\"modelId\":\"mod-2\",\"stream\":true}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-cache, no-transform"))
+                .andExpect(header().string("X-Accel-Buffering", "no"));
+
+        // 活跃生成任务列表
+        ChatActiveRunVO activeRun = new ChatActiveRunVO()
+                .setSessionId("s-1").setRunId("r-1").setMessageId("m-1").setTitle("会话1").setStage("WAITING_MODEL");
+        when(aiChatService.activeRuns()).thenReturn(List.of(activeRun));
+        mockMvc.perform(get("/ai/completions/chat/activeRuns").with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].sessionId").value("s-1"))
+                .andExpect(jsonPath("$.data[0].stage").value("WAITING_MODEL"));
 
         // 会话标准分页与游标分页
         ChatSessionVO sessionVO = new ChatSessionVO().setSessionId("s-1").setTitle("会话1");

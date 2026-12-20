@@ -16,6 +16,7 @@ import com.cat.simple.ai.model.vo.AiChannelVO;
 import com.cat.simple.ai.model.vo.AiModelVO;
 import com.cat.simple.ai.model.vo.AiProviderVO;
 import com.cat.simple.ai.model.vo.AiSystemPromptVO;
+import com.cat.simple.ai.model.vo.ChatFinishedVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
 import com.cat.simple.ai.model.vo.ChatSessionVO;
 import org.mapstruct.Mapper;
@@ -78,8 +79,11 @@ public interface AiConvert {
 
     AiSystemPromptVO toSystemPromptVO(AiSystemPromptDO entity);
 
+    @Mapping(target = "generating", ignore = true)
     ChatSessionVO toChatSessionVO(ChatSessionDO entity);
 
     ChatMessageVO toChatMessageVO(ChatMessageDO entity);
+
+    ChatFinishedVO toChatFinishedVO(ChatMessageDO entity);
 
 }

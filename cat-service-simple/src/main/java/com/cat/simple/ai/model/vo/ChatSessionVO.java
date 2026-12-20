@@ -37,4 +37,7 @@ public class ChatSessionVO implements Serializable {
     @Schema(description = "最后更新时间")
     private LocalDateTime updateTime;
 
+    @Schema(description = "该会话当前是否正在后台生成回复（由 Redis 活跃态水合，非持久化字段）")
+    private Boolean generating;
+
 }

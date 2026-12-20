@@ -166,6 +166,10 @@ cat:
     model-timeout-ms: 600000
     sse-timeout-ms: 1200000
     sse-heartbeat-interval-ms: 15000
+    max-active-runs-per-user: 3
+    run-lease-ms: 45000
+    run-stream-coalesce-ms: 60
+    run-db-flush-interval-ms: 5000
     max-memory-messages: 30
     max-tool-calling-round-trips: 10
     qa-vector-topic: topic_qa_vector        # 自动拼接 cat.rocketmq.topic-prefix

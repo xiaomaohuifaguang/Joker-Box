@@ -43,6 +43,18 @@ public class ChatMessageDO implements Serializable {
 
     private Integer tokenCount;
 
+    private String status;
+
+    private String errorMsg;
+
+    private String parentMessageId;
+
+    private String runId;
+
+    private String modelId;
+
     private LocalDateTime createTime;
+
+    private LocalDateTime updateTime;
 
 }

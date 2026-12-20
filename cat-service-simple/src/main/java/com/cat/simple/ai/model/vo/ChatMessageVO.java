@@ -47,7 +47,25 @@ public class ChatMessageVO implements Serializable {
     @Schema(description = "该条消息消耗的 Token 总数")
     private Integer tokenCount;
 
+    @Schema(description = "消息状态（STREAMING / COMPLETED / FAILED）")
+    private String status;
+
+    @Schema(description = "失败提示文案（仅 status=FAILED 时返回）")
+    private String errorMsg;
+
+    @Schema(description = "关联提问消息 ID（仅 ASSISTANT 消息返回）")
+    private String parentMessageId;
+
+    @Schema(description = "流式生成任务 ID（仅 ASSISTANT 消息返回）")
+    private String runId;
+
+    @Schema(description = "使用的模型 ID（仅 ASSISTANT 消息返回）")
+    private String modelId;
+
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
+
+    @Schema(description = "最后更新时间")
+    private LocalDateTime updateTime;
 
 }

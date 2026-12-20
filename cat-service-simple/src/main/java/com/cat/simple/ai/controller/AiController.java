@@ -9,10 +9,15 @@ import com.cat.simple.ai.enums.ModelType;
 import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
 import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.dto.ChatRequestDTO;
+import com.cat.simple.ai.model.dto.ChatResumeDTO;
+import com.cat.simple.ai.model.dto.ChatRetryDTO;
+import com.cat.simple.ai.model.dto.ChatStopDTO;
 import com.cat.simple.ai.model.vo.AiChannelVO;
 import com.cat.simple.ai.model.vo.AiModelVO;
+import com.cat.simple.ai.model.vo.ChatActiveRunVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
 import com.cat.simple.ai.model.vo.ChatSessionVO;
+import com.cat.simple.ai.model.vo.ChatStopVO;
 import com.cat.simple.ai.service.AiChannelService;
 import com.cat.simple.ai.service.AiChatService;
 import com.cat.simple.file.model.vo.FileInfoVO;
@@ -57,11 +62,43 @@ public class AiController {
     @PostMapping("/chat")
     public Object chat(@Valid @RequestBody ChatRequestDTO dto, HttpServletResponse response) {
         Object result = aiChatService.chat(dto);
+        applySseHeadersIfNeeded(result, response);
+        return result;
+    }
+
+    @Operation(summary = "断线/刷新续接流式对话（静态路由，任意集群节点可接续）")
+    @PostMapping("/chat/resume")
+    public SseEmitter resumeChat(@Valid @RequestBody ChatResumeDTO dto, HttpServletResponse response) {
+        SseEmitter emitter = aiChatService.resumeChat(dto);
+        applySseHeadersIfNeeded(emitter, response);
+        return emitter;
+    }
+
+    @Operation(summary = "主动停止流式生成（跨节点取消上游、删除本轮预插记录并回滚记忆）")
+    @PostMapping("/chat/stop")
+    public HttpResult<ChatStopVO> stopChat(@Valid @RequestBody ChatStopDTO dto) {
+        return HttpResult.back(aiChatService.stopChat(dto));
+    }
+
+    @Operation(summary = "原地重试当前会话末尾失败的助手消息（复用原提问，支持切换模型）")
+    @PostMapping("/chat/retry")
+    public Object retryChat(@Valid @RequestBody ChatRetryDTO dto, HttpServletResponse response) {
+        Object result = aiChatService.retryChat(dto);
+        applySseHeadersIfNeeded(result, response);
+        return result;
+    }
+
+    @Operation(summary = "查询当前用户后台正在生成的活跃会话任务列表")
+    @GetMapping("/chat/activeRuns")
+    public HttpResult<List<ChatActiveRunVO>> activeRuns() {
+        return HttpResult.back(aiChatService.activeRuns());
+    }
+
+    private void applySseHeadersIfNeeded(Object result, HttpServletResponse response) {
         if (result instanceof SseEmitter) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform");
             response.setHeader("X-Accel-Buffering", "no");
         }
-        return result;
     }
 
     @Operation(summary = "分页查询当前用户会话列表")
