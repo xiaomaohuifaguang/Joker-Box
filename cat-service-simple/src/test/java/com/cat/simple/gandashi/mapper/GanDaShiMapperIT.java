@@ -2,7 +2,9 @@ package com.cat.simple.gandashi.mapper;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cat.simple.gandashi.model.dto.GanDaShiCommentCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentQueryDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiPostCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostQueryDTO;
 import com.cat.simple.gandashi.model.entity.GanDaShiCommentDO;
 import com.cat.simple.gandashi.model.entity.GanDaShiCommentDetail;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,6 +56,13 @@ class GanDaShiMapperIT {
         IPage<GanDaShiPostDetail> postPage = ganDaShiPostMapper.selectPostPage(new Page<>(1, 5), postQuery);
         assertThat(postPage.getTotal()).isEqualTo(1L);
 
+        GanDaShiPostCursorQueryDTO postCursorQuery = new GanDaShiPostCursorQueryDTO();
+        postCursorQuery.setSearch(suffix);
+        List<GanDaShiPostDetail> postCursorFirst = ganDaShiPostMapper.selectPostCursor(postCursorQuery, null, null, 5);
+        assertThat(postCursorFirst).hasSize(1);
+        List<GanDaShiPostDetail> postCursorNext = ganDaShiPostMapper.selectPostCursor(postCursorQuery, now, post.getId(), 5);
+        assertThat(postCursorNext).isEmpty();
+
         assertThat(ganDaShiPostMapper.incrementViewCount(post.getId())).isEqualTo(1);
         GanDaShiPostDetail detail = ganDaShiPostMapper.selectPostDetailById(post.getId());
         assertThat(detail).isNotNull();
@@ -90,6 +100,17 @@ class GanDaShiMapperIT {
                 .setParentId(String.valueOf(parent.getId()));
         IPage<GanDaShiCommentDetail> childPage = ganDaShiCommentMapper.selectCommentPage(new Page<>(1, 5), childQuery);
         assertThat(childPage.getTotal()).isEqualTo(1L);
+
+        GanDaShiCommentCursorQueryDTO topCursorQuery = new GanDaShiCommentCursorQueryDTO()
+                .setPostId(String.valueOf(post.getId()));
+        assertThat(ganDaShiCommentMapper.selectCommentCursor(topCursorQuery, null, null, 5)).hasSize(1);
+        assertThat(ganDaShiCommentMapper.selectCommentCursor(topCursorQuery, now, parent.getId(), 5)).isEmpty();
+
+        GanDaShiCommentCursorQueryDTO childCursorQuery = new GanDaShiCommentCursorQueryDTO()
+                .setPostId(String.valueOf(post.getId()))
+                .setParentId(String.valueOf(parent.getId()));
+        assertThat(ganDaShiCommentMapper.selectCommentCursor(childCursorQuery, null, null, 5)).hasSize(1);
+        assertThat(ganDaShiCommentMapper.selectCommentCursor(childCursorQuery, child.getCreateTime(), child.getId(), 5)).isEmpty();
 
         ganDaShiCommentMapper.deleteById(child.getId());
         assertThat(ganDaShiCommentMapper.decrementReplayCount(parent.getId())).isEqualTo(1);

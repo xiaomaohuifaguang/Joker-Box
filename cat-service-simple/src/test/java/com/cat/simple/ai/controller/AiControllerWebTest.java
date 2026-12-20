@@ -1,8 +1,12 @@
 package com.cat.simple.ai.controller;
 
+import com.cat.common.model.page.CursorResult;
+import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.ai.enums.ChatRole;
 import com.cat.simple.ai.enums.ModelType;
+import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
+import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.vo.AiChannelVO;
 import com.cat.simple.ai.model.vo.AiModelVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
@@ -52,7 +56,9 @@ class AiControllerWebTest {
     @Test
     @DisplayName("未登录访问对话与会话接口应返回 401")
     void shouldReturn401WhenUnauthenticated() throws Exception {
-        mockMvc.perform(get("/ai/completions/sessions"))
+        mockMvc.perform(post("/ai/completions/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(401));
         verifyNoInteractions(aiChatService);
@@ -93,19 +99,62 @@ class AiControllerWebTest {
                         .with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk());
 
-        // 会话列表
-        when(aiChatService.sessions()).thenReturn(List.of(new ChatSessionVO().setSessionId("s-1").setTitle("会话1")));
-        mockMvc.perform(get("/ai/completions/sessions").with(TestSecuritySupport.asAdmin()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].title").value("会话1"));
-
-        // 会话消息列表
-        when(aiChatService.messages("s-1")).thenReturn(List.of(ans));
-        mockMvc.perform(get("/ai/completions/messages")
-                        .param("sessionId", "s-1")
+        // 会话标准分页与游标分页
+        ChatSessionVO sessionVO = new ChatSessionVO().setSessionId("s-1").setTitle("会话1");
+        when(aiChatService.sessions(any())).thenReturn(PageResult.of(List.of(sessionVO), 1, 1, 10));
+        mockMvc.perform(post("/ai/completions/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"current\":1,\"size\":10,\"search\":\"会话\"}")
                         .with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].messageId").value("m-1"));
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].title").value("会话1"));
+
+        when(aiChatService.sessionsCursorPage(any())).thenReturn(CursorResult.of(List.of(sessionVO), true, "cur-s1", 20));
+        mockMvc.perform(post("/ai/completions/sessions/cursorPage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"size\":20,\"search\":\"会话\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].title").value("会话1"))
+                .andExpect(jsonPath("$.data.hasMore").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").value("cur-s1"));
+
+        // 会话消息标准分页：空 sessionId 触发 @Valid 400
+        mockMvc.perform(post("/ai/completions/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isBadRequest());
+
+        when(aiChatService.messages(any(ChatMessageQueryDTO.class)))
+                .thenReturn(PageResult.of(List.of(ans), 1L, 1L, 10L));
+        mockMvc.perform(post("/ai/completions/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"s-1\",\"current\":1,\"size\":10}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].messageId").value("m-1"));
+
+        // 会话消息游标分页：空 sessionId 触发 @Valid 400，合法参数返回 CursorResult
+        mockMvc.perform(post("/ai/completions/messages/cursorPage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"\"}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isBadRequest());
+
+        when(aiChatService.messagesCursorPage(any(ChatMessageCursorQueryDTO.class)))
+                .thenReturn(CursorResult.of(List.of(ans), true, "cur-m100", 20));
+        mockMvc.perform(post("/ai/completions/messages/cursorPage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"s-1\",\"cursor\":\"cur-m120\",\"size\":20}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].messageId").value("m-1"))
+                .andExpect(jsonPath("$.data.hasMore").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").value("cur-m100"))
+                .andExpect(jsonPath("$.data.size").value(20));
 
         // 模型列表与渠道分组列表
         AiModelVO modelVO = new AiModelVO();

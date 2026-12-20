@@ -45,6 +45,76 @@
         </if>
     </select>
 
+    <select id="selectCommentCursor" resultType="com.cat.simple.gandashi.model.entity.GanDaShiCommentDetail">
+        SELECT
+            c.id,
+            c.post_id,
+            c.parent_id,
+            c.replay_id,
+            c.comment,
+            c.deleted,
+            c.create_by,
+            c.create_time,
+            c.replay_count,
+            <if test="param != null and param.parentId != null and param.parentId != ''">
+                IF(c.parent_id = c.replay_id, NULL, rcu.nickname) AS replayName,
+            </if>
+            cu.nickname AS createByName
+        FROM cat_gan_da_shi_comment c
+        INNER JOIN cat_user cu ON c.create_by = cu.id AND cu.deleted = '0'
+        <if test="param != null and param.parentId != null and param.parentId != ''">
+            LEFT JOIN cat_gan_da_shi_comment rc ON c.replay_id = rc.id AND rc.deleted = '0'
+            LEFT JOIN cat_user rcu ON rc.create_by = rcu.id AND rcu.deleted = '0'
+        </if>
+        <where>
+            AND c.deleted = '0'
+            AND c.post_id = #{param.postId}
+            <choose>
+                <when test="param != null and param.parentId != null and param.parentId != ''">
+                    AND c.parent_id = #{param.parentId}
+                    <if test="cursorId != null">
+                        <choose>
+                            <when test="cursorTime != null">
+                                AND (
+                                    c.create_time &gt; #{cursorTime}
+                                    OR (c.create_time = #{cursorTime} AND c.id &gt; #{cursorId})
+                                )
+                            </when>
+                            <otherwise>
+                                AND c.id &gt; #{cursorId}
+                            </otherwise>
+                        </choose>
+                    </if>
+                </when>
+                <otherwise>
+                    AND c.parent_id IS NULL
+                    <if test="cursorId != null">
+                        <choose>
+                            <when test="cursorTime != null">
+                                AND (
+                                    c.create_time &lt; #{cursorTime}
+                                    OR (c.create_time = #{cursorTime} AND c.id &lt; #{cursorId})
+                                )
+                            </when>
+                            <otherwise>
+                                AND c.id &lt; #{cursorId}
+                            </otherwise>
+                        </choose>
+                    </if>
+                </otherwise>
+            </choose>
+        </where>
+        ORDER BY c.create_time
+        <if test="param == null or param.parentId == null or param.parentId == ''">
+            DESC
+        </if>,
+        c.id
+        <if test="param == null or param.parentId == null or param.parentId == ''">
+            DESC
+        </if>
+        LIMIT #{limit}
+    </select>
+
     <update id="incrementReplayCount">
         UPDATE cat_gan_da_shi_comment
         SET replay_count = IFNULL(replay_count, 0) + 1

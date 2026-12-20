@@ -29,6 +29,47 @@
         ORDER BY post.create_time DESC, post.id DESC
     </select>
 
+    <select id="selectPostCursor" resultType="com.cat.simple.gandashi.model.entity.GanDaShiPostDetail">
+        SELECT
+            post.id,
+            post.title,
+            post.digest,
+            post.create_by,
+            post.create_time,
+            IFNULL(cu.username, '未知') AS createUsername,
+            IFNULL(cu.nickname, '未知') AS createByName,
+            post.view_count
+        FROM cat_gan_da_shi_post post
+        LEFT JOIN cat_user cu ON post.create_by = cu.id AND cu.deleted = '0'
+        <where>
+            AND post.deleted = '0'
+            <if test="param != null and param.search != null and param.search != ''">
+                AND (
+                    post.title LIKE CONCAT('%', #{param.search}, '%')
+                    OR post.text LIKE CONCAT('%', #{param.search}, '%')
+                )
+            </if>
+            <if test="param != null and param.userId != null and param.userId != ''">
+                AND post.create_by = #{param.userId}
+            </if>
+            <if test="cursorId != null">
+                <choose>
+                    <when test="cursorTime != null">
+                        AND (
+                            post.create_time &lt; #{cursorTime}
+                            OR (post.create_time = #{cursorTime} AND post.id &lt; #{cursorId})
+                        )
+                    </when>
+                    <otherwise>
+                        AND post.id &lt; #{cursorId}
+                    </otherwise>
+                </choose>
+            </if>
+        </where>
+        ORDER BY post.create_time DESC, post.id DESC
+        LIMIT #{limit}
+    </select>
+
     <select id="selectPostDetailById" resultType="com.cat.simple.gandashi.model.entity.GanDaShiPostDetail">
         SELECT
             post.id,

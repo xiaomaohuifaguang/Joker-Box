@@ -1,8 +1,10 @@
 package com.cat.simple.gandashi.controller;
 
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentCreateDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiCommentCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentQueryDTO;
 import com.cat.simple.gandashi.model.vo.GanDaShiCommentVO;
 import com.cat.simple.gandashi.service.GanDaShiCommentService;
@@ -57,6 +59,13 @@ public class GanDaShiCommentController {
     @PostMapping("/queryPage")
     public HttpResult<PageResult<GanDaShiCommentVO>> queryPage(@RequestBody(required = false) GanDaShiCommentQueryDTO query) {
         return HttpResult.back(ganDaShiCommentService.queryPage(query));
+    }
+
+    @Operation(summary = "游标分页查询帖子评论（主评倒序游标，二级回复正序游标）")
+    @PostMapping("/cursorPage")
+    public HttpResult<CursorResult<GanDaShiCommentVO>> cursorPage(
+            @RequestBody(required = false) GanDaShiCommentCursorQueryDTO query) {
+        return HttpResult.back(ganDaShiCommentService.cursorPage(query));
     }
 
 }

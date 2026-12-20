@@ -1,5 +1,6 @@
 package com.cat.simple.gandashi.controller;
 
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.simple.gandashi.model.vo.GanDaShiCommentVO;
 import com.cat.simple.gandashi.model.vo.GanDaShiPostVO;
@@ -63,6 +64,7 @@ class GanDaShiControllersWebTest {
         when(ganDaShiPostService.add(any())).thenReturn(1);
         when(ganDaShiPostService.info(1)).thenReturn(postVO);
         when(ganDaShiPostService.queryPage(any())).thenReturn(PageResult.of(List.of(postVO), 1L, 1L, 10L));
+        when(ganDaShiPostService.cursorPage(any())).thenReturn(CursorResult.of(List.of(postVO), true, "cur-post-1", 20));
 
         mockMvc.perform(post("/ganDaShiPost/add")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -79,6 +81,15 @@ class GanDaShiControllersWebTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1));
 
+        mockMvc.perform(post("/ganDaShiPost/cursorPage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"size\":20}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].title").value("测试主贴"))
+                .andExpect(jsonPath("$.data.hasMore").value(true))
+                .andExpect(jsonPath("$.data.nextCursor").value("cur-post-1"));
+
         mockMvc.perform(post("/ganDaShiPost/remove").param("id", "1").with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk());
         verify(ganDaShiPostService).delete(1);
@@ -94,6 +105,7 @@ class GanDaShiControllersWebTest {
         when(ganDaShiCommentService.add(any())).thenReturn(commentVO);
         when(ganDaShiCommentService.info(10)).thenReturn(commentVO);
         when(ganDaShiCommentService.queryPage(any())).thenReturn(PageResult.of(List.of(commentVO), 1L, 1L, 10L));
+        when(ganDaShiCommentService.cursorPage(any())).thenReturn(CursorResult.of(List.of(commentVO), false, null, 20));
 
         mockMvc.perform(post("/ganDaShiComment/add")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -112,6 +124,14 @@ class GanDaShiControllersWebTest {
                         .with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(1));
+
+        mockMvc.perform(post("/ganDaShiComment/cursorPage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"postId\":\"1\",\"size\":20}")
+                        .with(TestSecuritySupport.asAdmin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].comment").value("好帖"))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
 
         mockMvc.perform(post("/ganDaShiComment/remove").param("id", "10").with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk());

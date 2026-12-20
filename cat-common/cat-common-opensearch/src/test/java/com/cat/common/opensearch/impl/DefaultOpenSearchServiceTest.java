@@ -1,7 +1,12 @@
 package com.cat.common.opensearch.impl;
 
+import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.CursorCodec;
+import com.cat.common.model.page.CursorQuery;
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageQuery;
 import com.cat.common.model.page.PageResult;
+import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.opensearch.config.OpenSearchProperties;
 import com.cat.common.opensearch.exception.OpenSearchException;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.opensearch.client.opensearch.OpenSearchClient;
+import org.opensearch.client.opensearch._types.FieldValue;
 import org.opensearch.client.opensearch._types.Refresh;
 import org.opensearch.client.opensearch._types.Result;
 import org.opensearch.client.opensearch._types.SortOptions;
@@ -178,6 +184,77 @@ class DefaultOpenSearchServiceTest {
         when(client.search(any(SearchRequest.class), eq(String.class))).thenThrow(new IOException("search fail"));
         assertThatThrownBy(() -> service.searchPage("post", null, Query.of(q -> q.matchAll(m -> m)), null, String.class))
                 .isInstanceOf(OpenSearchException.class);
+    }
+
+    @Test
+    @DisplayName("游标深分页检索应基于 search_after 多查 1 条判定 hasMore、关闭 trackTotalHits 并编解码游标")
+    @SuppressWarnings("unchecked")
+    void searchCursorShouldUseSearchAfterAndEncodeNextCursor() throws Exception {
+        SortOptions sortTime = SortOptions.of(s -> s.field(f -> f.field("createTime").order(SortOrder.Desc)));
+        SortOptions sortId = SortOptions.of(s -> s.field(f -> f.field("id").order(SortOrder.Desc)));
+
+        // 缺少排序条件应直接拒绝
+        assertThatThrownBy(() -> service.searchCursor("post", new CursorQuery(), null, null, String.class))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // 首屏查询返回 size + 1 条 -> hasMore=true，截断为 2 条并编码第 2 条的 sort 作为 nextCursor
+        Hit<String> h1 = mock(Hit.class);
+        when(h1.source()).thenReturn("p-30");
+        Hit<String> h2 = mock(Hit.class);
+        when(h2.source()).thenReturn("p-29");
+        when(h2.sort()).thenReturn(List.of(FieldValue.of(1766166680000L), FieldValue.of(29L)));
+        Hit<String> h3 = mock(Hit.class);
+        HitsMetadata<String> firstHits = mock(HitsMetadata.class);
+        when(firstHits.hits()).thenReturn(List.of(h1, h2, h3));
+        SearchResponse<String> firstResp = mock(SearchResponse.class);
+        when(firstResp.hits()).thenReturn(firstHits);
+        when(client.search(any(SearchRequest.class), eq(String.class))).thenReturn(firstResp);
+
+        CursorResult<String> firstPage = service.searchCursor(
+                "post", new CursorQuery().setSize(2), null, null, String.class, sortTime, sortId);
+        assertThat(firstPage.getRecords()).containsExactly("p-30", "p-29");
+        assertThat(firstPage.isHasMore()).isTrue();
+        assertThat(firstPage.getNextCursor()).isNotBlank();
+        assertThat(CursorCodec.decodeValues(firstPage.getNextCursor())).containsExactly(1766166680000L, 29L);
+
+        ArgumentCaptor<SearchRequest> firstReqCaptor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(client).search(firstReqCaptor.capture(), eq(String.class));
+        assertThat(firstReqCaptor.getValue().size()).isEqualTo(3);
+        assertThat(firstReqCaptor.getValue().from()).isNull();
+        assertThat(firstReqCaptor.getValue().trackTotalHits().enabled()).isFalse();
+        assertThat(firstReqCaptor.getValue().searchAfter()).isEmpty();
+
+        // 下一页带入 nextCursor -> searchAfter 透传至 SearchRequest，返回不足 size + 1 条时 hasMore=false
+        Hit<String> h4 = mock(Hit.class);
+        when(h4.source()).thenReturn("p-28");
+        HitsMetadata<String> secondHits = mock(HitsMetadata.class);
+        when(secondHits.hits()).thenReturn(List.of(h4));
+        SearchResponse<String> secondResp = mock(SearchResponse.class);
+        when(secondResp.hits()).thenReturn(secondHits);
+        when(client.search(any(SearchRequest.class), eq(String.class))).thenReturn(secondResp);
+
+        CursorResult<String> secondPage = service.searchCursor(
+                "post",
+                new CursorQuery().setCursor(firstPage.getNextCursor()).setSize(2),
+                null, null, String.class, sortTime, sortId);
+        assertThat(secondPage.getRecords()).containsExactly("p-28");
+        assertThat(secondPage.isHasMore()).isFalse();
+        assertThat(secondPage.getNextCursor()).isNull();
+
+        ArgumentCaptor<SearchRequest> allReqs = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(client, org.mockito.Mockito.times(2)).search(allReqs.capture(), eq(String.class));
+        SearchRequest secondReq = allReqs.getAllValues().get(1);
+        assertThat(secondReq.searchAfter()).hasSize(2);
+        assertThat(secondReq.searchAfter().get(0).longValue()).isEqualTo(1766166680000L);
+        assertThat(secondReq.searchAfter().get(1).longValue()).isEqualTo(29L);
+
+        // 游标元组长度与排序字段数不匹配 -> 400 业务异常
+        String mismatchedCursor = CursorCodec.encodeId(99);
+        assertThatThrownBy(() -> service.searchCursor(
+                "post", new CursorQuery().setCursor(mismatchedCursor), null, null, String.class, sortTime, sortId))
+                .isInstanceOf(BaseBusinessException.class)
+                .extracting(e -> ((BaseBusinessException) e).getCode())
+                .isEqualTo(HttpResultStatus.BAD_REQUEST.code());
     }
 
 }

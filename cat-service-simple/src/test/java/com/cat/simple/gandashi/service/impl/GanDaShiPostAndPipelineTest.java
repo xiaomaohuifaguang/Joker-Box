@@ -2,6 +2,8 @@ package com.cat.simple.gandashi.service.impl;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.CursorCodec;
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.opensearch.OpenSearchService;
@@ -11,6 +13,7 @@ import com.cat.simple.gandashi.config.GanDaShiProperties;
 import com.cat.simple.gandashi.constant.GanDaShiConstants;
 import com.cat.simple.gandashi.mapper.GanDaShiPostMapper;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostCreateDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiPostCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostQueryDTO;
 import com.cat.simple.gandashi.model.entity.GanDaShiPostDO;
 import com.cat.simple.gandashi.model.entity.GanDaShiPostDetail;
@@ -218,6 +221,73 @@ class GanDaShiPostAndPipelineTest {
         deepQuery.setSize(10L);
         PageResult<GanDaShiPostVO> deepRes = postService.queryPage(deepQuery);
         assertThat(deepRes.getRecords()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("主贴游标分页应支持 OpenSearch search_after、非法游标 400 拦截及故障降级 MySQL Keyset 双向续接")
+    void cursorPageShouldSupportOpenSearchAndSmoothMysqlFallback() {
+        // 1. 不存在的用户名直接返回空游标结果
+        when(userService.getByUsername("ghost")).thenReturn(null);
+        CursorResult<GanDaShiPostVO> emptyRes = postService.cursorPage(
+                new GanDaShiPostCursorQueryDTO().setCreateUsername("ghost"));
+        assertThat(emptyRes.getRecords()).isEmpty();
+        assertThat(emptyRes.isHasMore()).isFalse();
+        verify(ganDaShiPostMapper, never()).selectPostCursor(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt());
+
+        // 2. 非法游标直接抛 400，不误触发 MySQL 降级
+        GanDaShiPostCursorQueryDTO badCursorQuery = new GanDaShiPostCursorQueryDTO();
+        badCursorQuery.setCursor("invalid-cursor!!!");
+        assertThatThrownBy(() -> postService.cursorPage(badCursorQuery))
+                .isInstanceOf(BaseBusinessException.class)
+                .extracting(e -> ((BaseBusinessException) e).getCode())
+                .isEqualTo(HttpResultStatus.BAD_REQUEST.code());
+
+        // 3. OpenSearch 正常命中游标深分页
+        UserDO alice = new UserDO();
+        alice.setId(7);
+        when(userService.getByUsername("alice")).thenReturn(alice);
+        when(openSearchServiceProvider.getIfAvailable()).thenReturn(openSearchService);
+        LocalDateTime t1 = LocalDateTime.of(2026, 12, 20, 20, 0, 0);
+        String osNextCursor = CursorCodec.encodeTimeAndId(t1, 100);
+        GanDaShiPostDocument osDoc = new GanDaShiPostDocument().setId(100).setTitle("OS游标帖").setCreateTime(t1);
+        when(openSearchService.searchCursor(
+                eq(GanDaShiConstants.POST_INDEX), any(), any(Query.class), any(SourceConfig.class),
+                eq(GanDaShiPostDocument.class), any(SortOptions[].class)))
+                .thenReturn(CursorResult.of(List.of(osDoc), true, osNextCursor, 1));
+
+        GanDaShiPostCursorQueryDTO osQuery = new GanDaShiPostCursorQueryDTO().setCreateUsername("alice");
+        osQuery.setSize(1);
+        CursorResult<GanDaShiPostVO> osRes = postService.cursorPage(osQuery);
+        assertThat(osRes.getRecords()).extracting(GanDaShiPostVO::getId).containsExactly(100);
+        assertThat(osRes.isHasMore()).isTrue();
+        assertThat(osRes.getNextCursor()).isEqualTo(osNextCursor);
+
+        // 4. OpenSearch 异常时携同一份 osNextCursor 平滑降级 MySQL Keyset 续接
+        when(openSearchService.searchCursor(
+                eq(GanDaShiConstants.POST_INDEX), any(), any(Query.class), any(SourceConfig.class),
+                eq(GanDaShiPostDocument.class), any(SortOptions[].class)))
+                .thenThrow(new RuntimeException("opensearch timeout"));
+        LocalDateTime t2 = LocalDateTime.of(2026, 12, 20, 19, 59, 0);
+        GanDaShiPostDetail d99 = new GanDaShiPostDetail();
+        d99.setId(99);
+        d99.setTitle("DB续接帖99");
+        d99.setCreateTime(t2);
+        GanDaShiPostDetail d98 = new GanDaShiPostDetail();
+        d98.setId(98);
+        d98.setTitle("DB续接帖98");
+        d98.setCreateTime(t2.minusMinutes(1));
+        when(ganDaShiPostMapper.selectPostCursor(any(), eq(t1), eq(100), eq(2)))
+                .thenReturn(List.of(d99, d98));
+
+        GanDaShiPostCursorQueryDTO fallbackQuery = new GanDaShiPostCursorQueryDTO();
+        fallbackQuery.setCursor(osNextCursor);
+        fallbackQuery.setSize(1);
+        CursorResult<GanDaShiPostVO> fallbackRes = postService.cursorPage(fallbackQuery);
+        assertThat(fallbackRes.getRecords()).extracting(GanDaShiPostVO::getId).containsExactly(99);
+        assertThat(fallbackRes.isHasMore()).isTrue();
+        CursorCodec.TimeIdCursor nextDecoded = CursorCodec.decodeTimeAndIntId(fallbackRes.getNextCursor());
+        assertThat(nextDecoded.time()).isEqualTo(t2);
+        assertThat(nextDecoded.id()).isEqualTo(99);
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.cat.simple.gandashi.service.impl;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.CursorCodec;
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
@@ -13,6 +15,7 @@ import com.cat.simple.gandashi.constant.GanDaShiConstants;
 import com.cat.simple.gandashi.mapper.GanDaShiPostMapper;
 import com.cat.simple.gandashi.model.convert.GanDaShiConvert;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostCreateDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiPostCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostQueryDTO;
 import com.cat.simple.gandashi.model.entity.GanDaShiPostDO;
 import com.cat.simple.gandashi.model.entity.GanDaShiPostDetail;
@@ -162,30 +165,42 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
         }
     }
 
+    @Override
+    public CursorResult<GanDaShiPostVO> cursorPage(GanDaShiPostCursorQueryDTO query) {
+        GanDaShiPostCursorQueryDTO effective = normalizeCursorQuery(query);
+
+        if (StringUtils.hasText(effective.getCreateUsername())) {
+            UserDO user = userService.getByUsername(effective.getCreateUsername().trim());
+            if (user == null) {
+                return CursorResult.empty(effective);
+            }
+            effective.setUserId(String.valueOf(user.getId()));
+        }
+
+        // 先校验并解码复合游标，确保非法游标立即返回 400 而非误触发降级，同时供 OpenSearch 故障时平滑切至 MySQL 续接
+        CursorCodec.TimeIdCursor decodedCursor = effective.hasCursor()
+                ? CursorCodec.decodeTimeAndIntId(effective.getCursor())
+                : null;
+
+        OpenSearchService openSearchService = openSearchServiceProvider.getIfAvailable();
+        if (openSearchService == null) {
+            return cursorPageFromDb(effective, decodedCursor);
+        }
+
+        try {
+            return cursorPageFromOpenSearch(openSearchService, effective);
+        } catch (BaseBusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("[GanDaShi] OpenSearch 游标检索失败，降级回查 MySQL Keyset: {}", ex.getMessage());
+            return cursorPageFromDb(effective, decodedCursor);
+        }
+    }
+
     private PageResult<GanDaShiPostVO> queryPageFromOpenSearch(OpenSearchService openSearchService,
                                                                GanDaShiPostQueryDTO query) {
-        Query dsl = Query.of(q -> q.bool(b -> {
-            b.filter(f -> f.term(t -> t.field("deleted").value(FieldValue.of("0"))));
-            if (StringUtils.hasText(query.getSearch())) {
-                b.must(m -> m.multiMatch(mm -> mm
-                        .fields("title", "text")
-                        .query(query.getSearch().trim())
-                ));
-            }
-            if (StringUtils.hasText(query.getUserId())) {
-                b.filter(f -> f.term(t -> t.field("createBy").value(FieldValue.of(query.getUserId().trim()))));
-            }
-            return b;
-        }));
-
-        SourceConfig sourceConfig = SourceConfig.of(src -> src.filter(f -> f
-                .includes("*")
-                .excludes("textEmbeddings")
-        ));
-        SortOptions sortByCreateTimeDesc = SortOptions.of(sort -> sort.field(f -> f
-                .field("createTime")
-                .order(SortOrder.Desc)
-        ));
+        Query dsl = buildPostSearchDsl(query.getSearch(), query.getUserId());
+        SourceConfig sourceConfig = buildPostSourceConfig();
 
         PageResult<GanDaShiPostDocument> docPage = openSearchService.searchPage(
                 GanDaShiConstants.POST_INDEX,
@@ -193,12 +208,78 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
                 dsl,
                 sourceConfig,
                 GanDaShiPostDocument.class,
-                sortByCreateTimeDesc
+                buildPostSortOptions()
         );
-        List<GanDaShiPostVO> records = docPage.getRecords().stream()
-                .map(GanDaShiConvert.INSTANCE::toPostVO)
-                .toList();
-        return PageResult.of(records, docPage.getTotal(), docPage.getCurrent(), docPage.getSize());
+        return docPage.map(GanDaShiConvert.INSTANCE::toPostVO);
+    }
+
+    private CursorResult<GanDaShiPostVO> cursorPageFromOpenSearch(OpenSearchService openSearchService,
+                                                                  GanDaShiPostCursorQueryDTO query) {
+        Query dsl = buildPostSearchDsl(query.getSearch(), query.getUserId());
+        SourceConfig sourceConfig = buildPostSourceConfig();
+
+        CursorResult<GanDaShiPostDocument> docCursor = openSearchService.searchCursor(
+                GanDaShiConstants.POST_INDEX,
+                query,
+                dsl,
+                sourceConfig,
+                GanDaShiPostDocument.class,
+                buildPostSortOptions()
+        );
+        return docCursor.map(GanDaShiConvert.INSTANCE::toPostVO);
+    }
+
+    private CursorResult<GanDaShiPostVO> cursorPageFromDb(GanDaShiPostCursorQueryDTO query,
+                                                          CursorCodec.TimeIdCursor decodedCursor) {
+        int size = query.getSafeSize();
+        LocalDateTime cursorTime = decodedCursor == null ? null : decodedCursor.time();
+        Integer cursorId = decodedCursor == null ? null : decodedCursor.id();
+        List<GanDaShiPostDetail> fetched = ganDaShiPostMapper.selectPostCursor(query, cursorTime, cursorId, size + 1);
+        if (fetched == null || fetched.isEmpty()) {
+            return CursorResult.empty(size);
+        }
+        boolean hasMore = fetched.size() > size;
+        List<GanDaShiPostDetail> kept = hasMore ? fetched.subList(0, size) : fetched;
+        List<GanDaShiPostVO> records = kept.stream().map(GanDaShiConvert.INSTANCE::toPostVO).toList();
+        String nextCursor = hasMore
+                ? CursorCodec.encodeTimeAndId(kept.getLast().getCreateTime(), kept.getLast().getId())
+                : null;
+        return CursorResult.of(records, hasMore, nextCursor, size);
+    }
+
+    private static Query buildPostSearchDsl(String search, String userId) {
+        return Query.of(q -> q.bool(b -> {
+            b.filter(f -> f.term(t -> t.field("deleted").value(FieldValue.of("0"))));
+            if (StringUtils.hasText(search)) {
+                b.must(m -> m.multiMatch(mm -> mm
+                        .fields("title", "text")
+                        .query(search.trim())
+                ));
+            }
+            if (StringUtils.hasText(userId)) {
+                b.filter(f -> f.term(t -> t.field("createBy").value(FieldValue.of(userId.trim()))));
+            }
+            return b;
+        }));
+    }
+
+    private static SourceConfig buildPostSourceConfig() {
+        return SourceConfig.of(src -> src.filter(f -> f
+                .includes("*")
+                .excludes("textEmbeddings")
+        ));
+    }
+
+    private static SortOptions[] buildPostSortOptions() {
+        SortOptions sortByCreateTimeDesc = SortOptions.of(sort -> sort.field(f -> f
+                .field("createTime")
+                .order(SortOrder.Desc)
+        ));
+        SortOptions sortByIdDesc = SortOptions.of(sort -> sort.field(f -> f
+                .field("id")
+                .order(SortOrder.Desc)
+        ));
+        return new SortOptions[]{sortByCreateTimeDesc, sortByIdDesc};
     }
 
     private PageResult<GanDaShiPostVO> queryPageFromDb(GanDaShiPostQueryDTO query) {
@@ -242,6 +323,18 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
         GanDaShiPostQueryDTO copy = new GanDaShiPostQueryDTO();
         if (query != null) {
             copy.setCurrent(query.getCurrent());
+            copy.setSize(query.getSize());
+            copy.setSearch(query.getSearch());
+            copy.setCreateUsername(query.getCreateUsername());
+            copy.setUserId(query.getUserId());
+        }
+        return copy;
+    }
+
+    private static GanDaShiPostCursorQueryDTO normalizeCursorQuery(GanDaShiPostCursorQueryDTO query) {
+        GanDaShiPostCursorQueryDTO copy = new GanDaShiPostCursorQueryDTO();
+        if (query != null) {
+            copy.setCursor(query.getCursor());
             copy.setSize(query.getSize());
             copy.setSearch(query.getSearch());
             copy.setCreateUsername(query.getCreateUsername());

@@ -1,8 +1,10 @@
 package com.cat.simple.gandashi.controller;
 
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostCreateDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiPostCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiPostQueryDTO;
 import com.cat.simple.gandashi.model.vo.GanDaShiPostVO;
 import com.cat.simple.gandashi.service.GanDaShiPostService;
@@ -57,6 +59,13 @@ public class GanDaShiPostController {
     @PostMapping("/queryPage")
     public HttpResult<PageResult<GanDaShiPostVO>> queryPage(@RequestBody(required = false) GanDaShiPostQueryDTO query) {
         return HttpResult.back(ganDaShiPostService.queryPage(query));
+    }
+
+    @Operation(summary = "游标分页检索帖子（支持 OpenSearch 无限深分页与 MySQL 自动降级）")
+    @PostMapping("/cursorPage")
+    public HttpResult<CursorResult<GanDaShiPostVO>> cursorPage(
+            @RequestBody(required = false) GanDaShiPostCursorQueryDTO query) {
+        return HttpResult.back(ganDaShiPostService.cursorPage(query));
     }
 
 }

@@ -1,11 +1,17 @@
 package com.cat.common.opensearch.impl;
 
+import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.CursorCodec;
+import com.cat.common.model.page.CursorQuery;
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageQuery;
 import com.cat.common.model.page.PageResult;
+import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.opensearch.OpenSearchService;
 import com.cat.common.opensearch.config.OpenSearchProperties;
 import com.cat.common.opensearch.exception.OpenSearchException;
 import org.opensearch.client.opensearch.OpenSearchClient;
+import org.opensearch.client.opensearch._types.FieldValue;
 import org.opensearch.client.opensearch._types.Refresh;
 import org.opensearch.client.opensearch._types.Result;
 import org.opensearch.client.opensearch._types.SortOptions;
@@ -26,6 +32,7 @@ import org.opensearch.client.opensearch.indices.ExistsRequest;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -175,6 +182,102 @@ public class DefaultOpenSearchService implements OpenSearchService {
         } catch (IOException e) {
             throw new OpenSearchException("OpenSearch 分页检索失败，index=" + index, e);
         }
+    }
+
+    @Override
+    public <T> CursorResult<T> searchCursor(String indexName,
+                                            CursorQuery cursorQuery,
+                                            Query query,
+                                            SourceConfig sourceConfig,
+                                            Class<T> clazz,
+                                            SortOptions... sortOptions) {
+        if (sortOptions == null || sortOptions.length == 0) {
+            throw new IllegalArgumentException("OpenSearch 游标检索必须至少指定一个稳定排序条件");
+        }
+        String index = makeIndexName(indexName);
+        int size = cursorQuery == null ? CursorQuery.DEFAULT_SIZE : cursorQuery.getSafeSize();
+        List<FieldValue> searchAfter = decodeSearchAfter(cursorQuery, sortOptions.length);
+
+        SearchRequest searchRequest = SearchRequest.of(s -> {
+            s.index(index)
+                    .trackTotalHits(t -> t.enabled(false))
+                    .query(query != null ? query : Query.of(q -> q.matchAll(m -> m)))
+                    .size(size + 1)
+                    .sort(Arrays.asList(sortOptions));
+            if (sourceConfig != null) {
+                s.source(sourceConfig);
+            }
+            if (!searchAfter.isEmpty()) {
+                s.searchAfter(searchAfter);
+            }
+            return s;
+        });
+
+        try {
+            SearchResponse<T> response = client.search(searchRequest, clazz);
+            List<Hit<T>> rawHits = response.hits().hits();
+            if (rawHits == null || rawHits.isEmpty()) {
+                return CursorResult.empty(size);
+            }
+            boolean hasMore = rawHits.size() > size;
+            List<Hit<T>> keptHits = hasMore ? rawHits.subList(0, size) : rawHits;
+            List<T> records = keptHits.stream()
+                    .map(Hit::source)
+                    .filter(Objects::nonNull)
+                    .toList();
+            String nextCursor = hasMore ? encodeSortCursor(keptHits.getLast().sort()) : null;
+            return CursorResult.of(records, hasMore, nextCursor, size);
+        } catch (IOException e) {
+            throw new OpenSearchException("OpenSearch 游标检索失败，index=" + index, e);
+        }
+    }
+
+    private static List<FieldValue> decodeSearchAfter(CursorQuery cursorQuery, int expectedSortCount) {
+        if (cursorQuery == null || !cursorQuery.hasCursor()) {
+            return List.of();
+        }
+        List<Object> decoded = CursorCodec.decodeValues(cursorQuery.getCursor());
+        if (decoded.size() != expectedSortCount) {
+            throw new BaseBusinessException(HttpResultStatus.BAD_REQUEST, "游标参数与排序条件不匹配");
+        }
+        List<FieldValue> values = new ArrayList<>(decoded.size());
+        for (Object item : decoded) {
+            if (item == null) {
+                values.add(FieldValue.NULL);
+            } else if (item instanceof Long l) {
+                values.add(FieldValue.of(l));
+            } else if (item instanceof Double d) {
+                values.add(FieldValue.of(d));
+            } else if (item instanceof Boolean b) {
+                values.add(FieldValue.of(b));
+            } else if (item instanceof String s) {
+                values.add(FieldValue.of(s));
+            } else {
+                throw new BaseBusinessException(HttpResultStatus.BAD_REQUEST, "游标参数格式非法");
+            }
+        }
+        return values;
+    }
+
+    private static String encodeSortCursor(List<FieldValue> sortValues) {
+        if (sortValues == null || sortValues.isEmpty()) {
+            return null;
+        }
+        List<Object> raw = new ArrayList<>(sortValues.size());
+        for (FieldValue fv : sortValues) {
+            if (fv == null) {
+                raw.add(null);
+                continue;
+            }
+            switch (fv._kind()) {
+                case Long -> raw.add(fv.longValue());
+                case Double -> raw.add(fv.doubleValue());
+                case Boolean -> raw.add(fv.booleanValue());
+                case String -> raw.add(fv.stringValue());
+                case Null -> raw.add(null);
+            }
+        }
+        return CursorCodec.encodeValues(raw);
     }
 
     @Override

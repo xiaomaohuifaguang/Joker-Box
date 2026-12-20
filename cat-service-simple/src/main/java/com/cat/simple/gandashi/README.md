@@ -19,6 +19,6 @@
 ## 关键约束
 
 - **事务后副作用**：发帖写库、删帖与浏览量更新均在 `TransactionUtils.afterCommit(...)` 中同步 OpenSearch 或投递 RocketMQ，避免事务回滚产生脏索引/脏消息；OpenSearch 与 RocketMQ 故障不会阻断主业务写入。
-- **检索自动降级**：`queryPage` 优先解析 `createUsername -> userId`，在 10000 条窗口内走 OpenSearch 全文检索（排除大体积 `textEmbeddings` 字段）；超过 10000 条深度分页、OpenSearch 未启用或检索异常时自动降级回查 MySQL。
+- **检索自动降级与深分页游标**：`queryPage` 优先解析 `createUsername -> userId`，在 10000 条窗口内走 OpenSearch 全文检索（排除大体积 `textEmbeddings` 字段），超过 10000 条深度分页、OpenSearch 未启用或检索异常时自动降级回查 MySQL；`cursorPage` 基于 OpenSearch 原生 `search_after` 突破 10000 条限制，不可用或故障时通过 `CursorCodec` 编码的 `(createTime, id)` 复合游标平滑降级至 MySQL Keyset 游标续接。
 - **原子计数**：主贴浏览量（`incrementViewCount`）与主评论回复数（`incrementReplayCount` / `decrementReplayCount`）均采用 SQL 原子增减，避免并发丢更新。
 - **行级删除权限**：删除主贴（`/ganDaShiPost/remove`）与删除评论（`/ganDaShiComment/remove`）除受外层角色 API 权限控制外，Service 层额外校验“仅作者本人或管理员可删除”，越权请求返回 `403`。

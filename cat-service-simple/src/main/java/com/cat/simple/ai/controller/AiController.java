@@ -1,7 +1,13 @@
 package com.cat.simple.ai.controller;
 
+import com.cat.common.model.page.CursorQuery;
+import com.cat.common.model.page.CursorResult;
+import com.cat.common.model.page.PageQuery;
+import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.ai.enums.ModelType;
+import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
+import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.dto.ChatRequestDTO;
 import com.cat.simple.ai.model.vo.AiChannelVO;
 import com.cat.simple.ai.model.vo.AiModelVO;
@@ -51,19 +57,28 @@ public class AiController {
         return aiChatService.chat(dto);
     }
 
-    @Operation(summary = "当前用户会话列表")
-    @GetMapping("/sessions")
-    public HttpResult<List<ChatSessionVO>> sessions() {
-        return HttpResult.back(aiChatService.sessions());
+    @Operation(summary = "分页查询当前用户会话列表")
+    @PostMapping("/sessions")
+    public HttpResult<PageResult<ChatSessionVO>> sessions(@RequestBody(required = false) PageQuery query) {
+        return HttpResult.back(aiChatService.sessions(query));
     }
 
-    @Operation(summary = "会话消息列表")
-    @GetMapping("/messages")
-    public HttpResult<List<ChatMessageVO>> messages(
-            @Parameter(description = "会话 UUID", required = true)
-            @NotBlank(message = "会话 ID 不能为空")
-            @RequestParam("sessionId") String sessionId) {
-        return HttpResult.back(aiChatService.messages(sessionId));
+    @Operation(summary = "游标分页查询当前用户会话列表")
+    @PostMapping("/sessions/cursorPage")
+    public HttpResult<CursorResult<ChatSessionVO>> sessionsCursorPage(@RequestBody(required = false) CursorQuery query) {
+        return HttpResult.back(aiChatService.sessionsCursorPage(query));
+    }
+
+    @Operation(summary = "分页查询会话历史消息（页间倒序取最新第 N 页、页内正序返回）")
+    @PostMapping("/messages")
+    public HttpResult<PageResult<ChatMessageVO>> messages(@Valid @RequestBody ChatMessageQueryDTO query) {
+        return HttpResult.back(aiChatService.messages(query));
+    }
+
+    @Operation(summary = "游标分页查询会话历史消息（按最新倒序截断后正序返回）")
+    @PostMapping("/messages/cursorPage")
+    public HttpResult<CursorResult<ChatMessageVO>> messagesCursorPage(@Valid @RequestBody ChatMessageCursorQueryDTO query) {
+        return HttpResult.back(aiChatService.messagesCursorPage(query));
     }
 
     @Operation(summary = "可用对话模型列表")

@@ -2,6 +2,8 @@ package com.cat.simple.gandashi.service.impl;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.CursorCodec;
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
@@ -11,6 +13,7 @@ import com.cat.simple.gandashi.mapper.GanDaShiCommentMapper;
 import com.cat.simple.gandashi.mapper.GanDaShiPostMapper;
 import com.cat.simple.gandashi.model.convert.GanDaShiConvert;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentCreateDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiCommentCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentQueryDTO;
 import com.cat.simple.gandashi.model.entity.GanDaShiCommentDO;
 import com.cat.simple.gandashi.model.entity.GanDaShiCommentDetail;
@@ -132,6 +135,32 @@ public class GanDaShiCommentServiceImpl implements GanDaShiCommentService {
         }
         IPage<GanDaShiCommentDetail> page = ganDaShiCommentMapper.selectCommentPage(PageUtils.toPage(effective), effective);
         return PageUtils.toPageResult(page, GanDaShiConvert.INSTANCE::toCommentVO);
+    }
+
+    @Override
+    public CursorResult<GanDaShiCommentVO> cursorPage(GanDaShiCommentCursorQueryDTO query) {
+        GanDaShiCommentCursorQueryDTO effective = query == null ? new GanDaShiCommentCursorQueryDTO() : query;
+        int size = effective.getSafeSize();
+        if (!StringUtils.hasText(effective.getPostId())) {
+            return CursorResult.empty(size);
+        }
+        CursorCodec.TimeIdCursor decodedCursor = effective.hasCursor()
+                ? CursorCodec.decodeTimeAndIntId(effective.getCursor())
+                : null;
+        LocalDateTime cursorTime = decodedCursor == null ? null : decodedCursor.time();
+        Integer cursorId = decodedCursor == null ? null : decodedCursor.id();
+        List<GanDaShiCommentDetail> fetched = ganDaShiCommentMapper.selectCommentCursor(
+                effective, cursorTime, cursorId, size + 1);
+        if (fetched == null || fetched.isEmpty()) {
+            return CursorResult.empty(size);
+        }
+        boolean hasMore = fetched.size() > size;
+        List<GanDaShiCommentDetail> kept = hasMore ? fetched.subList(0, size) : fetched;
+        List<GanDaShiCommentVO> records = kept.stream().map(GanDaShiConvert.INSTANCE::toCommentVO).toList();
+        String nextCursor = hasMore
+                ? CursorCodec.encodeTimeAndId(kept.getLast().getCreateTime(), kept.getLast().getId())
+                : null;
+        return CursorResult.of(records, hasMore, nextCursor, size);
     }
 
     private String resolveUserNicknameSafely(String userIdStr) {

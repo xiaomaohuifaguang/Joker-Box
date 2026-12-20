@@ -1,5 +1,11 @@
 package com.cat.simple.ai.service;
 
+import com.cat.common.model.page.CursorQuery;
+import com.cat.common.model.page.CursorResult;
+import com.cat.common.model.page.PageQuery;
+import com.cat.common.model.page.PageResult;
+import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
+import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.dto.ChatRequestDTO;
 import com.cat.simple.ai.model.vo.AiModelVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
@@ -22,14 +28,24 @@ public interface AiChatService {
     Object chat(ChatRequestDTO dto);
 
     /**
-     * 查询当前登录用户的对话会话列表（按最后更新时间倒序）
+     * 分页查询当前登录用户的对话会话列表（按最后更新时间倒序，支持按标题关键字搜索）
      */
-    List<ChatSessionVO> sessions();
+    PageResult<ChatSessionVO> sessions(PageQuery query);
 
     /**
-     * 查询指定会话的历史消息列表（校验会话归属权，按时间顺序升序返回）
+     * 游标分页查询当前登录用户的对话会话列表（按最后更新时间倒序，支持按标题关键字搜索）
      */
-    List<ChatMessageVO> messages(String sessionId);
+    CursorResult<ChatSessionVO> sessionsCursorPage(CursorQuery query);
+
+    /**
+     * 分页查询指定会话的历史消息（校验会话归属权，页间倒序取最新第 N 页、页内反转为时间正序返回）
+     */
+    PageResult<ChatMessageVO> messages(ChatMessageQueryDTO query);
+
+    /**
+     * 游标分页查询指定会话的历史消息（校验会话归属权，按最新倒序截断后反转为时间正序返回）
+     */
+    CursorResult<ChatMessageVO> messagesCursorPage(ChatMessageCursorQueryDTO query);
 
     /**
      * 查询可用的对话模型列表（脱敏视图）

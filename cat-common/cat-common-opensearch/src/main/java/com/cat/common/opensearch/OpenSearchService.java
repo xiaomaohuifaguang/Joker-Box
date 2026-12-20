@@ -1,5 +1,7 @@
 package com.cat.common.opensearch;
 
+import com.cat.common.model.page.CursorQuery;
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageQuery;
 import com.cat.common.model.page.PageResult;
 import org.opensearch.client.opensearch.OpenSearchClient;
@@ -128,6 +130,27 @@ public interface OpenSearchService {
                                  SourceConfig sourceConfig,
                                  Class<T> clazz,
                                  SortOptions... sortOptions);
+
+    /**
+     * 游标深分页检索（基于 OpenSearch 原生 {@code search_after}，突破 10000 条 {@code max_result_window} 限制）。
+     * <p>
+     * 调用方必须提供至少一个确定性排序字段（推荐以唯一主键作为最终兜底排序键），
+     * 方法内部自动多查 1 条判定 {@code hasMore} 并关闭 {@code track_total_hits} 提升大数据量检索性能。
+     *
+     * @param indexName    逻辑索引名
+     * @param cursorQuery  游标分页参数（为 null 时默认取首屏 20 条）
+     * @param query        检索条件（为 null 时自动使用 match_all）
+     * @param sourceConfig 字段裁剪配置（可为 null）
+     * @param clazz        文档反序列化类型
+     * @param sortOptions  稳定排序条件（必填，最后一个建议为唯一键如 {@code id}）
+     * @return 统一游标分页响应
+     */
+    <T> CursorResult<T> searchCursor(String indexName,
+                                     CursorQuery cursorQuery,
+                                     Query query,
+                                     SourceConfig sourceConfig,
+                                     Class<T> clazz,
+                                     SortOptions... sortOptions);
 
     /**
      * 获取底层原生 {@link OpenSearchClient}（用于 KNN、Hybrid、聚合、Bulk 等原生高级检索场景）

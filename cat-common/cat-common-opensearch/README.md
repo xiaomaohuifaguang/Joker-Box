@@ -6,7 +6,7 @@
 
 | 类 | 说明 |
 |---|---|
-| `OpenSearchService` | 高频操作统一接口（自动拼接索引前缀、写入/更新/删除/获取、对接 `PageQuery`/`PageResult` 分页检索、透出原生 `OpenSearchClient`） |
+| `OpenSearchService` | 高频操作统一接口（自动拼接索引前缀、写入/更新/删除/获取、对接 `PageQuery`/`PageResult` 分页与 `CursorQuery`/`CursorResult` 原生 `search_after` 游标深分页、透出原生 `OpenSearchClient`） |
 | `impl.DefaultOpenSearchService` | 基于 `OpenSearchClient` 的默认实现（将 `IOException` 统一包装为 `OpenSearchException`） |
 | `spi.IndexConfigurable` | 索引声明 SPI，各业务域实现并注册为 Bean 即可在启动时自动建索引 |
 | `initializer.OpenSearchIndexInitializer` | 启动索引初始化器（基于 SLF4J 日志，单索引失败不阻断应用启动） |

@@ -1,7 +1,14 @@
 package com.cat.simple.ai.service.impl;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.model.page.CursorCodec;
+import com.cat.common.model.page.CursorQuery;
+import com.cat.common.model.page.CursorResult;
+import com.cat.common.model.page.PageQuery;
+import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
+import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.simple.ai.config.AiProperties;
 import com.cat.simple.ai.constant.AiConstants;
 import com.cat.simple.ai.enums.ChatRole;
@@ -10,6 +17,8 @@ import com.cat.simple.ai.langchain4j.service.AiServicesBuilder;
 import com.cat.simple.ai.langchain4j.service.CatAiService;
 import com.cat.simple.ai.mapper.ChatMessageMapper;
 import com.cat.simple.ai.mapper.ChatSessionMapper;
+import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
+import com.cat.simple.ai.model.dto.ChatMessageQueryDTO;
 import com.cat.simple.ai.model.dto.ChatRequestDTO;
 import com.cat.simple.ai.model.entity.AiResolvedModel;
 import com.cat.simple.ai.model.entity.ChatMessageDO;
@@ -44,6 +53,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
@@ -255,28 +265,170 @@ class AiChatServiceImplTest {
     }
 
     @Test
-    @DisplayName("会话列表、历史消息、模型列表与附件上传下载校验应符合预期")
-    void sessionsMessagesModelsAndFileTransfer() {
-        ChatSessionDO session = new ChatSessionDO()
-                .setId(1).setSessionId("s-1").setUserId("42").setTitle("对话1").setUpdateTime(LocalDateTime.now());
-        when(chatSessionMapper.selectList(any())).thenReturn(List.of(session));
-        List<ChatSessionVO> sessions = aiChatService.sessions();
-        assertThat(sessions).hasSize(1);
-        assertThat(sessions.getFirst().getTitle()).isEqualTo("对话1");
+    @DisplayName("流式对话异步回调线程应透传请求 MDC traceId 并在回调结束后还原现场")
+    void streamChatShouldPropagateAndRestoreMdcTraceIdAcrossThreads() throws Exception {
+        AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("r1").setVision(false);
+        when(aiModelService.resolveModelById("m-1")).thenReturn(resolved);
+        when(aiServicesBuilder.makeAiService(eq(resolved), eq(CatAiService.class), any())).thenReturn(catAiService);
 
-        assertThatThrownBy(() -> aiChatService.messages(" "))
+        AtomicReference<String> observedTraceIdInMq = new AtomicReference<>();
+        doAnswer(inv -> {
+            observedTraceIdInMq.set(MDC.get(TraceIdFilter.MDC_KEY));
+            return null;
+        }).when(qaVectorProducer).send(any(QaVectorMessage.class));
+
+        AtomicReference<String> workerMdcAfterCallback = new AtomicReference<>("unset");
+        TokenStream asyncStream = mock(TokenStream.class);
+        AtomicReference<Consumer<ChatResponse>> onComplete = new AtomicReference<>();
+        when(asyncStream.onToolExecuted(any())).thenReturn(asyncStream);
+        when(asyncStream.onPartialResponseWithContext(any())).thenReturn(asyncStream);
+        when(asyncStream.onPartialThinkingWithContext(any())).thenReturn(asyncStream);
+        when(asyncStream.onError(any())).thenReturn(asyncStream);
+        when(asyncStream.onCompleteResponse(any())).thenAnswer(inv -> {
+            onComplete.set(inv.getArgument(0));
+            return asyncStream;
+        });
+        doAnswer(inv -> {
+            Thread worker = new Thread(() -> {
+                MDC.put(TraceIdFilter.MDC_KEY, "worker-prev-trace");
+                try {
+                    ChatResponse resp = ChatResponse.builder()
+                            .aiMessage(AiMessage.builder().text("异步回答").build())
+                            .tokenUsage(new TokenUsage(1, 2, 3))
+                            .build();
+                    onComplete.get().accept(resp);
+                    workerMdcAfterCallback.set(MDC.get(TraceIdFilter.MDC_KEY));
+                } finally {
+                    MDC.clear();
+                }
+            });
+            worker.start();
+            worker.join();
+            return null;
+        }).when(asyncStream).start();
+        when(catAiService.chatStream(anyString(), anyString(), anyList(), any())).thenReturn(asyncStream);
+
+        MDC.put(TraceIdFilter.MDC_KEY, "sse-req-trace-999");
+        try {
+            Object res = aiChatService.chat(new ChatRequestDTO().setModelId("m-1").setContent("测试透传").setStream(true));
+            assertThat(res).isInstanceOf(SseEmitter.class);
+        } finally {
+            MDC.clear();
+        }
+
+        assertThat(observedTraceIdInMq.get()).isEqualTo("sse-req-trace-999");
+        assertThat(workerMdcAfterCallback.get()).isEqualTo("worker-prev-trace");
+    }
+
+    @Test
+    @DisplayName("会话分页/游标分页、消息分页/游标分页（倒序截断并反转）、模型列表与附件上传下载校验应符合预期")
+    void sessionsMessagesModelsAndFileTransfer() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 20, 21, 0, 0);
+        ChatSessionDO session = new ChatSessionDO()
+                .setId(2).setSessionId("s-2").setUserId("42").setTitle("对话2").setUpdateTime(now);
+        ChatSessionDO olderSession = new ChatSessionDO()
+                .setId(1).setSessionId("s-1").setUserId("42").setTitle("对话1").setUpdateTime(now.minusMinutes(5));
+        Page<ChatSessionDO> sessionPage = new Page<>(1, 10, 1);
+        sessionPage.setRecords(List.of(session));
+        when(chatSessionMapper.selectPage(any(), any())).thenReturn(sessionPage);
+
+        PageResult<ChatSessionVO> sessions = aiChatService.sessions(new PageQuery(10, 1, "对话"));
+        assertThat(sessions.getTotal()).isEqualTo(1);
+        assertThat(sessions.getRecords()).hasSize(1);
+        assertThat(sessions.getRecords().getFirst().getTitle()).isEqualTo("对话2");
+
+        // 会话游标分页（不反转，多查 1 条判 hasMore 并编码 (updateTime, id)）
+        Page<ChatSessionDO> sessionCursorPage = new Page<>(1, 2, false);
+        sessionCursorPage.setRecords(List.of(session, olderSession));
+        when(chatSessionMapper.selectPage(any(), any())).thenReturn(sessionCursorPage);
+
+        CursorResult<ChatSessionVO> sessionCursor = aiChatService.sessionsCursorPage(
+                new CursorQuery().setSize(1).setSearch("对话"));
+        assertThat(sessionCursor.isHasMore()).isTrue();
+        assertThat(sessionCursor.getRecords()).extracting(ChatSessionVO::getId).containsExactly(2);
+        CursorCodec.TimeIdCursor decodedSessionCursor = CursorCodec.decodeTimeAndIntId(sessionCursor.getNextCursor());
+        assertThat(decodedSessionCursor.id()).isEqualTo(2);
+        assertThat(decodedSessionCursor.time()).isEqualTo(now);
+
+        // 消息标准分页与游标分页：参数校验与归属权校验
+        assertThatThrownBy(() -> aiChatService.messages(null))
+                .isInstanceOf(BaseBusinessException.class);
+        assertThatThrownBy(() -> aiChatService.messagesCursorPage(null))
+                .isInstanceOf(BaseBusinessException.class);
+        assertThatThrownBy(() -> aiChatService.messagesCursorPage(new ChatMessageCursorQueryDTO().setSessionId(" ")))
                 .isInstanceOf(BaseBusinessException.class);
         when(chatSessionMapper.selectOne(any())).thenReturn(null);
-        assertThatThrownBy(() -> aiChatService.messages("s-bad"))
+        assertThatThrownBy(() -> aiChatService.messages(new ChatMessageQueryDTO().setSessionId("s-bad")))
+                .isInstanceOf(BaseBusinessException.class);
+        assertThatThrownBy(() -> aiChatService.messagesCursorPage(new ChatMessageCursorQueryDTO().setSessionId("s-bad")))
                 .isInstanceOf(BaseBusinessException.class);
 
+        // 消息标准分页：页间倒序取第 1 页最新消息，页内反转为正序（旧 -> 新）
         when(chatSessionMapper.selectOne(any())).thenReturn(session);
-        ChatMessageDO msg = new ChatMessageDO().setId(10).setMessageId("msg-1").setSessionId("s-1")
-                .setRole(ChatRole.USER.name()).setContent("hi");
-        when(chatMessageMapper.selectList(any())).thenReturn(List.of(msg));
-        List<ChatMessageVO> messages = aiChatService.messages("s-1");
-        assertThat(messages).hasSize(1);
-        assertThat(messages.getFirst().getContent()).isEqualTo("hi");
+        ChatMessageDO m30 = new ChatMessageDO().setId(30).setMessageId("msg-30").setSessionId("s-2")
+                .setRole(ChatRole.ASSISTANT.name()).setContent("最新回复");
+        ChatMessageDO m29 = new ChatMessageDO().setId(29).setMessageId("msg-29").setSessionId("s-2")
+                .setRole(ChatRole.USER.name()).setContent("最新提问");
+        ChatMessageDO m28 = new ChatMessageDO().setId(28).setMessageId("msg-28").setSessionId("s-2")
+                .setRole(ChatRole.ASSISTANT.name()).setContent("上一轮回复");
+        Page<ChatMessageDO> msgOffsetPage = new Page<>(1, 2, 10);
+        msgOffsetPage.setRecords(List.of(m30, m29));
+        when(chatMessageMapper.selectPage(any(), any())).thenReturn(msgOffsetPage);
+
+        ChatMessageQueryDTO msgPageQuery = new ChatMessageQueryDTO().setSessionId("s-2");
+        msgPageQuery.setCurrent(1);
+        msgPageQuery.setSize(2);
+        PageResult<ChatMessageVO> msgPageResult = aiChatService.messages(msgPageQuery);
+        assertThat(msgPageResult.getTotal()).isEqualTo(10);
+        assertThat(msgPageResult.getRecords()).extracting(ChatMessageVO::getId).containsExactly(29, 30);
+
+        // 消息游标分页：有更多历史时多查 1 条判 hasMore，截断并反转为正序（旧 -> 新）
+        Page<ChatMessageDO> firstMsgPage = new Page<>(1, 3, false);
+        firstMsgPage.setRecords(List.of(m30, m29, m28));
+        when(chatMessageMapper.selectPage(any(), any())).thenReturn(firstMsgPage);
+
+        ChatMessageCursorQueryDTO firstCursorQuery = new ChatMessageCursorQueryDTO().setSessionId("s-2");
+        firstCursorQuery.setSize(2);
+        CursorResult<ChatMessageVO> firstResult = aiChatService.messagesCursorPage(firstCursorQuery);
+        assertThat(firstResult.isHasMore()).isTrue();
+        assertThat(CursorCodec.decodeIntId(firstResult.getNextCursor())).isEqualTo(29);
+        assertThat(firstResult.getSize()).isEqualTo(2);
+        assertThat(firstResult.getRecords()).extracting(ChatMessageVO::getId).containsExactly(29, 30);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Page<ChatMessageDO>> pageCaptor = ArgumentCaptor.forClass(Page.class);
+        verify(chatMessageMapper, times(2)).selectPage(pageCaptor.capture(), any());
+        Page<ChatMessageDO> cursorPageArg = pageCaptor.getAllValues().get(1);
+        assertThat(cursorPageArg.getSize()).isEqualTo(3L);
+        assertThat(cursorPageArg.searchCount()).isFalse();
+
+        // 消息游标分页：带入 nextCursor 到达最旧页（不足 size + 1 条）hasMore=false 且 nextCursor=null
+        ChatMessageDO m27 = new ChatMessageDO().setId(27).setMessageId("msg-27").setSessionId("s-2")
+                .setRole(ChatRole.USER.name()).setContent("更早提问");
+        Page<ChatMessageDO> lastMsgPage = new Page<>(1, 3, false);
+        lastMsgPage.setRecords(List.of(m28, m27));
+        when(chatMessageMapper.selectPage(any(), any())).thenReturn(lastMsgPage);
+
+        ChatMessageCursorQueryDTO secondCursorQuery = new ChatMessageCursorQueryDTO().setSessionId("s-2");
+        secondCursorQuery.setCursor(firstResult.getNextCursor());
+        secondCursorQuery.setSize(2);
+        CursorResult<ChatMessageVO> lastResult = aiChatService.messagesCursorPage(secondCursorQuery);
+        assertThat(lastResult.isHasMore()).isFalse();
+        assertThat(lastResult.getNextCursor()).isNull();
+        assertThat(lastResult.getRecords()).extracting(ChatMessageVO::getId).containsExactly(27, 28);
+
+        // 消息游标分页：空消息列表与超大 size 规范化
+        Page<ChatMessageDO> emptyMsgPage = new Page<>(1, 101, false);
+        emptyMsgPage.setRecords(List.of());
+        when(chatMessageMapper.selectPage(any(), any())).thenReturn(emptyMsgPage);
+
+        ChatMessageCursorQueryDTO emptyCursorQuery = new ChatMessageCursorQueryDTO().setSessionId("s-2");
+        emptyCursorQuery.setSize(500);
+        CursorResult<ChatMessageVO> emptyResult = aiChatService.messagesCursorPage(emptyCursorQuery);
+        assertThat(emptyResult.getRecords()).isEmpty();
+        assertThat(emptyResult.isHasMore()).isFalse();
+        assertThat(emptyResult.getNextCursor()).isNull();
+        assertThat(emptyResult.getSize()).isEqualTo(CursorQuery.MAX_SIZE);
 
         AiModelVO modelVO = new AiModelVO();
         modelVO.setId("m-1");

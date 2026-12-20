@@ -12,6 +12,9 @@
 | `model.response.HttpResultStatus` | 标准状态码枚举（`200` / `-1` / `400` / `401` / `403` / `404` / `429` / `500`） |
 | `model.page.PageQuery` | 分页查询入参基类（`current` 默认 1、`size` 默认 10 且安全上限 100、`search`） |
 | `model.page.PageResult<T>` | 与持久层框架解耦的统一分页出参（支持 `.map(...)` 转换） |
+| `model.page.CursorQuery` | 游标分页查询入参基类（`cursor` 不透明令牌、`size` 默认 20 且安全上限 100、`search`） |
+| `model.page.CursorResult<T>` | 与持久层/检索引擎解耦的统一游标分页出参（`records`、`hasMore`、`nextCursor`、`size`，支持 `.map(...)` 转换） |
+| `model.page.CursorCodec` | 零依赖 Base64URL 游标编解码工具（支持多类型排序元组、单主键及 `(LocalDateTime, id)` 复合游标，OpenSearch 与 MySQL 双向互通） |
 | `model.SelectOption` | 通用下拉选项视图对象 |
 | `model.Cascade` | 通用级联选择器视图对象 |
 

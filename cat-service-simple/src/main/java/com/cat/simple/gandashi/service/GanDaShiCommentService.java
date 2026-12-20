@@ -1,7 +1,9 @@
 package com.cat.simple.gandashi.service;
 
+import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageResult;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentCreateDTO;
+import com.cat.simple.gandashi.model.dto.GanDaShiCommentCursorQueryDTO;
 import com.cat.simple.gandashi.model.dto.GanDaShiCommentQueryDTO;
 import com.cat.simple.gandashi.model.vo.GanDaShiCommentVO;
 
@@ -29,5 +31,10 @@ public interface GanDaShiCommentService {
      * 分页查询帖子评论（{@code parentId} 为空查一级主评并按时间倒序，非空查该主评下二级回复并按时间正序）
      */
     PageResult<GanDaShiCommentVO> queryPage(GanDaShiCommentQueryDTO query);
+
+    /**
+     * 游标分页查询帖子评论（{@code parentId} 为空按时间倒序游标，非空按时间正序游标展开二级回复）
+     */
+    CursorResult<GanDaShiCommentVO> cursorPage(GanDaShiCommentCursorQueryDTO query);
 
 }
