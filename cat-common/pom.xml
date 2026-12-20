@@ -24,6 +24,9 @@
         <module>cat-common-doc</module>
         <module>cat-common-security</module>
         <module>cat-common-ratelimit</module>
+        <module>cat-common-nacos-discovery</module>
+        <module>cat-common-nacos-config</module>
+        <module>cat-common-rpc</module>
     </modules>
 
     <!-- 统一为所有 cat-common-* 子模块提供 L1 离线测试依赖（test scope 不传递至业务服务，严格排除 Logback） -->

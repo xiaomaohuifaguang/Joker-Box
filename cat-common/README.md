@@ -17,6 +17,9 @@
 | `cat-common-doc` | OpenAPI 3.1 / Knife4j Next 自动配置与 Schema 序列化对齐 | `cat.doc` | [README](./cat-common-doc/README.md) |
 | `cat-common-security` | 无状态 Bearer/API-Key 认证与动态路径授权 SPI 底座 | `cat.security` | [README](./cat-common-security/README.md) |
 | `cat-common-ratelimit` | 基于 Redis Lua 与本地降级双引擎的分布式限流（注解 + YAML + 编程式） | `cat.ratelimit` | [README](./cat-common-ratelimit/README.md) |
+| `cat-common-nacos-discovery` | 基于 Spring Cloud Alibaba Nacos + LoadBalancer 的服务注册发现与实例元数据增强 | `cat.nacos.discovery` | [README](./cat-common-nacos-discovery/README.md) |
+| `cat-common-nacos-config` | 基于 Nacos Config 的集中式动态配置中心、Log4j2 防劫持与安全刷新审计 | `cat.nacos.config` | [README](./cat-common-nacos-config/README.md) |
+| `cat-common-rpc` | OpenFeign + 负载均衡 `RestClient` / `@HttpExchange` 底座、链路/鉴权透传与 `HttpResult` 错误解码 | `cat.rpc` | [README](./cat-common-rpc/README.md) |
 
 ## 模块约束
 

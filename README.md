@@ -19,7 +19,10 @@ joker-box/
 │   ├── cat-common-web           # 全局异常、CORS、TraceId 链路追踪与 Jackson 序列化
 │   ├── cat-common-doc           # OpenAPI 3.1 / Knife4j 文档与 Schema 对齐
 │   ├── cat-common-security      # 无状态认证与动态路径授权 SPI 底座
-│   └── cat-common-ratelimit     # 分布式限流底座（Redis Lua + 本地降级、注解/YAML/编程式）
+│   ├── cat-common-ratelimit     # 分布式限流底座（Redis Lua + 本地降级、注解/YAML/编程式）
+│   ├── cat-common-nacos-discovery # Nacos 服务注册发现、LoadBalancer 与实例元数据增强
+│   ├── cat-common-nacos-config  # Nacos 动态配置中心、离线兜底与安全刷新审计
+│   └── cat-common-rpc           # OpenFeign + 负载均衡 RestClient、链路/鉴权透传与异常解码
 └── cat-service-simple/          # 核心综合业务服务（见 cat-service-simple/README.md）
 ```
 

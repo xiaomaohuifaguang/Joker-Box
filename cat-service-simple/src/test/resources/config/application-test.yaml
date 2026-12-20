@@ -1,6 +1,16 @@
 spring:
   application:
     name: joker-box-test
+  cloud:
+    discovery:
+      enabled: false
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+        import-check:
+          enabled: false
   web:
     resources:
       add-mappings: false

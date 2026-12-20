@@ -5,3 +5,18 @@ spring:
     import:
       - optional:file:.env[.properties]
       - optional:file:cat-service-simple/.env[.properties]
+  # --- Spring Cloud / Nacos（置于 application.yaml，确保 .env 中的 spring.config.import=optional:nacos:... 解析时已绑定 server-addr/namespace/鉴权） ---
+  cloud:
+    nacos:
+      server-addr: ${CAT_NACOS_SERVER_ADDR:127.0.0.1:8848}
+      username: ${CAT_NACOS_USERNAME:}
+      password: ${CAT_NACOS_PASSWORD:}
+      discovery:
+        enabled: ${CAT_NACOS_DISCOVERY_ENABLED:${CAT_NACOS_ENABLED:false}}
+        namespace: ${CAT_NACOS_NAMESPACE:}
+        group: ${CAT_NACOS_GROUP:DEFAULT_GROUP}
+      config:
+        enabled: ${CAT_NACOS_CONFIG_ENABLED:${CAT_NACOS_ENABLED:false}}
+        namespace: ${CAT_NACOS_NAMESPACE:}
+        group: ${CAT_NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml

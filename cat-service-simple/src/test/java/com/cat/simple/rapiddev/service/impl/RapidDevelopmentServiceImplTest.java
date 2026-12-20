@@ -286,7 +286,7 @@ class RapidDevelopmentServiceImplTest {
                 .contains("placeholder={editing ? \"留空则保留原值\" : \"请输入访问密码\"}")
                 .doesNotContain("d.passwordHash", "d.apiKey");
 
-        String pageCode = frontendByName.get("page.tsx").getContent();
+        String pageCode = frontendByName.get("page.tsx").getContent().replace("\r\n", "\n");
         assertThat(pageCode)
                 .contains("import { Badge } from \"@/components/ui/badge\";")
                 .contains("export default function SampleOrderManagerPage()")
@@ -358,7 +358,7 @@ class RapidDevelopmentServiceImplTest {
                 .doesNotContain("date-fns", "Switch", "Textarea", "Popover", "Calendar", "normalizeTime", "parseDateTime");
 
         // page.tsx：无 boolean 列不导入 Badge，无 searchableFields 时搜索框回退"搜索关键字"，删除标题回退主键 metricId
-        String pageCode = frontendByName.get("page.tsx").getContent();
+        String pageCode = frontendByName.get("page.tsx").getContent().replace("\r\n", "\n");
         assertThat(pageCode)
                 .contains("placeholder=\"搜索关键字\"")
                 .contains("确认删除「{deleting?.metricId}」？")
