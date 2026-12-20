@@ -163,7 +163,9 @@ cat:
     log-model-requests: false
     workspace: ${CAT_AI_WORKSPACE:${java.io.tmpdir}/joker-box-ai-workspace}
     command-tool-enabled: true
-    sse-timeout-ms: 300000
+    model-timeout-ms: 600000
+    sse-timeout-ms: 1200000
+    sse-heartbeat-interval-ms: 15000
     max-memory-messages: 30
     max-tool-calling-round-trips: 10
     qa-vector-topic: topic_qa_vector        # 自动拼接 cat.rocketmq.topic-prefix

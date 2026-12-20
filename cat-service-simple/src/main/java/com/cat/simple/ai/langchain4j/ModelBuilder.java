@@ -13,12 +13,16 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
+
 /**
  * LangChain4j 模型客户端构建器（基于 OpenAI 兼容协议动态构建对话、流式对话与向量模型）
  */
 @Component
 @RequiredArgsConstructor
 public class ModelBuilder {
+
+    private static final long MIN_MODEL_TIMEOUT_MS = 10_000L;
 
     private final AiProperties aiProperties;
 
@@ -31,6 +35,7 @@ public class ModelBuilder {
                 .apiKey(model.getApiKey())
                 .baseUrl(model.getBaseUrl())
                 .modelName(model.getModel())
+                .timeout(resolveModelTimeout())
                 .returnThinking(true)
                 .temperature(1.0D)
                 .logRequests(aiProperties.isLogModelRequests())
@@ -48,11 +53,16 @@ public class ModelBuilder {
                 .apiKey(model.getApiKey())
                 .baseUrl(model.getBaseUrl())
                 .modelName(model.getModel())
+                .timeout(resolveModelTimeout())
                 .returnThinking(true)
                 .temperature(1.0D)
                 .logRequests(aiProperties.isLogModelRequests())
                 .logResponses(aiProperties.isLogModelRequests())
                 .build();
+    }
+
+    Duration resolveModelTimeout() {
+        return Duration.ofMillis(Math.max(MIN_MODEL_TIMEOUT_MS, aiProperties.getModelTimeoutMs()));
     }
 
     /**

@@ -21,7 +21,9 @@
 | `log-model-requests` | `false` | LangChain4j 是否输出模型请求/响应日志 |
 | `workspace` | `${java.io.tmpdir}/joker-box-ai-workspace` | `CommandTools` 技能命令执行隔离工作目录（可通过 `CAT_AI_WORKSPACE` 覆盖） |
 | `command-tool-enabled` | `true` | 是否向大模型开放本地工作区命令工具（生产可按需关闭） |
-| `sse-timeout-ms` | `300000` | SSE 流式对话超时时间（毫秒） |
+| `model-timeout-ms` | `600000` | 上游大模型单次 HTTP 请求超时时间（毫秒，覆盖同步与流式模型，最低保底 10 秒） |
+| `sse-timeout-ms` | `1200000` | SSE 流式对话连接总超时时间（毫秒，默认 20 分钟，与 MinerU 解析超时对齐） |
+| `sse-heartbeat-interval-ms` | `15000` | SSE 流式对话保活心跳（`: ping\n\n`）发送间隔（毫秒，`<= 0` 关闭心跳） |
 | `max-memory-messages` | `30` | `MessageWindowChatMemory` 记忆窗口保留最大消息条数 |
 | `max-tool-calling-round-trips` | `10` | 单轮对话允许的最大工具调用往返次数 |
 | `qa-vector-topic` | `topic_qa_vector` | QA 问答向量化逻辑 Topic（自动拼接 `cat.rocketmq.topic-prefix`） |
@@ -42,5 +44,6 @@
 
 - **密钥防泄露与防误覆盖**：`AiChannelVO` / `AiModelVO` 仅返回 `apiKeyMasked` + `hasApiKey`，严禁暴露明文或密文密钥；更新 DTO 中 `apiKey` 留空表示保留原密钥不变。
 - **缓存与消息一致性**：配置变更均在 `TransactionUtils.afterCommit(...)` 清理 `DEFAULT_MODEL` 缓存；对话落盘采用编程式 `TransactionTemplate`（避免流式 SSE 持有长事务），并在 `afterCommit` 投递 QA 向量化消息。
+- **SSE 长连接保活与一致性**：流式接口回写 `Cache-Control: no-cache, no-transform` 与 `X-Accel-Buffering: no`，建连毫秒级刷出 `event: meta` 首帧并按 `sse-heartbeat-interval-ms` 发送 `: ping\n\n` 心跳，耗时阶段推送 `event: status`；仅完整正常结束（推送 `[DONE]` 前）才落库会话与问答，客户端断开/超时/异常时立即取消上游 `StreamingHandle` 并清理或回滚 `DbMemoryStore` 记忆快照。
 - **默认模型删除保护**：已绑定为默认模型的记录禁止删除，级联删除供应商或渠道时同样受此校验保护并整体回滚。
 - **工具安全边界**：`SystemTools` 仅允许依据 `InvocationParameters` 中的 `userId` 查询当前用户非敏感资料；`CommandTools` 限制在工作区相对路径内并拦截高危命令与 Shell 元字符；`FileParseTools` 无论成功与否均在 `finally` 中清理临时文件。

@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -89,7 +90,7 @@ class AiControllerWebTest {
                 .andExpect(jsonPath("$.data.content").value("你好！"))
                 .andExpect(jsonPath("$.data.role").value("ASSISTANT"));
 
-        // 流式对话返回 SseEmitter
+        // 流式对话返回 SseEmitter 并回写防缓冲响应头
         SseEmitter emitter = new SseEmitter(5_000L);
         emitter.complete();
         when(aiChatService.chat(any())).thenReturn(emitter);
@@ -97,7 +98,9 @@ class AiControllerWebTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"content\":\"流式测试\",\"stream\":true}")
                         .with(TestSecuritySupport.asAdmin()))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-cache, no-transform"))
+                .andExpect(header().string("X-Accel-Buffering", "no"));
 
         // 会话标准分页与游标分页
         ChatSessionVO sessionVO = new ChatSessionVO().setSessionId("s-1").setTitle("会话1");

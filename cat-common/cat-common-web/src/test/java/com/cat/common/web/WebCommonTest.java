@@ -19,6 +19,7 @@ import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.mock.http.MockHttpInputMessage;
@@ -31,6 +32,8 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -186,6 +189,23 @@ class WebCommonTest {
         assertThat(res500.getStatus()).isEqualTo(500);
         assertThat(sysRes.getCode()).isEqualTo(500L);
         assertThat(sysRes.getMsg()).doesNotContain("secret_table");
+
+        // SSE / 异步异常：客户端已断或 SSE 超时应静默返回 null，普通未提交异步请求超时返回 503
+        assertThat(handler.handleAsyncNotUsable(new AsyncRequestNotUsableException("broken pipe"), req)).isNull();
+
+        MockHttpServletResponse sseTimeoutRes = new MockHttpServletResponse();
+        sseTimeoutRes.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        assertThat(handler.handleAsyncTimeout(new AsyncRequestTimeoutException(), req, sseTimeoutRes)).isNull();
+
+        MockHttpServletResponse committedTimeoutRes = new MockHttpServletResponse();
+        committedTimeoutRes.setCommitted(true);
+        assertThat(handler.handleAsyncTimeout(new AsyncRequestTimeoutException(), req, committedTimeoutRes)).isNull();
+
+        MockHttpServletResponse plainTimeoutRes = new MockHttpServletResponse();
+        HttpResult<?> timeoutResult = handler.handleAsyncTimeout(new AsyncRequestTimeoutException(), req, plainTimeoutRes);
+        assertThat(plainTimeoutRes.getStatus()).isEqualTo(503);
+        assertThat(timeoutResult).isNotNull();
+        assertThat(timeoutResult.getCode()).isEqualTo(500L);
     }
 
     @Test

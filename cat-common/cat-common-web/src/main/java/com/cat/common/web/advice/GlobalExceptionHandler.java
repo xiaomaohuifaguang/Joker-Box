@@ -11,6 +11,7 @@ import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
@@ -18,10 +19,13 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 /**
@@ -149,6 +153,34 @@ public class GlobalExceptionHandler {
         log.warn("[{} {}] 方法不支持: {}", request.getMethod(), request.getRequestURI(), e.getMethod());
         response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
         return HttpResult.back(HttpResultStatus.METHOD_NOT_ALLOWED.code(), null, "请求方法不支持: " + e.getMethod());
+    }
+
+    /**
+     * 异步/流式响应写入时客户端已断开连接（如 SSE 客户端主动取消或网络中断），仅记录日志不再回写响应体
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public HttpResult<?> handleAsyncNotUsable(AsyncRequestNotUsableException e, HttpServletRequest request) {
+        log.warn("[{} {}] 客户端连接已不可用（可能已主动断开）: {}",
+                request.getMethod(), request.getRequestURI(), e.getMessage());
+        return null;
+    }
+
+    /**
+     * 异步/流式请求超时：已提交响应或 SSE 流（text/event-stream）直接静默收口，避免向流式响应写 JSON 触发二次异常
+     */
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public HttpResult<?> handleAsyncTimeout(AsyncRequestTimeoutException e,
+                                            HttpServletRequest request,
+                                            HttpServletResponse response) {
+        log.warn("[{} {}] 异步请求超时", request.getMethod(), request.getRequestURI());
+        String contentType = response.getContentType();
+        boolean isSse = contentType != null
+                && contentType.toLowerCase(Locale.ROOT).contains(MediaType.TEXT_EVENT_STREAM_VALUE);
+        if (response.isCommitted() || isSse) {
+            return null;
+        }
+        response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        return HttpResult.back(HttpResultStatus.INTERNAL_ERROR.code(), null, "请求响应超时，请稍后重试");
     }
 
     /**

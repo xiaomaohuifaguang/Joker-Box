@@ -25,6 +25,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -53,8 +55,13 @@ public class AiController {
 
     @Operation(summary = "发起对话（支持同步响应与 SSE 流式推送）")
     @PostMapping("/chat")
-    public Object chat(@Valid @RequestBody ChatRequestDTO dto) {
-        return aiChatService.chat(dto);
+    public Object chat(@Valid @RequestBody ChatRequestDTO dto, HttpServletResponse response) {
+        Object result = aiChatService.chat(dto);
+        if (result instanceof SseEmitter) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-cache, no-transform");
+            response.setHeader("X-Accel-Buffering", "no");
+        }
+        return result;
     }
 
     @Operation(summary = "分页查询当前用户会话列表")

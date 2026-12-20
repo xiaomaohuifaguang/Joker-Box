@@ -15,6 +15,7 @@ import com.cat.simple.ai.enums.ChatRole;
 import com.cat.simple.ai.enums.ModelType;
 import com.cat.simple.ai.langchain4j.service.AiServicesBuilder;
 import com.cat.simple.ai.langchain4j.service.CatAiService;
+import com.cat.simple.ai.langchain4j.store.DbMemoryStore;
 import com.cat.simple.ai.mapper.ChatMessageMapper;
 import com.cat.simple.ai.mapper.ChatSessionMapper;
 import com.cat.simple.ai.model.dto.ChatMessageCursorQueryDTO;
@@ -26,25 +27,34 @@ import com.cat.simple.ai.model.entity.ChatSessionDO;
 import com.cat.simple.ai.model.entity.QaVectorMessage;
 import com.cat.simple.ai.model.vo.AiModelVO;
 import com.cat.simple.ai.model.vo.ChatMessageVO;
+import com.cat.simple.ai.model.vo.ChatMetaVO;
 import com.cat.simple.ai.model.vo.ChatSessionVO;
+import com.cat.simple.ai.model.vo.ChatStatusVO;
 import com.cat.simple.ai.mq.QaVectorProducer;
 import com.cat.simple.ai.service.AiModelService;
 import com.cat.simple.ai.service.AiSystemPromptService;
 import com.cat.simple.file.model.vo.FileInfoVO;
 import com.cat.simple.file.service.FileService;
 import com.cat.simple.support.TestSecuritySupport;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.PartialThinkingContext;
+import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.tool.BeforeToolExecution;
+import dev.langchain4j.service.tool.ToolExecution;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -59,8 +69,13 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -70,9 +85,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -94,27 +111,41 @@ class AiChatServiceImplTest {
     @Mock
     private ChatMessageMapper chatMessageMapper;
     @Mock
+    private DbMemoryStore dbMemoryStore;
+    @Mock
     private FileService fileService;
     @Mock
     private QaVectorProducer qaVectorProducer;
     @Mock
     private CatAiService catAiService;
+    @Mock
+    private ScheduledExecutorService sseHeartbeatScheduler;
+    @Mock
+    private ScheduledFuture<?> heartbeatFuture;
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private AiChatServiceImpl aiChatService;
 
     @BeforeEach
     void setUp() {
         AiProperties props = new AiProperties();
+        lenient().doReturn(heartbeatFuture)
+                .when(sseHeartbeatScheduler)
+                .scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), eq(TimeUnit.MILLISECONDS));
         aiChatService = new AiChatServiceImpl(
                 aiModelService,
                 aiSystemPromptService,
                 aiServicesBuilder,
                 chatSessionMapper,
                 chatMessageMapper,
+                dbMemoryStore,
                 fileService,
                 qaVectorProducer,
                 null,
-                props
+                props,
+                objectMapper,
+                Runnable::run,
+                sseHeartbeatScheduler
         );
         TestSecuritySupport.setCurrentUser(
                 TestSecuritySupport.user(42, "tester", "测试用户", List.of(), List.of(), false));
@@ -260,8 +291,143 @@ class AiChatServiceImplTest {
 
         assertThat(aiChatService.resolveStreamErrorMessage(new BaseBusinessException("模型余额不足")))
                 .isEqualTo("模型余额不足");
+        assertThat(aiChatService.resolveStreamErrorMessage(new RuntimeException(new HttpTimeoutException("read timed out"))))
+                .isEqualTo("上游模型响应超时，请稍后重试");
+        assertThat(aiChatService.resolveStreamErrorMessage(new SocketTimeoutException("Read timed out")))
+                .isEqualTo("上游模型响应超时，请稍后重试");
         assertThat(aiChatService.resolveStreamErrorMessage(new IllegalStateException("internal sql error")))
                 .isEqualTo("AI 服务响应异常，请稍后重试");
+
+        // 校验定时心跳已按默认 15s 启动，并在流正常/异常结束时均及时取消
+        verify(sseHeartbeatScheduler, times(2))
+                .scheduleAtFixedRate(any(Runnable.class), eq(15_000L), eq(15_000L), eq(TimeUnit.MILLISECONDS));
+        verify(heartbeatFuture, times(2)).cancel(false);
+
+        // 校验失败的新会话已清理残留记忆
+        verify(dbMemoryStore).deleteMessages(anyString());
+    }
+
+    @Test
+    @DisplayName("流式对话：应正确序列化 meta/status JSON，工具执行推送进度，且已有会话出错时回滚记忆快照")
+    void streamChatMetaStatusAndExistingSessionMemoryRollback() throws Exception {
+        // 1. 校验 ChatMetaVO 序列化键名为 isNewSession（而非 Lombok 默认剥离后的 newSession）
+        String metaJson = objectMapper.writeValueAsString(new ChatMetaVO()
+                .setSessionId("s-meta").setMessageId("m-meta").setNewSession(true));
+        assertThat(metaJson)
+                .contains("\"sessionId\":\"s-meta\"")
+                .contains("\"messageId\":\"m-meta\"")
+                .contains("\"isNewSession\":true")
+                .doesNotContain("\"newSession\"");
+
+        String statusJson = objectMapper.writeValueAsString(new ChatStatusVO()
+                .setStage("PARSING_FILE").setMessage("正在解析文档 report.pdf…").setDetail("report.pdf"));
+        assertThat(statusJson).contains("\"stage\":\"PARSING_FILE\"").contains("\"detail\":\"report.pdf\"");
+
+        // 2. 续聊已有会话：工具触发 + 异常时应恢复至调用前记忆快照且不落库
+        ChatSessionDO existingSession = new ChatSessionDO()
+                .setId(7).setSessionId("sess-existing").setUserId("42").setTitle("已有会话");
+        when(chatSessionMapper.selectOne(any())).thenReturn(existingSession);
+
+        List<ChatMessage> previousMemory = List.of(UserMessage.from("历史问题"), AiMessage.from("历史回答"));
+        when(dbMemoryStore.getMessages("sess-existing")).thenReturn(previousMemory);
+
+        FileInfoVO pdf = new FileInfoVO();
+        pdf.setId("file-pdf-1");
+        pdf.setFilename("report.pdf");
+        pdf.setContentType("application/pdf");
+        when(fileService.getAgentFileInfoById("file-pdf-1")).thenReturn(pdf);
+
+        AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("gpt-4o").setVision(false);
+        when(aiModelService.resolveModelById("m-1")).thenReturn(resolved);
+        when(aiServicesBuilder.makeAiService(eq(resolved), eq(CatAiService.class), any())).thenReturn(catAiService);
+
+        TokenStream stream = mock(TokenStream.class);
+        AtomicReference<Consumer<BeforeToolExecution>> beforeToolRef = new AtomicReference<>();
+        AtomicReference<Consumer<ToolExecution>> onToolRef = new AtomicReference<>();
+        AtomicReference<Consumer<Throwable>> onErrorRef = new AtomicReference<>();
+        when(stream.beforeToolExecution(any())).thenAnswer(inv -> {
+            beforeToolRef.set(inv.getArgument(0));
+            return stream;
+        });
+        when(stream.onToolExecuted(any())).thenAnswer(inv -> {
+            onToolRef.set(inv.getArgument(0));
+            return stream;
+        });
+        when(stream.onPartialResponseWithContext(any())).thenReturn(stream);
+        when(stream.onPartialThinkingWithContext(any())).thenReturn(stream);
+        when(stream.onCompleteResponse(any())).thenReturn(stream);
+        when(stream.onError(any())).thenAnswer(inv -> {
+            onErrorRef.set(inv.getArgument(0));
+            return stream;
+        });
+        doAnswer(inv -> {
+            ToolExecutionRequest toolReq = ToolExecutionRequest.builder()
+                    .name("parseToMarkdown")
+                    .arguments("{\"fileId\":\"file-pdf-1\"}")
+                    .build();
+            beforeToolRef.get().accept(BeforeToolExecution.builder().request(toolReq).build());
+            onToolRef.get().accept(ToolExecution.builder().request(toolReq).result("markdown").build());
+            onErrorRef.get().accept(new HttpTimeoutException("upstream read timeout"));
+            return null;
+        }).when(stream).start();
+        when(catAiService.chatStream(eq("sess-existing"), anyString(), anyList(), any())).thenReturn(stream);
+
+        ChatRequestDTO dto = new ChatRequestDTO()
+                .setModelId("m-1")
+                .setSessionId("sess-existing")
+                .setContent("分析一下报告")
+                .setFileIds(List.of("file-pdf-1"))
+                .setStream(true);
+        Object res = aiChatService.chat(dto);
+        assertThat(res).isInstanceOf(SseEmitter.class);
+
+        verify(chatMessageMapper, never()).insert(any(ChatMessageDO.class));
+        verify(dbMemoryStore).updateMessages(eq("sess-existing"), eq(previousMemory));
+        verify(heartbeatFuture).cancel(false);
+    }
+
+    @Test
+    @DisplayName("流式对话：客户端在首包到达前已断开时应取消上游 StreamingHandle、跳过落库并清理新会话记忆")
+    void streamChatShouldCancelUpstreamHandleWhenClientAlreadyDisconnected() {
+        AiResolvedModel resolved = new AiResolvedModel().setId("m-1").setModel("r1").setVision(false);
+        when(aiModelService.resolveModelById("m-1")).thenReturn(resolved);
+        when(aiServicesBuilder.makeAiService(eq(resolved), eq(CatAiService.class), any())).thenReturn(catAiService);
+
+        StreamingHandle handle = mock(StreamingHandle.class);
+        when(handle.isCancelled()).thenReturn(false);
+
+        TokenStream stream = mock(TokenStream.class);
+        AtomicReference<BiConsumer<PartialResponse, PartialResponseContext>> onPartialRef = new AtomicReference<>();
+        AtomicReference<Consumer<ChatResponse>> onCompleteRef = new AtomicReference<>();
+        when(stream.beforeToolExecution(any())).thenReturn(stream);
+        when(stream.onToolExecuted(any())).thenReturn(stream);
+        when(stream.onPartialResponseWithContext(any())).thenAnswer(inv -> {
+            onPartialRef.set(inv.getArgument(0));
+            return stream;
+        });
+        when(stream.onPartialThinkingWithContext(any())).thenReturn(stream);
+        when(stream.onCompleteResponse(any())).thenAnswer(inv -> {
+            onCompleteRef.set(inv.getArgument(0));
+            return stream;
+        });
+        when(stream.onError(any())).thenReturn(stream);
+        when(catAiService.chatStream(anyString(), anyString(), anyList(), any())).thenReturn(stream);
+
+        SseEmitter emitter = (SseEmitter) aiChatService.chat(
+                new ChatRequestDTO().setModelId("m-1").setContent("测试断连取消").setStream(true));
+
+        // 模拟客户端在首包到达前主动断开连接
+        emitter.complete();
+        // 触发 SseEmitter.send 抛 IllegalStateException（等价于客户端已断）后的首包回调
+        onPartialRef.get().accept(new PartialResponse("首个分片"), new PartialResponseContext(handle));
+        onCompleteRef.get().accept(ChatResponse.builder()
+                .aiMessage(AiMessage.builder().text("不应落库").build())
+                .build());
+
+        verify(handle).cancel();
+        verify(chatSessionMapper, never()).insert(any(ChatSessionDO.class));
+        verify(chatMessageMapper, never()).insert(any(ChatMessageDO.class));
+        verify(dbMemoryStore).deleteMessages(anyString());
     }
 
     @Test
@@ -280,6 +446,7 @@ class AiChatServiceImplTest {
         AtomicReference<String> workerMdcAfterCallback = new AtomicReference<>("unset");
         TokenStream asyncStream = mock(TokenStream.class);
         AtomicReference<Consumer<ChatResponse>> onComplete = new AtomicReference<>();
+        when(asyncStream.beforeToolExecution(any())).thenReturn(asyncStream);
         when(asyncStream.onToolExecuted(any())).thenReturn(asyncStream);
         when(asyncStream.onPartialResponseWithContext(any())).thenReturn(asyncStream);
         when(asyncStream.onPartialThinkingWithContext(any())).thenReturn(asyncStream);
@@ -464,6 +631,7 @@ class AiChatServiceImplTest {
         AtomicReference<BiConsumer<PartialThinking, PartialThinkingContext>> onThinking = new AtomicReference<>();
         AtomicReference<Consumer<Throwable>> onError = new AtomicReference<>();
 
+        when(stream.beforeToolExecution(any())).thenReturn(stream);
         when(stream.onToolExecuted(any())).thenReturn(stream);
         when(stream.onPartialResponseWithContext(any())).thenAnswer(inv -> {
             onPartial.set(inv.getArgument(0));

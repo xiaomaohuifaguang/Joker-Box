@@ -38,9 +38,19 @@ public class AiProperties {
     private boolean commandToolEnabled = true;
 
     /**
-     * SSE 流式对话超时时间（毫秒，默认 5 分钟）
+     * 上游大模型 HTTP 单次请求超时时间（毫秒，默认 10 分钟，覆盖同步与流式模型）
      */
-    private long sseTimeoutMs = 300_000L;
+    private long modelTimeoutMs = 600_000L;
+
+    /**
+     * SSE 流式对话连接总超时时间（毫秒，默认 20 分钟，与 MinerU 解析超时对齐）
+     */
+    private long sseTimeoutMs = 1_200_000L;
+
+    /**
+     * SSE 流式对话心跳保活发送间隔（毫秒，默认 15 秒；小于等于 0 时关闭定时心跳）
+     */
+    private long sseHeartbeatIntervalMs = 15_000L;
 
     /**
      * 会话记忆窗口最大消息条数（默认 30 条）

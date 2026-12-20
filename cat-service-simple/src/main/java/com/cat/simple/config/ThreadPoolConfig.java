@@ -27,7 +27,10 @@ import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -60,6 +63,11 @@ public class ThreadPoolConfig {
      */
     public static final String WEB_LOG_EXECUTOR = "webLogTaskExecutor";
 
+    /**
+     * SSE 流式连接心跳保活调度器（轻量级守护线程，仅用于定时刷出心跳帧，不实现 TaskScheduler 以免干扰 cat-common-schedule）
+     */
+    public static final String SSE_HEARTBEAT_SCHEDULER = "sseHeartbeatScheduler";
+
     private static final TaskDecorator CONTEXT_COPYING_DECORATOR = new ContextCopyingTaskDecorator();
 
     /**
@@ -78,6 +86,21 @@ public class ThreadPoolConfig {
     @Bean(name = WEB_LOG_EXECUTOR)
     public ThreadPoolTaskExecutor webLogTaskExecutor() {
         return buildExecutor(2, 2, 500, "web-log-", new LoggingDiscardOldestPolicy(WEB_LOG_EXECUTOR), 5);
+    }
+
+    /**
+     * SSE 流式连接心跳调度器：开启 removeOnCancelPolicy 避免取消任务堆积，使用守护线程并在停机时立即 shutdownNow 释放。
+     */
+    @Bean(name = SSE_HEARTBEAT_SCHEDULER, destroyMethod = "shutdownNow")
+    public ScheduledExecutorService sseHeartbeatScheduler() {
+        AtomicInteger seq = new AtomicInteger(1);
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(2, runnable -> {
+            Thread thread = new Thread(runnable, "sse-heartbeat-" + seq.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
     }
 
     /**

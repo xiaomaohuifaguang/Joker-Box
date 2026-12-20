@@ -18,6 +18,7 @@ import com.cat.simple.ai.langchain4j.vector.VectorService;
 import com.cat.simple.ai.mapper.AiMemoryMapper;
 import com.cat.simple.ai.mapper.handler.ChatAttachmentListTypeHandler;
 import com.cat.simple.ai.model.entity.AiMemoryDO;
+import com.cat.simple.ai.model.entity.AiResolvedModel;
 import com.cat.simple.ai.model.entity.QaVectorMessage;
 import com.cat.simple.ai.model.vo.AiToolUserInfoVO;
 import com.cat.simple.ai.mq.QaVectorConsumer;
@@ -61,6 +62,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -335,6 +337,27 @@ class AiMemoryAndAgentComponentsTest {
         verify(openSearchService).index(eq(AiConstants.QA_INDEX), eq("qa-1"), indexedCaptor.capture());
         assertThat(indexedCaptor.getValue().getQuestionEmbeddings()).containsExactly(0.1f, 0.2f);
         assertThat(indexedCaptor.getValue().getAnswerEmbeddings()).containsExactly(0.3f, 0.4f);
+    }
+
+    @Test
+    @DisplayName("ModelBuilder 应应用可配置上游超时（最低 10 秒保底）并正常构建同步与流式模型")
+    void modelBuilderShouldApplyConfiguredTimeoutAndBuildModels() {
+        AiProperties props = new AiProperties();
+        ModelBuilder builder = new ModelBuilder(props);
+        assertThat(builder.resolveModelTimeout()).isEqualTo(Duration.ofMillis(600_000L));
+
+        props.setModelTimeoutMs(2_000L);
+        assertThat(builder.resolveModelTimeout()).isEqualTo(Duration.ofMillis(10_000L));
+
+        props.setModelTimeoutMs(300_000L);
+        assertThat(builder.resolveModelTimeout()).isEqualTo(Duration.ofMillis(300_000L));
+
+        AiResolvedModel resolved = new AiResolvedModel()
+                .setBaseUrl("https://api.example.com/v1")
+                .setApiKey("sk-test")
+                .setModel("gpt-4o");
+        assertThat(builder.makeChatModel(resolved)).isNotNull();
+        assertThat(builder.makeStreamingChatModel(resolved)).isNotNull();
     }
 
 }
