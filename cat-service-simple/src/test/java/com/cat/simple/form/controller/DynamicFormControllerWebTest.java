@@ -2,6 +2,7 @@ package com.cat.simple.form.controller;
 
 import com.cat.common.model.page.PageResult;
 import com.cat.simple.form.enums.DynamicFormFieldType;
+import com.cat.simple.form.exception.FormValidationException;
 import com.cat.simple.form.field.model.FieldTypeDescriptor;
 import com.cat.simple.form.model.vo.DynamicFormInstanceVO;
 import com.cat.simple.form.model.vo.DynamicFormPublishedVersionVO;
@@ -12,11 +13,14 @@ import com.cat.simple.support.TestSecuritySupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
@@ -31,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * DynamicFormController L1 Web 切片测试
  */
 @CatWebMvcTest(controllers = DynamicFormController.class)
+@Import(FormExceptionHandler.class)
 @DisplayName("DynamicFormController Web 切片测试")
 class DynamicFormControllerWebTest {
 
@@ -157,6 +162,25 @@ class DynamicFormControllerWebTest {
                         .with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.formInstanceId").value("inst-1"));
+    }
+
+    @Test
+    @DisplayName("POST /dynamicForm/submit 发生 FormValidationException 应返回 HTTP 400 与结构化 data.fieldErrors")
+    void submitShouldReturnStructuredFieldErrorsOnValidationFailure() throws Exception {
+        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        fieldErrors.put("start_date", "开始日期格式不正确，应为 yyyy-MM-dd");
+        fieldErrors.put("amount", "金额 必须为数字");
+        when(dynamicFormService.submit(any())).thenThrow(new FormValidationException(fieldErrors));
+
+        mockMvc.perform(post("/dynamicForm/submit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"formId\":\"f1\",\"data\":{\"start_date\":\"2026-02-30\",\"amount\":\"NaN\"}}")
+                        .with(TestSecuritySupport.asDefaultUser()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value("开始日期格式不正确，应为 yyyy-MM-dd（共 2 处校验未通过）"))
+                .andExpect(jsonPath("$.data.fieldErrors.start_date").value("开始日期格式不正确，应为 yyyy-MM-dd"))
+                .andExpect(jsonPath("$.data.fieldErrors.amount").value("金额 必须为数字"));
     }
 
 }

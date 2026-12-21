@@ -9,6 +9,8 @@ import com.cat.simple.form.model.entity.DynamicFormFieldDO;
 import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+
 /**
  * 评分字段（{@code RATE}）处理器
  */
@@ -37,8 +39,10 @@ public class RateFieldHandler extends AbstractFormFieldHandler<Void, Object> {
             throw new BaseBusinessException("字段 \"" + title + "\" 最大分值不能小于1");
         }
         if (hasText(field.getDefaultValue())) {
-            double val = parseNumberOrThrow(field.getDefaultValue().toString(), "字段 \"" + title + "\" 默认值必须是数字");
-            if (val < 0 || (field.getMax() != null && val > field.getMax())) {
+            BigDecimal val = BasicFieldValidationSupport.parseStrictDecimal(
+                    field.getDefaultValue().toString(), "字段 \"" + title + "\" 默认值必须是数字");
+            if (val.compareTo(BigDecimal.ZERO) < 0
+                    || (field.getMax() != null && val.compareTo(BigDecimal.valueOf(field.getMax())) > 0)) {
                 throw new BaseBusinessException("字段 \"" + title + "\" 默认值超出评分范围");
             }
         }
@@ -51,10 +55,10 @@ public class RateFieldHandler extends AbstractFormFieldHandler<Void, Object> {
             return;
         }
         String title = field.getTitle();
-        double num = parseNumberOrThrow(strVal, title + " 评分值必须是数字");
-        double max = field.getMax() != null ? field.getMax() : 5;
-        if (num < 0 || num > max) {
-            throw new BaseBusinessException(title + " 评分值需在 0-" + max + " 之间");
+        BigDecimal num = BasicFieldValidationSupport.parseStrictDecimal(strVal, title + " 评分值必须是数字");
+        int maxVal = field.getMax() != null ? field.getMax() : 5;
+        if (num.compareTo(BigDecimal.ZERO) < 0 || num.compareTo(BigDecimal.valueOf(maxVal)) > 0) {
+            throw new BaseBusinessException(title + " 评分值需在 0-" + maxVal + " 之间");
         }
         BasicFieldValidationSupport.validateScalarLengthAndPattern(field, strVal, ctx);
     }

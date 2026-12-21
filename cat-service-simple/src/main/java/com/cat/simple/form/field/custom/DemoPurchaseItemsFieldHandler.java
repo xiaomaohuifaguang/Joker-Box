@@ -601,14 +601,6 @@ public class DemoPurchaseItemsFieldHandler
         return currencySymbol(currency) + df.format(amount == null ? ZERO_MONEY : amount);
     }
 
-    private static String trimToNull(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        String str = raw.toString().trim();
-        return str.isEmpty() ? null : str;
-    }
-
     /**
      * 采购明细报价表扩展配置
      */

@@ -8,7 +8,6 @@ import com.cat.simple.form.field.model.FieldValueType;
 import com.cat.simple.form.model.entity.DynamicFormFieldDO;
 import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 
 import java.util.List;
 
@@ -36,29 +35,27 @@ public class DateRangeFieldHandler extends AbstractFormFieldHandler<Void, Object
     @Override
     public void validateDeploySchema(DynamicFormFieldVO field) {
         String title = field.getTitle();
+        BasicFieldValidationSupport.resolveDateRangeWithTime(title, field.getProps());
         if (field.getDefaultValue() != null) {
             List<?> arr = extractList(field.getDefaultValue());
-            if (arr.size() != 2) {
-                throw new BaseBusinessException("字段 \"" + title + "\" 默认值必须是包含两个日期的数组");
-            }
-            for (Object item : arr) {
-                if (item == null || !StringUtils.hasText(String.valueOf(item))) {
-                    throw new BaseBusinessException("字段 \"" + title + "\" 默认日期值不能为空");
-                }
-            }
+            BasicFieldValidationSupport.validateDateRangeItems(title, field.getProps(), arr, true);
         }
     }
 
     @Override
     public void validateValue(DynamicFormFieldDO field, Object value, FieldValidationContext ctx) {
         String title = field.getTitle();
+        if (value != null && !(value instanceof List<?>)) {
+            throw new BaseBusinessException(title + " 日期区间必须包含开始和结束两个日期");
+        }
         List<?> arr = extractList(value);
         if (ctx.required() && arr.isEmpty()) {
             throw new BaseBusinessException(title + " 必填");
         }
-        if (!arr.isEmpty() && arr.size() != 2) {
-            throw new BaseBusinessException(title + " 日期区间必须包含开始和结束两个日期");
+        if (arr.isEmpty()) {
+            return;
         }
+        BasicFieldValidationSupport.validateDateRangeItems(title, field.getProps(), arr, false);
     }
 
 }

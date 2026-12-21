@@ -14,6 +14,8 @@ import com.cat.simple.form.enums.DynamicFormFieldType;
 import com.cat.simple.form.field.AbstractCustomFieldHandler;
 import com.cat.simple.form.field.AbstractFormFieldHandler;
 import com.cat.simple.form.field.FormFieldRegistry;
+import com.cat.simple.form.field.custom.OrgSelectorFieldHandler;
+import com.cat.simple.form.field.custom.OrgUserSelectorFieldHandler;
 import com.cat.simple.form.field.model.CustomActionContext;
 import com.cat.simple.form.field.model.FieldDefaultValueContext;
 import com.cat.simple.form.field.model.FieldTypeDescriptor;
@@ -271,7 +273,21 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         if (dto == null || !StringUtils.hasText(dto.getFormId())) {
             throw new BaseBusinessException("表单 ID 不能为空");
         }
-        String version = resolvePublishedVersion(dto.getFormId(), dto.getVersion());
+        DynamicFormInstanceDO existingInstance = null;
+        String version;
+        if (StringUtils.hasText(dto.getFormInstanceId())) {
+            existingInstance = dynamicFormInstanceMapper.selectById(dto.getFormInstanceId());
+            if (existingInstance == null) {
+                throw new BaseBusinessException("表单实例不存在");
+            }
+            if (!Objects.equals(existingInstance.getFormId(), dto.getFormId())) {
+                throw new BaseBusinessException("表单实例与当前表单不匹配");
+            }
+            version = resolvePublishedVersion(existingInstance.getFormId(), existingInstance.getVersion());
+        } else {
+            version = resolvePublishedVersion(dto.getFormId(), dto.getVersion());
+        }
+
         List<DynamicFormFieldDO> fields = loadFieldDOs(dto.getFormId(), version);
         if (CollectionUtils.isEmpty(fields)) {
             throw new BaseBusinessException("表单模板为空，无法提交: " + dto.getFormId());
@@ -286,9 +302,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         String userId = currentUserId();
         LocalDateTime now = LocalDateTime.now();
 
-        DynamicFormInstanceDO instance = StringUtils.hasText(dto.getFormInstanceId())
-                ? dynamicFormInstanceMapper.selectById(dto.getFormInstanceId())
-                : null;
+        DynamicFormInstanceDO instance = existingInstance;
         if (instance == null) {
             instance = new DynamicFormInstanceDO()
                     .setFormId(dto.getFormId())
@@ -811,8 +825,11 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         }
         FormFieldRegistry registry = effectiveRegistry();
         LoginUser loginUser = SecurityUtils.getLoginUserOrNull();
-        boolean hasCustom = fieldVOs.stream().anyMatch(f -> f.getType() == DynamicFormFieldType.CUSTOM);
-        OrgTreeVO orgTree = (hasCustom && orgService != null) ? orgService.getOrgTree() : null;
+        boolean needOrgTree = fieldVOs.stream().anyMatch(f ->
+                f.getType() == DynamicFormFieldType.CUSTOM
+                        && (OrgSelectorFieldHandler.CUSTOM_TYPE.equals(f.getCustomType())
+                                || OrgUserSelectorFieldHandler.CUSTOM_TYPE.equals(f.getCustomType())));
+        OrgTreeVO orgTree = (needOrgTree && orgService != null) ? orgService.getOrgTree() : null;
         FieldDefaultValueContext defaultCtx = new FieldDefaultValueContext(loginUser, orgTree);
         for (DynamicFormFieldVO fieldVO : fieldVOs) {
             AbstractFormFieldHandler<?, ?> handler = registry.findHandler(fieldVO.getType(), fieldVO.getCustomType());
@@ -847,7 +864,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
     }
 
     /**
-     * 当自定义字段处理器未注册（例如关闭 Demo 开关或前端遇到未知 customType）时，提取安全轻量摘要供降级只读展示
+     * 当自定义字段处理器未注册（例如历史表单包含未注册的 customType）时，提取安全轻量摘要供降级只读展示
      */
     private String extractFallbackSummary(Object raw) {
         if (raw instanceof Map<?, ?> map) {

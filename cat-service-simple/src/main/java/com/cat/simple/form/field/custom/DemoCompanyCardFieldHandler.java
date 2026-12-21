@@ -535,14 +535,6 @@ public class DemoCompanyCardFieldHandler
         };
     }
 
-    private static String trimToNull(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        String str = raw.toString().trim();
-        return str.isEmpty() ? null : str;
-    }
-
     /**
      * 企业信用查询卡片扩展配置
      */

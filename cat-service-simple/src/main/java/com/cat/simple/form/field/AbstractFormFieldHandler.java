@@ -224,6 +224,15 @@ public abstract class AbstractFormFieldHandler<P, V> {
                            String subKey,
                            String operator,
                            Object expected) {
+        if (StringUtils.hasText(operator)) {
+            String op = operator.trim().toUpperCase();
+            if (FieldOperatorConstants.EMPTY.equals(op)) {
+                return isEmpty(actual);
+            }
+            if (FieldOperatorConstants.NOT_EMPTY.equals(op)) {
+                return !isEmpty(actual);
+            }
+        }
         return FieldCompareUtils.compareLegacy(actual, operator, expected);
     }
 
@@ -288,20 +297,20 @@ public abstract class AbstractFormFieldHandler<P, V> {
         }
     }
 
-    protected static double parseNumberOrThrow(String raw, String message) {
-        try {
-            return Double.parseDouble(raw);
-        } catch (NumberFormatException ex) {
-            throw new BaseBusinessException(message);
-        }
-    }
-
     protected static List<?> extractList(Object value) {
         return value instanceof List<?> list ? list : Collections.emptyList();
     }
 
     protected static boolean hasText(Object value) {
         return value != null && StringUtils.hasText(value.toString());
+    }
+
+    protected static String trimToNull(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        String str = raw.toString().trim();
+        return str.isEmpty() ? null : str;
     }
 
 }

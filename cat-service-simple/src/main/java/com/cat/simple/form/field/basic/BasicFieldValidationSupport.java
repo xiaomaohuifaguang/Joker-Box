@@ -12,6 +12,13 @@ import com.cat.simple.form.support.LinkageEngine;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -48,7 +55,136 @@ public final class BasicFieldValidationSupport {
             DynamicFormLinkageActionType.OPTION
     );
 
+    private static final DateTimeFormatter STRICT_DATE_FORMATTER =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
+
+    private static final List<DateTimeFormatter> STRICT_DATETIME_FORMATTERS = List.of(
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss").withResolverStyle(ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm").withResolverStyle(ResolverStyle.STRICT)
+    );
+
+    private static final List<DateTimeFormatter> STRICT_TIME_FORMATTERS = List.of(
+            DateTimeFormatter.ofPattern("HH:mm:ss").withResolverStyle(ResolverStyle.STRICT),
+            DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT)
+    );
+
     private BasicFieldValidationSupport() {
+    }
+
+    /**
+     * 严格解析十进制数值（基于 {@link BigDecimal}，彻底拦截 NaN / Infinity 与非法数字文本）
+     */
+    public static BigDecimal parseStrictDecimal(String raw, String errorMsg) {
+        if (!StringUtils.hasText(raw)) {
+            throw new BaseBusinessException(errorMsg);
+        }
+        try {
+            return new BigDecimal(raw.trim());
+        } catch (NumberFormatException ex) {
+            throw new BaseBusinessException(errorMsg);
+        }
+    }
+
+    /**
+     * 严格解析日历日期 {@code yyyy-MM-dd}（拦截 2026-02-30 等非法日期）
+     */
+    public static LocalDate parseStrictDate(String raw, String errorMsg) {
+        if (!StringUtils.hasText(raw)) {
+            throw new BaseBusinessException(errorMsg);
+        }
+        try {
+            return LocalDate.parse(raw.trim(), STRICT_DATE_FORMATTER);
+        } catch (DateTimeParseException ex) {
+            throw new BaseBusinessException(errorMsg);
+        }
+    }
+
+    /**
+     * 严格解析日期时间（兼容空格/T 分隔及是否带秒的 4 种标准格式）
+     */
+    public static LocalDateTime parseStrictDateTime(String raw, String errorMsg) {
+        if (!StringUtils.hasText(raw)) {
+            throw new BaseBusinessException(errorMsg);
+        }
+        String trimmed = raw.trim();
+        for (DateTimeFormatter formatter : STRICT_DATETIME_FORMATTERS) {
+            try {
+                return LocalDateTime.parse(trimmed, formatter);
+            } catch (DateTimeParseException ignored) {
+                // 尝试下一种兼容格式
+            }
+        }
+        throw new BaseBusinessException(errorMsg);
+    }
+
+    /**
+     * 严格解析 24 小时制时间（兼容 {@code HH:mm:ss} 与 {@code HH:mm}）
+     */
+    public static LocalTime parseStrictTime(String raw, String errorMsg) {
+        if (!StringUtils.hasText(raw)) {
+            throw new BaseBusinessException(errorMsg);
+        }
+        String trimmed = raw.trim();
+        for (DateTimeFormatter formatter : STRICT_TIME_FORMATTERS) {
+            try {
+                return LocalTime.parse(trimmed, formatter);
+            } catch (DateTimeParseException ignored) {
+                // 尝试下一种兼容格式
+            }
+        }
+        throw new BaseBusinessException(errorMsg);
+    }
+
+    /**
+     * 解析并校验 {@code DATERANGE} 的 {@code props.withTime} 布尔属性
+     */
+    public static boolean resolveDateRangeWithTime(String title, Object propsObj) {
+        if (propsObj instanceof Map<?, ?> props && props.containsKey("withTime") && props.get("withTime") != null) {
+            Object raw = props.get("withTime");
+            if (raw instanceof Boolean b) {
+                return b;
+            }
+            throw new BaseBusinessException("字段 \"" + title + "\" props.withTime 必须是 boolean");
+        }
+        return false;
+    }
+
+    /**
+     * 校验日期区间格式与起止顺序（同时用于发布前默认值与运行时提交值校验）
+     */
+    public static void validateDateRangeItems(String title, Object propsObj, List<?> arr, boolean defaultValue) {
+        boolean withTime = resolveDateRangeWithTime(title, propsObj);
+        String prefix = defaultValue ? "字段 \"" + title + "\" 默认" : title + " ";
+        if (arr.size() != 2) {
+            throw new BaseBusinessException(defaultValue
+                    ? "字段 \"" + title + "\" 默认值必须是包含两个日期的数组"
+                    : title + " 日期区间必须包含开始和结束两个日期");
+        }
+        Object rawStart = arr.get(0);
+        Object rawEnd = arr.get(1);
+        if (rawStart == null || !StringUtils.hasText(String.valueOf(rawStart))
+                || rawEnd == null || !StringUtils.hasText(String.valueOf(rawEnd))) {
+            throw new BaseBusinessException(defaultValue
+                    ? "字段 \"" + title + "\" 默认日期值不能为空"
+                    : title + " 日期区间起止值不能为空");
+        }
+        String startStr = String.valueOf(rawStart).trim();
+        String endStr = String.valueOf(rawEnd).trim();
+        if (withTime) {
+            LocalDateTime start = parseStrictDateTime(startStr, prefix + "开始日期时间格式不正确");
+            LocalDateTime end = parseStrictDateTime(endStr, prefix + "结束日期时间格式不正确");
+            if (end.isBefore(start)) {
+                throw new BaseBusinessException(prefix + "结束日期时间不能早于开始日期时间");
+            }
+        } else {
+            LocalDate start = parseStrictDate(startStr, prefix + "开始日期格式不正确，应为 yyyy-MM-dd");
+            LocalDate end = parseStrictDate(endStr, prefix + "结束日期格式不正确，应为 yyyy-MM-dd");
+            if (end.isBefore(start)) {
+                throw new BaseBusinessException(prefix + "结束日期不能早于开始日期");
+            }
+        }
     }
 
     public static boolean isApiOptionSource(DynamicFormOptionSource source) {

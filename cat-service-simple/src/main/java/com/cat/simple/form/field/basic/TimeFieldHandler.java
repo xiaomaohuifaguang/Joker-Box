@@ -31,7 +31,11 @@ public class TimeFieldHandler extends AbstractFormFieldHandler<Void, Object> {
 
     @Override
     public void validateDeploySchema(DynamicFormFieldVO field) {
-        // 字符串时间，发布阶段不做严格格式校验
+        if (hasText(field.getDefaultValue())) {
+            BasicFieldValidationSupport.parseStrictTime(
+                    field.getDefaultValue().toString(),
+                    "字段 \"" + field.getTitle() + "\" 默认时间格式不正确，应为 HH:mm 或 HH:mm:ss");
+        }
     }
 
     @Override
@@ -40,6 +44,7 @@ public class TimeFieldHandler extends AbstractFormFieldHandler<Void, Object> {
         if (strVal == null) {
             return;
         }
+        BasicFieldValidationSupport.parseStrictTime(strVal, field.getTitle() + " 时间格式不正确，应为 HH:mm 或 HH:mm:ss");
         BasicFieldValidationSupport.validateScalarLengthAndPattern(field, strVal, ctx);
     }
 

@@ -9,6 +9,8 @@ import com.cat.simple.form.model.entity.DynamicFormFieldDO;
 import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+
 /**
  * 数字字段（{@code NUMBER}）处理器
  */
@@ -37,7 +39,8 @@ public class NumberFieldHandler extends AbstractFormFieldHandler<Void, Object> {
             throw new BaseBusinessException("字段 \"" + title + "\" 最大值不能小于最小值");
         }
         if (hasText(field.getDefaultValue())) {
-            parseNumberOrThrow(field.getDefaultValue().toString(), "字段 \"" + title + "\" 默认值必须是数字");
+            BasicFieldValidationSupport.parseStrictDecimal(
+                    field.getDefaultValue().toString(), "字段 \"" + title + "\" 默认值必须是数字");
         }
     }
 
@@ -49,11 +52,11 @@ public class NumberFieldHandler extends AbstractFormFieldHandler<Void, Object> {
         }
         String title = field.getTitle();
         BasicFieldValidationSupport.validateScalarLengthAndPattern(field, strVal, ctx);
-        double num = parseNumberOrThrow(strVal, title + " 必须为数字");
-        if (field.getMin() != null && num < field.getMin()) {
+        BigDecimal num = BasicFieldValidationSupport.parseStrictDecimal(strVal, title + " 必须为数字");
+        if (field.getMin() != null && num.compareTo(BigDecimal.valueOf(field.getMin())) < 0) {
             throw new BaseBusinessException(title + " 不能小于 " + field.getMin());
         }
-        if (field.getMax() != null && num > field.getMax()) {
+        if (field.getMax() != null && num.compareTo(BigDecimal.valueOf(field.getMax())) > 0) {
             throw new BaseBusinessException(title + " 不能大于 " + field.getMax());
         }
     }

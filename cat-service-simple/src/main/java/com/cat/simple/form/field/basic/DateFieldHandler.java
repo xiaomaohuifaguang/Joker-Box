@@ -31,7 +31,11 @@ public class DateFieldHandler extends AbstractFormFieldHandler<Void, Object> {
 
     @Override
     public void validateDeploySchema(DynamicFormFieldVO field) {
-        // 字符串日期，发布阶段不做严格格式校验
+        if (hasText(field.getDefaultValue())) {
+            BasicFieldValidationSupport.parseStrictDate(
+                    field.getDefaultValue().toString(),
+                    "字段 \"" + field.getTitle() + "\" 默认日期格式不正确，应为 yyyy-MM-dd");
+        }
     }
 
     @Override
@@ -40,6 +44,7 @@ public class DateFieldHandler extends AbstractFormFieldHandler<Void, Object> {
         if (strVal == null) {
             return;
         }
+        BasicFieldValidationSupport.parseStrictDate(strVal, field.getTitle() + " 日期格式不正确，应为 yyyy-MM-dd");
         BasicFieldValidationSupport.validateScalarLengthAndPattern(field, strVal, ctx);
     }
 

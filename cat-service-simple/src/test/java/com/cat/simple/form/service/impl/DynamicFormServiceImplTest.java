@@ -378,6 +378,18 @@ class DynamicFormServiceImplTest {
         assertThat(vo.getFields().get(0).getDisplayValue()).isNull();
         assertThat(vo.getFields().get(0).getDisplaySummary()).isEqualTo("北京星辰智能科技有限公司");
         assertThat(vo.getFields().get(1).getDisplaySummary()).isEqualTo("共 2 项 · 合计 13998");
+
+        // submit 传入不存在或跨表单的 formInstanceId 应显式拒绝
+        when(dynamicFormInstanceMapper.selectById("not-exist")).thenReturn(null);
+        assertThatThrownBy(() -> dynamicFormService.submit(
+                new FormDataSubmitDTO().setFormId("f-demo").setFormInstanceId("not-exist").setData(Map.of())))
+                .isInstanceOf(BaseBusinessException.class)
+                .hasMessageContaining("表单实例不存在");
+
+        assertThatThrownBy(() -> dynamicFormService.submit(
+                new FormDataSubmitDTO().setFormId("other-form").setFormInstanceId("inst-demo").setData(Map.of())))
+                .isInstanceOf(BaseBusinessException.class)
+                .hasMessageContaining("表单实例与当前表单不匹配");
     }
 
     private static void loginAs(int userId, boolean admin) {

@@ -270,7 +270,6 @@ public class OrgSelectorFieldHandler extends AbstractCustomFieldHandler<OrgSelec
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public String formatSummary(DynamicFormFieldVO field, Object rawValue, Object displayValue) {
         if (!(displayValue instanceof List<?> list) || list.isEmpty()) {
             return null;

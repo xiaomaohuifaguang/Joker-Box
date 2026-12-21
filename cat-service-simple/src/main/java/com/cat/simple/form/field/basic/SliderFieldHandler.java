@@ -9,6 +9,8 @@ import com.cat.simple.form.model.entity.DynamicFormFieldDO;
 import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+
 /**
  * 滑块字段（{@code SLIDER}）处理器
  */
@@ -37,9 +39,10 @@ public class SliderFieldHandler extends AbstractFormFieldHandler<Void, Object> {
             throw new BaseBusinessException("字段 \"" + title + "\" 最大值必须大于最小值");
         }
         if (hasText(field.getDefaultValue())) {
-            double val = parseNumberOrThrow(field.getDefaultValue().toString(), "字段 \"" + title + "\" 默认值必须是数字");
-            if ((field.getMin() != null && val < field.getMin())
-                    || (field.getMax() != null && val > field.getMax())) {
+            BigDecimal val = BasicFieldValidationSupport.parseStrictDecimal(
+                    field.getDefaultValue().toString(), "字段 \"" + title + "\" 默认值必须是数字");
+            if ((field.getMin() != null && val.compareTo(BigDecimal.valueOf(field.getMin())) < 0)
+                    || (field.getMax() != null && val.compareTo(BigDecimal.valueOf(field.getMax())) > 0)) {
                 throw new BaseBusinessException("字段 \"" + title + "\" 默认值超出滑块范围");
             }
         }
@@ -52,9 +55,9 @@ public class SliderFieldHandler extends AbstractFormFieldHandler<Void, Object> {
             return;
         }
         String title = field.getTitle();
-        double num = parseNumberOrThrow(strVal, title + " 滑块值必须是数字");
-        if ((field.getMin() != null && num < field.getMin())
-                || (field.getMax() != null && num > field.getMax())) {
+        BigDecimal num = BasicFieldValidationSupport.parseStrictDecimal(strVal, title + " 滑块值必须是数字");
+        if ((field.getMin() != null && num.compareTo(BigDecimal.valueOf(field.getMin())) < 0)
+                || (field.getMax() != null && num.compareTo(BigDecimal.valueOf(field.getMax())) > 0)) {
             throw new BaseBusinessException(title + " 滑块值需在 " + field.getMin() + "-" + field.getMax() + " 之间");
         }
         BasicFieldValidationSupport.validateScalarLengthAndPattern(field, strVal, ctx);

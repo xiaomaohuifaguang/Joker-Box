@@ -24,6 +24,6 @@
 
 - **零 Fastjson2**：全部 JSON/动态列使用 `mapper/handler/` 下 6 个 Jackson TypeHandler，兼容历史字符串原样落库与双引号脏数据。
 - **多态字段处理器体系（`field/`）**：所有 19 种基础字段（`field/basic/`）与 `CUSTOM` 自定义组件（`field/custom/`，继承 `AbstractCustomFieldHandler`）统一继承 `AbstractFormFieldHandler<P, V>`，由 `FormFieldRegistry` 按 `(type, customType)` 二级路由管理，收口元数据描述符（`GET /dynamicForm/fieldTypes`，含 `ComparableDimension.options` 枚举候选项）、配置与运行时校验、值标准化清洗、复合字段子维度比较（`fieldId.subKey` + `UNDER_ORG` / `NOT_UNDER_ORG` / `CONTAINS_ALL`）、动态默认值解析（`GET /dynamicForm/info?resolveDefault=true`）、批量水合回显（`displayValue` / `displaySummary`，未注册 `customType` 自动提取兜底摘要不抛错）及通用动作通道（`POST /dynamicForm/custom/action`）。
-- **职责拆分**：联动规则评估（`LinkageEngine`）、发布前 7 步 Schema 校验（`FormSchemaValidator`，含同源 API 防 SSRF）、填报数据校验（`FormDataValidator`）均委托 `FormFieldRegistry` 执行字段级规则。
+- **职责拆分**：联动规则评估（`LinkageEngine`）、发布前 7 步 Schema 校验（`FormSchemaValidator`，含同源 API 防 SSRF 与日期/区间默认值校验）、填报数据校验（`FormDataValidator`，跨字段全量收集错误并抛出 `FormValidationException`，由局部 `FormExceptionHandler` 返回 HTTP 400 + `data.fieldErrors`）均委托 `FormFieldRegistry` 执行字段级规则。
 - **行级权限**：表单修改、删除（仅草稿态）、发布、停用均要求 **创建人本人或管理员**（否则返回 `403`）。
 - **跨域解耦**：表单分页创建人昵称与组织/人员字段通过 `UserService` / `OrgService` 协作；`process` 流程域仅通过 `DynamicFormService` 消费表单版本、实例读写及字段条件比较/校验能力，严禁直连 `form` 私有 Mapper。

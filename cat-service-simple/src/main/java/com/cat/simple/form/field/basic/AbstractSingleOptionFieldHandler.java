@@ -1,7 +1,6 @@
 package com.cat.simple.form.field.basic;
 
 import com.cat.common.exception.BaseBusinessException;
-import com.cat.simple.form.enums.DynamicFormFieldType;
 import com.cat.simple.form.enums.DynamicFormLinkageActionType;
 import com.cat.simple.form.field.AbstractFormFieldHandler;
 import com.cat.simple.form.field.model.FieldValidationContext;

@@ -3,6 +3,7 @@ package com.cat.simple.form.support;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.form.enums.DynamicFormFieldType;
 import com.cat.simple.form.enums.DynamicFormLinkageActionType;
+import com.cat.simple.form.exception.FormValidationException;
 import com.cat.simple.form.model.entity.DynamicFormFieldDO;
 import com.cat.simple.form.model.schema.DynamicFormOption;
 import com.cat.simple.form.model.schema.DynamicFormOptionSource;
@@ -129,6 +130,78 @@ class FormDataValidatorTest {
                         .setColumns(List.of(new DynamicFormTableColumn("a", "列A")))),
                 new HashMap<>(Map.of("t", List.of(Map.of("b", 1)))), List.of()))
                 .isInstanceOf(BaseBusinessException.class).hasMessageContaining("未定义的列");
+    }
+
+    @Test
+    @DisplayName("日期/时间/区间（含 withTime）严格日历与起止顺序、NaN/Infinity 数值拦截与 UPLOAD 单多文件校验")
+    void shouldEnforceStrictDateTimeNumberAndUploadFormats() {
+        // 1. DATE / DATETIME / TIME / DATERANGE 合法值应全部通过（含 withTime 与起止相等）
+        List<DynamicFormFieldDO> validFields = List.of(
+                field("d1", "日期", DynamicFormFieldType.DATE, "1"),
+                field("dt1", "日期时间1", DynamicFormFieldType.DATETIME, "1"),
+                field("dt2", "日期时间2", DynamicFormFieldType.DATETIME, "1"),
+                field("t1", "时间", DynamicFormFieldType.TIME, "1"),
+                field("r1", "纯日期区间", DynamicFormFieldType.DATERANGE, "1"),
+                field("r2", "含时间区间", DynamicFormFieldType.DATERANGE, "1").setProps(Map.of("withTime", true)),
+                field("uSingle", "单附件", DynamicFormFieldType.UPLOAD, "1").setMax(1),
+                field("uMulti", "多附件", DynamicFormFieldType.UPLOAD, "1").setMax(2)
+        );
+        Map<String, Object> okData = new HashMap<>();
+        okData.put("d1", "2026-12-21");
+        okData.put("dt1", "2026-12-21 10:30");
+        okData.put("dt2", "2026-12-21T10:30:59");
+        okData.put("t1", "09:15");
+        okData.put("r1", List.of("2026-12-21", "2026-12-21"));
+        okData.put("r2", List.of("2026-12-21 09:00", "2026-12-21 18:30"));
+        okData.put("uSingle", Map.of("id", "file-100", "filename", "contract.pdf"));
+        okData.put("uMulti", List.of(
+                Map.of("id", "file-101", "filename", "a.png"),
+                Map.of("id", "file-102", "filename", "b.png")
+        ));
+        assertThatCode(() -> FormDataValidator.validate(validFields, okData, List.of()))
+                .doesNotThrowAnyException();
+
+        // 2. 多字段同时出错：一次性按顺序全量收集 fieldErrors
+        List<DynamicFormFieldDO> errorFields = List.of(
+                field("badDate", "申请日期", DynamicFormFieldType.DATE, "1"),
+                field("badDateTime", "会议时间", DynamicFormFieldType.DATETIME, "1"),
+                field("badTime", "提醒时间", DynamicFormFieldType.TIME, "1"),
+                field("badRange", "请假区间", DynamicFormFieldType.DATERANGE, "1"),
+                field("badRangeTime", "出差区间", DynamicFormFieldType.DATERANGE, "1").setProps(Map.of("withTime", true)),
+                field("badNum", "金额", DynamicFormFieldType.NUMBER, "1").setMin(0).setMax(100),
+                field("badRate", "评分", DynamicFormFieldType.RATE, "1").setMax(5),
+                field("badUploadId", "单附件", DynamicFormFieldType.UPLOAD, "1").setMax(1),
+                field("badUploadCount", "多附件", DynamicFormFieldType.UPLOAD, "1").setMax(1)
+        );
+        Map<String, Object> badData = new HashMap<>();
+        badData.put("badDate", "2026-02-30");
+        badData.put("badDateTime", "2026-02-30 12:00");
+        badData.put("badTime", "25:00");
+        badData.put("badRange", List.of("2026-12-25", "2026-12-20"));
+        badData.put("badRangeTime", List.of("2026-12-21 18:00", "2026-12-21 09:00"));
+        badData.put("badNum", "NaN");
+        badData.put("badRate", "Infinity");
+        badData.put("badUploadId", Map.of("filename", "no-id.pdf"));
+        badData.put("badUploadCount", List.of(Map.of("id", "f1"), Map.of("id", "f2")));
+
+        assertThatThrownBy(() -> FormDataValidator.validate(errorFields, badData, List.of()))
+                .isInstanceOf(FormValidationException.class)
+                .satisfies(ex -> {
+                    FormValidationException fve = (FormValidationException) ex;
+                    assertThat(fve.getCode()).isEqualTo(400L);
+                    assertThat(fve.getMessage()).contains("共 9 处校验未通过");
+                    assertThat(fve.getFieldErrors().keySet()).containsExactly(
+                            "badDate", "badDateTime", "badTime", "badRange", "badRangeTime",
+                            "badNum", "badRate", "badUploadId", "badUploadCount"
+                    );
+                    assertThat(fve.getFieldErrors().get("badDate")).contains("yyyy-MM-dd");
+                    assertThat(fve.getFieldErrors().get("badRange")).contains("结束日期不能早于开始日期");
+                    assertThat(fve.getFieldErrors().get("badRangeTime")).contains("结束日期时间不能早于开始日期时间");
+                    assertThat(fve.getFieldErrors().get("badNum")).contains("必须为数字");
+                    assertThat(fve.getFieldErrors().get("badRate")).contains("必须是数字");
+                    assertThat(fve.getFieldErrors().get("badUploadId")).contains("id");
+                    assertThat(fve.getFieldErrors().get("badUploadCount")).contains("最多上传 1 个文件");
+                });
     }
 
     private static DynamicFormFieldDO field(String fieldId, String title, DynamicFormFieldType type, String required) {
