@@ -2,8 +2,12 @@ package com.cat.common.nacos.discovery.config;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,6 +29,45 @@ class NacosDiscoveryAutoConfigurationTest {
         existing.put("existing-key", "origin");
         props.setMetadata(existing);
         return props;
+    }
+
+    @Test
+    @DisplayName("早阶段日志防劫持处理器应先于 ConfigDataEnvironmentPostProcessor 执行并默认关闭 Nacos 内置日志")
+    void loggingPostProcessorRunsBeforeConfigDataAndDisablesNacosDefaultLogging() {
+        String key = NacosDiscoveryLoggingEnvironmentPostProcessor.PROP_NACOS_DEFAULT_LOGGING;
+        String previous = System.getProperty(key);
+        System.clearProperty(key);
+        try {
+            NacosDiscoveryLoggingEnvironmentPostProcessor processor = new NacosDiscoveryLoggingEnvironmentPostProcessor();
+            assertTrue(processor.getOrder() < ConfigDataEnvironmentPostProcessor.ORDER);
+
+            StandardEnvironment env = new StandardEnvironment();
+            processor.postProcessEnvironment(env, new SpringApplication());
+
+            assertEquals("false", env.getProperty(key));
+            assertEquals("false", System.getProperty(key));
+        } finally {
+            restoreSystemProperty(key, previous);
+        }
+    }
+
+    @Test
+    @DisplayName("外部已显式指定 nacos.logging.default.config.enabled 时，早阶段处理器不得覆盖")
+    void loggingPostProcessorRespectsExplicitOverride() {
+        String key = NacosDiscoveryLoggingEnvironmentPostProcessor.PROP_NACOS_DEFAULT_LOGGING;
+        String previous = System.getProperty(key);
+        System.clearProperty(key);
+        try {
+            StandardEnvironment env = new StandardEnvironment();
+            env.getPropertySources().addFirst(new MapPropertySource("explicit", Map.of(key, "true")));
+
+            new NacosDiscoveryLoggingEnvironmentPostProcessor().postProcessEnvironment(env, new SpringApplication());
+
+            assertEquals("true", env.getProperty(key));
+            assertNull(System.getProperty(key));
+        } finally {
+            restoreSystemProperty(key, previous);
+        }
     }
 
     @Test
@@ -69,6 +112,14 @@ class NacosDiscoveryAutoConfigurationTest {
                     assertFalse(context.containsBean("catNacosDiscoveryMetadataInitializer"));
                     assertNull(stub.getMetadata().get(NacosDiscoveryAutoConfiguration.METADATA_STARTUP_TIME));
                 });
+    }
+
+    private static void restoreSystemProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, previous);
+        }
     }
 
 }

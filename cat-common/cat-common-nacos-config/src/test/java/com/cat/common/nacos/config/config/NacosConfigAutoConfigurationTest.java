@@ -4,8 +4,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.cloud.context.environment.EnvironmentChangeEvent;
+import org.springframework.core.Ordered;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
@@ -21,17 +23,59 @@ class NacosConfigAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(NacosConfigAutoConfiguration.class));
 
     @Test
-    @DisplayName("关闭 Nacos Config 且未显式配置 import-check 时，EnvironmentPostProcessor 应自动关闭 import-check 与 Nacos 默认日志")
+    @DisplayName("早阶段日志防劫持处理器应先于 ConfigDataEnvironmentPostProcessor 执行并默认关闭 Nacos 内置日志")
+    void loggingPostProcessorRunsBeforeConfigDataAndDisablesNacosDefaultLogging() {
+        String key = NacosConfigLoggingEnvironmentPostProcessor.PROP_NACOS_DEFAULT_LOGGING;
+        String previous = System.getProperty(key);
+        System.clearProperty(key);
+        try {
+            NacosConfigLoggingEnvironmentPostProcessor processor = new NacosConfigLoggingEnvironmentPostProcessor();
+            assertTrue(processor.getOrder() < ConfigDataEnvironmentPostProcessor.ORDER);
+
+            StandardEnvironment env = new StandardEnvironment();
+            processor.postProcessEnvironment(env, new SpringApplication());
+
+            assertEquals("false", env.getProperty(key));
+            assertEquals("false", System.getProperty(key));
+        } finally {
+            restoreSystemProperty(key, previous);
+        }
+    }
+
+    @Test
+    @DisplayName("外部已显式指定 nacos.logging.default.config.enabled 时，早阶段处理器不得覆盖")
+    void loggingPostProcessorRespectsExplicitOverride() {
+        String key = NacosConfigLoggingEnvironmentPostProcessor.PROP_NACOS_DEFAULT_LOGGING;
+        String previous = System.getProperty(key);
+        System.clearProperty(key);
+        try {
+            StandardEnvironment env = new StandardEnvironment();
+            env.getPropertySources().addFirst(new MapPropertySource("explicit", Map.of(key, "true")));
+
+            new NacosConfigLoggingEnvironmentPostProcessor().postProcessEnvironment(env, new SpringApplication());
+
+            assertEquals("true", env.getProperty(key));
+            assertNull(System.getProperty(key));
+        } finally {
+            restoreSystemProperty(key, previous);
+        }
+    }
+
+    @Test
+    @DisplayName("关闭 Nacos Config 且未显式配置 import-check 时，EnvironmentPostProcessor 应晚于 ConfigData 执行并关闭 import-check")
     void postProcessorDisablesImportCheckWhenConfigDisabled() {
+        NacosConfigDefaultsEnvironmentPostProcessor processor = new NacosConfigDefaultsEnvironmentPostProcessor();
+        assertTrue(processor.getOrder() > ConfigDataEnvironmentPostProcessor.ORDER);
+        assertTrue(processor.getOrder() < Ordered.LOWEST_PRECEDENCE);
+
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(
                 NacosConfigDefaultsEnvironmentPostProcessor.PROP_CONFIG_ENABLED, "false"
         )));
 
-        new NacosConfigDefaultsEnvironmentPostProcessor().postProcessEnvironment(env, new SpringApplication());
+        processor.postProcessEnvironment(env, new SpringApplication());
 
         assertEquals("false", env.getProperty(NacosConfigDefaultsEnvironmentPostProcessor.PROP_IMPORT_CHECK_ENABLED));
-        assertEquals("false", env.getProperty(NacosConfigDefaultsEnvironmentPostProcessor.PROP_NACOS_DEFAULT_LOGGING));
     }
 
     @Test
@@ -63,6 +107,14 @@ class NacosConfigAutoConfigurationTest {
         contextRunner
                 .withPropertyValues("cat.nacos.config.log-refresh-events=false")
                 .run(context -> assertFalse(context.containsBean("catNacosConfigRefreshLogger")));
+    }
+
+    private static void restoreSystemProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, previous);
+        }
     }
 
 }

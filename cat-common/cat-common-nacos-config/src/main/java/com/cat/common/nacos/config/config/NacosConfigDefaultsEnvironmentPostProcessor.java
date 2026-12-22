@@ -6,44 +6,30 @@ import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * Nacos 配置中心启动默认兜底处理器：
- * <ol>
- *   <li>当业务或测试显式设置 {@code spring.cloud.nacos.config.enabled=false} 且未单独指定
- *       {@code spring.cloud.nacos.config.import-check.enabled} 时，自动将 import-check 默认置为 {@code false}，
- *       避免关闭 Nacos 配置中心后仍触发 {@code No spring.config.import property has been defined} 启动报错；</li>
- *   <li>默认关闭 Nacos Client 内置日志自动配置（{@code nacos.logging.default.config.enabled=false}），
- *       防止与全仓统一 Log4j2 配置冲突或劫持日志输出。</li>
- * </ol>
+ * 当业务或测试显式设置 {@code spring.cloud.nacos.config.enabled=false} 且未单独指定
+ * {@code spring.cloud.nacos.config.import-check.enabled} 时，自动将 import-check 默认置为 {@code false}，
+ * 避免关闭 Nacos 配置中心后仍触发 {@code No spring.config.import property has been defined} 启动报错。
+ * <p>
+ * 注：Nacos Client 日志防劫持（{@code nacos.logging.default.config.enabled=false}）需早于
+ * {@code ConfigDataEnvironmentPostProcessor} 生效，已由 {@link NacosConfigLoggingEnvironmentPostProcessor} 承担。
+ * </p>
  */
 public class NacosConfigDefaultsEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
 
     static final String PROPERTY_SOURCE_NAME = "catNacosConfigDefaults";
     static final String PROP_CONFIG_ENABLED = "spring.cloud.nacos.config.enabled";
     static final String PROP_IMPORT_CHECK_ENABLED = "spring.cloud.nacos.config.import-check.enabled";
-    static final String PROP_NACOS_DEFAULT_LOGGING = "nacos.logging.default.config.enabled";
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        Map<String, Object> defaults = new LinkedHashMap<>();
-
         String configEnabled = environment.getProperty(PROP_CONFIG_ENABLED);
         if ("false".equalsIgnoreCase(configEnabled) && !environment.containsProperty(PROP_IMPORT_CHECK_ENABLED)) {
-            defaults.put(PROP_IMPORT_CHECK_ENABLED, "false");
-        }
-
-        if (!environment.containsProperty(PROP_NACOS_DEFAULT_LOGGING)) {
-            defaults.put(PROP_NACOS_DEFAULT_LOGGING, "false");
-            if (System.getProperty(PROP_NACOS_DEFAULT_LOGGING) == null) {
-                System.setProperty(PROP_NACOS_DEFAULT_LOGGING, "false");
-            }
-        }
-
-        if (!defaults.isEmpty()) {
-            environment.getPropertySources().addLast(new MapPropertySource(PROPERTY_SOURCE_NAME, defaults));
+            environment.getPropertySources().addLast(
+                    new MapPropertySource(PROPERTY_SOURCE_NAME, Map.of(PROP_IMPORT_CHECK_ENABLED, "false")));
         }
     }
 

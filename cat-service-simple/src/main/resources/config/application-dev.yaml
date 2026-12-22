@@ -10,7 +10,14 @@ management:
         include: health # 默认只暴露 health，按需开启
 
 logging:
-  config: classpath:config/log4j2.xml
+  config: classpath:config/log4j2.xml # 本地开发/传统主机（含多机集群）部署走自定义 XML（控制台 + 本地文件归档）；云原生 K8s 部署请移除此行
+  # --- 云原生（K8s + 外部日志采集）推荐配置 ---
+  # 生效前提：1) 移除上方 logging.config；2) 确保 classpath 根目录无 log4j2*.xml / logback*.xml（当前 config/log4j2.xml 在子目录不会被自动扫描，若全环境都不再使用可直接删除）
+  # structured:
+  #   format:
+  #     console: ecs # 可选 ecs / logstash；输出单行 JSON 到 stdout（自动包含 MDC traceId 与完整异常堆栈），默认不落本地盘
+  level:
+    sql: debug # 开发环境通过 Log4j2 统一打印 MyBatis SQL（带 traceId）；生产改为 info 或移除即可关闭
 
 spring:
   application:
@@ -67,7 +74,8 @@ spring:
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
   configuration:
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 开启 SQL 控制台日志
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl     # 统一走 SLF4J/Log4j2，避免 StdOutImpl 绕过日志框架直写 System.out
+    log-prefix: sql.                                        # 为所有 Mapper SQL Logger 统一加前缀，配合 logging.level.sql 控制开关
 
 flowable:
   database-schema-update: false         # 严守零 DDL 红线，禁止 Flowable 自动建表/升级表结构

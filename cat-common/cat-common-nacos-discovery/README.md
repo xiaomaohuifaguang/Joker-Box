@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **Log4j2 兼容**：依赖层面统一排除 `spring-boot-starter-logging`、`logback-classic`、`logback-core` 与 `commons-logging`，严守全仓统一 Log4j2 红线。
+- **Log4j2 兼容与日志防劫持**：依赖层面统一排除 `spring-boot-starter-logging`、`logback-classic`、`logback-core` 与 `commons-logging`，同时通过 `NacosDiscoveryLoggingEnvironmentPostProcessor` 在 `ConfigDataEnvironmentPostProcessor` 之前默认注入 `nacos.logging.default.config.enabled=false`（与配置中心模块幂等兼容），避免 Nacos Client 劫持或干扰全仓 Log4j2。
 - **实例元数据增强**（`NacosDiscoveryAutoConfiguration`）：在所有 Bean 绑定完成后自动向实例 `metadata` 注入 `startup-time`、可选 `app-version` 及自定义标签（不覆盖原生配置同名 Key）。
 - **离线/单机友好**：原生设置 `spring.cloud.nacos.discovery.enabled=false` 时自动静默退避，零网络访问。
 
