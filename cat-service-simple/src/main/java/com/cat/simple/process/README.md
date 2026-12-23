@@ -4,10 +4,11 @@
 
 ## 职责与架构分层
 
-- **路由前缀**：`/processDefinition`（12 个接口，定义设计/发布/停用/回滚/历史版本/发起配置）、`/processInstance`（10 个接口，草稿/同步发起/认领/通过/拒绝/驳回/多视角分页/轨迹详情）；OpenAPI 分组 **`12-流程管理`**。
+- **路由前缀**：`/processDefinition`（13 个接口，定义设计/松规则保存/画布预校验/强校验发布/停用/回滚/历史版本/发起配置）、`/processInstance`（10 个接口，草稿/同步发起/认领/通过/拒绝/驳回/多视角分页/轨迹详情）；OpenAPI 分组 **`12-流程管理`**。
 - **核心包结构**：
   - `config/`：`FlowableEngineConfigurer`（仅 `flowable.process.enabled=true` 时生效，注册 Pre-parse 处理器与合并事件监听器）
-  - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`）、`BpmnValidator`（支持直接校验内存 `BpmnModel`）、`BpmnModelGetter`
+  - `controller/`：`ProcessDefinitionController`、`ProcessInstanceController`、`ProcessExceptionHandler`（将 `ProcessValidationException` 转为 HTTP `400` + 结构化 `data.errors`/`data.warnings`）
+  - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`，仅对出线 `>= 2` 的分叉排他/包容网关生成条件）、`BpmnValidator`（全量收集拓扑/双向 BFS 连通性与 Flowable 原生 `ProcessValidator` 校验）、`ProcessDefinitionValidator`（`POST /processDefinition/validate` 与 `deploy` 同源全量强校验，覆盖拓扑、UserTask、ServiceTask、表单与字段权限、网关条件）、`BpmnModelGetter`
   - `engine/approval/`：`ApprovalContext`、`ApprovalUserTaskParseHandler`（10 种审批类型转译）、`CandidateResolver`（按用户/角色/机构展开候选人并收口 `CHOOSE*` 选人校验）
   - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 支持 `fieldId` 与复合字段子维度 `fieldId.subKey` 取值 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`；绑定全局表单时对 `FORM_FIELD` 节点经由 `DynamicFormService` 委托字段处理器执行校验与比较，支持 `UNDER_ORG` / `NOT_UNDER_ORG` / `CONTAINS_ALL`）
   - `engine/back/`：`BackEngine`（支持 `PREV`/`SPECIFIC`/`CHOOSE`、多实例与并行分支收敛退回、`AUTO`/`LAST_HANDLER`/`REASSIGN` 策略且保护 `CLAIM`/`RANDOM` 语义）

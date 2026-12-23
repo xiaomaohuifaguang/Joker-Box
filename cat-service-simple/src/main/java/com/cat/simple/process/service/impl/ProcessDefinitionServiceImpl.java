@@ -10,10 +10,11 @@ import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
+import com.cat.simple.process.engine.bpmn.ProcessDefinitionValidator;
 import com.cat.simple.process.engine.gateway.GatewayConditionEngine;
-import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.enums.ProcessCategoryEnum;
+import com.cat.simple.process.exception.ProcessValidationException;
 import com.cat.simple.process.mapper.ProcessDefinitionContentMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionFormMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
@@ -27,6 +28,7 @@ import com.cat.simple.process.model.dto.ProcessDefinitionFormBindingDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionUpdateDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
 import com.cat.simple.process.model.entity.ProcessDefinitionContentDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
@@ -39,6 +41,7 @@ import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessGatewayConditionNodeVO;
 import com.cat.simple.process.model.vo.ProcessGatewayConditionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
+import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
 import com.cat.simple.process.service.ProcessFormService;
 import lombok.RequiredArgsConstructor;
@@ -86,7 +89,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     private final ProcessGatewayConditionNodeMapper gatewayConditionNodeMapper;
     private final ObjectProvider<RepositoryService> repositoryServiceProvider;
     private final FlowableFacade flowableFacade;
-    private final GatewayConditionValidator gatewayConditionValidator;
+    private final ProcessDefinitionValidator processDefinitionValidator;
     private final GatewayConditionEngine gatewayConditionEngine;
     private final ProcessFormService processFormService;
     private final ProcessGuard guard;
@@ -100,9 +103,9 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
         String processKey = generateProcessKey();
         ProcessDefinitionFormDO globalForm = toGlobalFormDO(dto.getGlobalFormBinding());
 
+        // 保存草稿采用松规则：不强制校验拓扑与网关条件，允许暂存半成品画布
         BpmnBuildResult buildResult = flowableFacade.buildBpmn(
                 processKey, dto.getProcessName(), dto.getProcessDescription(), dto.getRawData(), globalForm);
-        validateGatewayConditionsWithForm(buildResult.gatewayConditions(), globalForm);
 
         LocalDateTime now = LocalDateTime.now();
         ProcessDefinitionDO entity = new ProcessDefinitionDO()
@@ -157,9 +160,9 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
 
         String currentUserId = String.valueOf(SecurityUtils.getUserId());
         ProcessDefinitionFormDO globalForm = toGlobalFormDO(dto.getGlobalFormBinding());
+        // 保存草稿采用松规则：不强制校验拓扑与网关条件，允许暂存半成品画布
         BpmnBuildResult buildResult = flowableFacade.buildBpmn(
                 existing.getProcessKey(), dto.getProcessName(), dto.getProcessDescription(), dto.getRawData(), globalForm);
-        validateGatewayConditionsWithForm(buildResult.gatewayConditions(), globalForm);
 
         LocalDateTime now = LocalDateTime.now();
         existing.setProcessName(dto.getProcessName())
@@ -211,6 +214,19 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     }
 
     @Override
+    public ProcessValidationResultVO validate(ProcessDefinitionValidateDTO dto) {
+        ProcessDefinitionValidateDTO param = dto == null ? new ProcessDefinitionValidateDTO() : dto;
+        return processDefinitionValidator.validate(
+                null,
+                param.getProcessName(),
+                param.getProcessCategory(),
+                param.getProcessDescription(),
+                param.getRawData(),
+                toGlobalFormDO(param.getGlobalFormBinding())
+        ).result();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public ProcessDefinitionDetailVO deploy(Integer id, String publishRemark) {
         ProcessDefinitionDO definition = definitionMapper.selectById(id);
@@ -234,15 +250,18 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
                         .eq(ProcessDefinitionFormDO::getBindType, ProcessConstants.BIND_TYPE_GLOBAL)
                         .last("LIMIT 1"));
 
-        // 1. 直接基于内存 BpmnModel 校验拓扑、网关条件与表单版本
-        BpmnBuildResult buildResult = flowableFacade.buildBpmn(
+        // 1. 与 /validate 同源执行发布全量强校验，未通过则抛出结构化校验异常（HTTP 400）
+        ProcessDefinitionValidator.ValidationOutcome outcome = processDefinitionValidator.validate(
                 definition.getProcessKey(),
                 definition.getProcessName(),
+                definition.getProcessCategory(),
                 definition.getProcessDescription(),
                 draftContent.getRawData(),
                 globalForm);
-        flowableFacade.validateBpmnModel(buildResult.bpmnModel());
-        validateGatewayConditionsWithForm(buildResult.gatewayConditions(), globalForm);
+        if (!outcome.result().isValid()) {
+            throw new ProcessValidationException(outcome.result().getErrors(), outcome.result().getWarnings());
+        }
+        BpmnBuildResult buildResult = outcome.buildResult();
         processFormService.validateFormBindingsForDeploy(id, ProcessConstants.VERSION_DRAFT);
 
         // 2. 部署到 Flowable 引擎并取得新版本号与引擎侧 ID
@@ -465,7 +484,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
 
     @Override
     public List<SelectOption> delegateExpressions() {
-        return List.of(new SelectOption("delegateDemoService", "演示服务"));
+        return ProcessConstants.DELEGATE_EXPRESSION_OPTIONS;
     }
 
     /* ========== 私有收敛辅助方法 ========== */
@@ -552,14 +571,25 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
         }
         LocalDateTime now = LocalDateTime.now();
         for (ProcessGatewayConditionVO condition : conditions) {
+            if (condition == null
+                    || !StringUtils.hasText(condition.getSequenceFlowId())
+                    || !StringUtils.hasText(condition.getSourceNodeId())
+                    || !StringUtils.hasText(condition.getTargetNodeId())) {
+                continue;
+            }
+            boolean isDefault = Boolean.TRUE.equals(condition.getIsDefault());
+            String conditionType = condition.getConditionType();
+            if (!isDefault && !StringUtils.hasText(conditionType)) {
+                continue;
+            }
             ProcessGatewayConditionDO entity = new ProcessGatewayConditionDO()
                     .setProcessDefinitionId(defId)
                     .setVersion(version)
                     .setSequenceFlowId(condition.getSequenceFlowId())
                     .setSourceNodeId(condition.getSourceNodeId())
                     .setTargetNodeId(condition.getTargetNodeId())
-                    .setConditionType(condition.getConditionType())
-                    .setIsDefault(Boolean.TRUE.equals(condition.getIsDefault()))
+                    .setConditionType(conditionType)
+                    .setIsDefault(isDefault)
                     .setNativeExpression(condition.getNativeExpression())
                     .setCreateBy(userId)
                     .setCreateTime(now);
@@ -579,6 +609,9 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
                                               Long parentId,
                                               Long conditionId,
                                               int fallbackSort) {
+        if (node == null || !StringUtils.hasText(node.getNodeType())) {
+            return;
+        }
         ProcessGatewayConditionNodeDO entity = new ProcessGatewayConditionNodeDO()
                 .setConditionId(conditionId)
                 .setParentId(parentId)
@@ -669,16 +702,6 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
                 .setFormId(dto.getFormId())
                 .setFormVersion(dto.getFormVersion())
                 .setBindType(ProcessConstants.BIND_TYPE_GLOBAL);
-    }
-
-    private void validateGatewayConditionsWithForm(List<ProcessGatewayConditionVO> conditions,
-                                                   ProcessDefinitionFormDO globalForm) {
-        if (globalForm != null && StringUtils.hasText(globalForm.getFormId())
-                && StringUtils.hasText(globalForm.getFormVersion())) {
-            gatewayConditionValidator.validate(conditions, globalForm.getFormId(), globalForm.getFormVersion());
-        } else {
-            gatewayConditionValidator.validate(conditions);
-        }
     }
 
     private void validateCategory(String category) {

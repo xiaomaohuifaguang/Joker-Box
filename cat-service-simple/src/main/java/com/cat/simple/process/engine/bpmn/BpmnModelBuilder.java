@@ -12,6 +12,7 @@ import com.cat.simple.process.model.entity.ProcessNodeFieldPermissionDO;
 import com.cat.simple.process.model.vo.ProcessGatewayConditionNodeVO;
 import com.cat.simple.process.model.vo.ProcessGatewayConditionVO;
 import com.fasterxml.jackson.core.type.TypeReference;
+import lombok.extern.slf4j.Slf4j;
 import org.flowable.bpmn.converter.BpmnXMLConverter;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.EndEvent;
@@ -19,6 +20,7 @@ import org.flowable.bpmn.model.ExclusiveGateway;
 import org.flowable.bpmn.model.ExtensionAttribute;
 import org.flowable.bpmn.model.ExtensionElement;
 import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.FlowNode;
 import org.flowable.bpmn.model.InclusiveGateway;
 import org.flowable.bpmn.model.ParallelGateway;
 import org.flowable.bpmn.model.Process;
@@ -33,6 +35,7 @@ import org.springframework.util.StringUtils;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +46,7 @@ import static com.cat.simple.process.enums.ExtensionElementEnum.*;
 /**
  * 流程设计器画布数据 {@link RawData} → Flowable {@link BpmnModel} 构建器（纯 Jackson，零 Fastjson）
  */
+@Slf4j
 @Component
 public class BpmnModelBuilder {
 
@@ -141,7 +145,7 @@ public class BpmnModelBuilder {
                         process.addFlowElement(endEvent);
                     }
                     default -> {
-                        // 忽略未识别的辅助画布节点类型
+                        // 忽略未识别的辅助画布节点类型（发布强校验阶段显式拦截）
                     }
                 }
             }
@@ -149,28 +153,41 @@ public class BpmnModelBuilder {
 
         List<DesignerEdge> edges = rawData.getEdges();
         if (!CollectionUtils.isEmpty(edges)) {
+            Map<String, Integer> outgoingCounts = new HashMap<>();
+            for (DesignerEdge edge : edges) {
+                if (edge != null && StringUtils.hasText(edge.getSource())) {
+                    outgoingCounts.merge(edge.getSource(), 1, Integer::sum);
+                }
+            }
             for (DesignerEdge edge : edges) {
                 if (edge == null) {
                     continue;
                 }
                 SequenceFlow sequenceFlow = new SequenceFlow(edge.getSource(), edge.getTarget());
                 sequenceFlow.setId(edge.getId());
-                Map<String, Object> data = edge.getData();
-                if (data != null) {
-                    sequenceFlow.setName(asString(data.get("label")));
-                    sequenceFlow.setDocumentation(asString(data.get("description")));
-                    boolean isExclusive = exclusiveGatewayIds.contains(edge.getSource());
-                    boolean isInclusive = inclusiveGatewayIds.contains(edge.getSource());
-                    if (isExclusive || isInclusive) {
-                        handleGatewayFlow(process, edge, sequenceFlow, data, gatewayConditions, isExclusive);
-                    }
+                Map<String, Object> data = edge.getData() == null ? Collections.emptyMap() : edge.getData();
+                String edgeLabel = asString(data.get("label"));
+                sequenceFlow.setName(StringUtils.hasText(edgeLabel) ? edgeLabel : edge.getLabel());
+                sequenceFlow.setDocumentation(asString(data.get("description")));
+
+                // 仅对分叉排他/包容网关（出线 >= 2）生成条件连线；单出线汇聚网关直接无条件流转
+                boolean isExclusive = exclusiveGatewayIds.contains(edge.getSource());
+                boolean isInclusive = inclusiveGatewayIds.contains(edge.getSource());
+                if ((isExclusive || isInclusive) && outgoingCounts.getOrDefault(edge.getSource(), 0) >= 2) {
+                    handleGatewayFlow(process, edge, sequenceFlow, data, gatewayConditions, isExclusive);
                 }
                 process.addFlowElement(sequenceFlow);
+                if (process.getFlowElement(edge.getSource()) instanceof FlowNode srcNode) {
+                    srcNode.getOutgoingFlows().add(sequenceFlow);
+                }
+                if (process.getFlowElement(edge.getTarget()) instanceof FlowNode tgtNode) {
+                    tgtNode.getIncomingFlows().add(sequenceFlow);
+                }
             }
         }
 
         bpmnModel.addProcess(process);
-        String xmlStr = toXml(bpmnModel);
+        String xmlStr = toXmlSafely(bpmnModel);
         return new BpmnBuildResult(bpmnModel, xmlStr, gatewayConditions, nodeFormBindings, nodeFieldPermissions);
     }
 
@@ -181,6 +198,15 @@ public class BpmnModelBuilder {
         BpmnXMLConverter converter = new BpmnXMLConverter();
         byte[] xmlBytes = converter.convertToXML(bpmnModel);
         return new String(xmlBytes, StandardCharsets.UTF_8);
+    }
+
+    private String toXmlSafely(BpmnModel bpmnModel) {
+        try {
+            return toXml(bpmnModel);
+        } catch (Exception e) {
+            log.debug("草稿画布尚未完整，暂无法序列化 BPMN XML: {}", e.getMessage());
+            return null;
+        }
     }
 
     private void collectNodeFormAndPermissions(String nodeId,
@@ -206,9 +232,14 @@ public class BpmnModelBuilder {
         if (rawPermissions == null) {
             return Collections.emptyList();
         }
-        List<ProcessNodeFieldPermissionDO> parsed = ProcessJsonCodec.MAPPER.convertValue(
-                rawPermissions, new TypeReference<>() {
-                });
+        List<ProcessNodeFieldPermissionDO> parsed;
+        try {
+            parsed = ProcessJsonCodec.MAPPER.convertValue(rawPermissions, new TypeReference<>() {
+            });
+        } catch (IllegalArgumentException e) {
+            log.debug("节点 {} 的 fieldPermissions 暂不可解析，跳过派生写入: {}", nodeId, e.getMessage());
+            return Collections.emptyList();
+        }
         if (CollectionUtils.isEmpty(parsed)) {
             return Collections.emptyList();
         }
@@ -255,17 +286,25 @@ public class BpmnModelBuilder {
                 condition.setConditionType(ProcessConstants.CONDITION_TYPE_NATIVE)
                         .setNativeExpression(nativeExpression);
                 sequenceFlow.setConditionExpression(nativeExpression);
-            } else {
-                condition.setConditionType(ProcessConstants.CONDITION_TYPE_CUSTOM);
+            } else if (ProcessConstants.CONDITION_TYPE_CUSTOM.equals(conditionType) || !StringUtils.hasText(conditionType)) {
+                condition.setConditionType(StringUtils.hasText(conditionType)
+                        ? ProcessConstants.CONDITION_TYPE_CUSTOM
+                        : null);
                 sequenceFlow.setConditionExpression(
                         "${gatewayConditionEvaluator.evaluate(execution, '" + edge.getSource() + "', '" + edge.getId() + "')}");
                 Object rawRuleTree = data.get("ruleTree");
                 if (rawRuleTree != null) {
-                    List<ProcessGatewayConditionNodeVO> ruleTree = ProcessJsonCodec.MAPPER.convertValue(
-                            rawRuleTree, new TypeReference<>() {
-                            });
-                    condition.setRuleTree(ruleTree);
+                    try {
+                        List<ProcessGatewayConditionNodeVO> ruleTree = ProcessJsonCodec.MAPPER.convertValue(
+                                rawRuleTree, new TypeReference<>() {
+                                });
+                        condition.setRuleTree(ruleTree);
+                    } catch (IllegalArgumentException e) {
+                        log.debug("连线 {} 的 ruleTree 暂不可解析，跳过派生写入: {}", edge.getId(), e.getMessage());
+                    }
                 }
+            } else {
+                condition.setConditionType(conditionType);
             }
         }
         gatewayConditions.add(condition);
@@ -298,7 +337,8 @@ public class BpmnModelBuilder {
         Boolean async = asBoolean(data.get(ProcessConstants.SERVICE_TASK_ASYNC));
         if (StringUtils.hasText(delegateExpression)) {
             serviceTask.setImplementationType(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION);
-            String expr = delegateExpression.startsWith("${") ? delegateExpression : "${" + delegateExpression + "}";
+            String trimmed = delegateExpression.trim();
+            String expr = trimmed.startsWith("${") ? trimmed : "${" + trimmed + "}";
             serviceTask.setImplementation(expr);
         }
         if (Boolean.TRUE.equals(async)) {

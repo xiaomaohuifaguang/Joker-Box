@@ -1,8 +1,10 @@
 package com.cat.simple.process.constant;
 
 import com.cat.common.cache.CacheKey;
+import com.cat.common.model.SelectOption;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -44,6 +46,30 @@ public final class ProcessConstants {
     /** 合法的字段权限集合 */
     public static final Set<String> VALID_FIELD_PERMISSIONS = Set.of(
             PERM_VISIBLE, PERM_READONLY, PERM_HIDDEN, PERM_REQUIRED
+    );
+
+    /** 支持的画布 BPMN 节点类型白名单 */
+    public static final Set<String> SUPPORTED_NODE_TYPES = Set.of(
+            "startEvent", "endEvent", "userTask", "serviceTask",
+            "exclusiveGateway", "parallelGateway", "inclusiveGateway"
+    );
+
+    /** 用户任务合法操作按钮编码 */
+    public static final String ACTION_BUTTON_PASS = "pass";
+    public static final String ACTION_BUTTON_BACK = "back";
+    public static final String ACTION_BUTTON_REJECT = "reject";
+    public static final Set<String> VALID_ACTION_BUTTONS = Set.of(
+            ACTION_BUTTON_PASS, ACTION_BUTTON_BACK, ACTION_BUTTON_REJECT
+    );
+
+    /** 校验问题归属层级 */
+    public static final String VALIDATION_SCOPE_GLOBAL = "GLOBAL";
+    public static final String VALIDATION_SCOPE_NODE = "NODE";
+    public static final String VALIDATION_SCOPE_EDGE = "EDGE";
+
+    /** 允许配置的 ServiceTask 委托表达式白名单（接口下拉与发布校验单一来源） */
+    public static final List<SelectOption> DELEGATE_EXPRESSION_OPTIONS = List.of(
+            new SelectOption("delegateDemoService", "演示服务")
     );
 
     /** 网关条件类型：原生 JUEL 表达式 */

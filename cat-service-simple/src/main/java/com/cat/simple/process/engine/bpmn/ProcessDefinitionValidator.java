@@ -1,0 +1,518 @@
+package com.cat.simple.process.engine.bpmn;
+
+import com.cat.common.exception.BaseBusinessException;
+import com.cat.simple.form.model.vo.DynamicFormFieldVO;
+import com.cat.simple.form.service.DynamicFormService;
+import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidateResolver;
+import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
+import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.BackAssigneePolicyEnum;
+import com.cat.simple.process.enums.BackTypeEnum;
+import com.cat.simple.process.enums.ProcessCategoryEnum;
+import com.cat.simple.process.model.designer.DesignerEdge;
+import com.cat.simple.process.model.designer.DesignerNode;
+import com.cat.simple.process.model.designer.RawData;
+import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
+import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
+import com.cat.simple.process.model.vo.ProcessValidationResultVO;
+import lombok.RequiredArgsConstructor;
+import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.impl.delegate.ActivityBehavior;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static com.cat.simple.process.enums.ExtensionElementEnum.*;
+
+/**
+ * 流程定义发布全量强校验器（{@code POST /processDefinition/validate} 与 {@code POST /processDefinition/deploy} 同源复用）
+ */
+@Component
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
+public class ProcessDefinitionValidator {
+
+    private static final Set<String> ALLOWED_DELEGATE_NAMES = ProcessConstants.DELEGATE_EXPRESSION_OPTIONS.stream()
+            .map(opt -> String.valueOf(opt.getKey()))
+            .collect(Collectors.toUnmodifiableSet());
+
+    private final BpmnModelBuilder bpmnModelBuilder;
+    private final BpmnValidator bpmnValidator;
+    private final GatewayConditionValidator gatewayConditionValidator;
+    private final CandidateResolver candidateResolver;
+    private final DynamicFormService dynamicFormService;
+    private final ApplicationContext applicationContext;
+
+    /**
+     * 校验结果与 BPMN 编译产物（供发布复用，避免重复编译）
+     */
+    public record ValidationOutcome(ProcessValidationResultVO result, BpmnBuildResult buildResult) {
+    }
+
+    /**
+     * 全量校验流程定义是否满足发布条件（只读，不落库）
+     */
+    public ValidationOutcome validate(String processKey,
+                                      String processName,
+                                      String processCategory,
+                                      String processDescription,
+                                      RawData rawData,
+                                      ProcessDefinitionFormDO globalForm) {
+        List<ProcessValidationIssueVO> errors = new ArrayList<>();
+        List<ProcessValidationIssueVO> warnings = new ArrayList<>();
+
+        if (!StringUtils.hasText(processName)) {
+            errors.add(ProcessValidationIssueVO.global("processName", "流程名称不能为空"));
+        }
+        if (ProcessCategoryEnum.of(processCategory) == null) {
+            errors.add(ProcessValidationIssueVO.global("processCategory", "流程分类不合法: " + processCategory));
+        }
+
+        // 校验全局表单绑定并一次性加载有效字段键集合
+        boolean hasGlobalForm = globalForm != null && StringUtils.hasText(globalForm.getFormId());
+        boolean globalFormValid = false;
+        Set<String> validFormFieldKeys = Collections.emptySet();
+        if (hasGlobalForm) {
+            String formId = globalForm.getFormId().trim();
+            String formVersion = globalForm.getFormVersion();
+            if (!StringUtils.hasText(formVersion)) {
+                errors.add(ProcessValidationIssueVO.global("globalFormBinding", "绑定的动态表单版本不能为空"));
+            } else if (ProcessConstants.VERSION_DRAFT.equals(formVersion)) {
+                errors.add(ProcessValidationIssueVO.global("globalFormBinding", "禁止绑定草稿(DRAFT)版本的动态表单"));
+            } else {
+                try {
+                    dynamicFormService.assertPublishedVersionExists(formId, formVersion);
+                    validFormFieldKeys = dynamicFormService.listFieldsByVersion(formId, formVersion).stream()
+                            .map(DynamicFormFieldVO::getFieldId)
+                            .filter(StringUtils::hasText)
+                            .collect(Collectors.toSet());
+                    globalFormValid = true;
+                } catch (BaseBusinessException e) {
+                    errors.add(ProcessValidationIssueVO.global("globalFormBinding", e.getMessage()));
+                }
+            }
+        }
+
+        if (rawData == null || CollectionUtils.isEmpty(rawData.getNodes())) {
+            errors.add(ProcessValidationIssueVO.global("topology", "流程画布节点不能为空"));
+            return new ValidationOutcome(ProcessValidationResultVO.of(errors, warnings), null);
+        }
+
+        // 预扫描画布节点与连线：校验节点类型白名单，构建展示名映射、用户任务集与前向邻接图
+        Map<String, String> nodeNames = new HashMap<>();
+        Map<String, String> edgeNames = new HashMap<>();
+        Set<String> userTaskIds = new HashSet<>();
+        Map<String, List<String>> adjForward = new HashMap<>();
+
+        for (DesignerNode node : rawData.getNodes()) {
+            if (node == null) {
+                errors.add(ProcessValidationIssueVO.global("topology", "画布包含空节点项"));
+                continue;
+            }
+            String nodeLabel = resolveNodeLabel(node);
+            if (StringUtils.hasText(node.getId())) {
+                nodeNames.putIfAbsent(node.getId(), nodeLabel);
+            }
+            if (!StringUtils.hasText(node.getType()) || !ProcessConstants.SUPPORTED_NODE_TYPES.contains(node.getType())) {
+                errors.add(ProcessValidationIssueVO.node(node.getId(), nodeLabel, "topology",
+                        "节点 [" + nodeLabel + "] 类型不受支持: " + node.getType()));
+            } else if ("userTask".equals(node.getType()) && StringUtils.hasText(node.getId())) {
+                userTaskIds.add(node.getId());
+            }
+        }
+
+        if (!CollectionUtils.isEmpty(rawData.getEdges())) {
+            for (DesignerEdge edge : rawData.getEdges()) {
+                if (edge == null) {
+                    continue;
+                }
+                if (StringUtils.hasText(edge.getId())) {
+                    edgeNames.putIfAbsent(edge.getId(), resolveEdgeLabel(edge));
+                }
+                if (StringUtils.hasText(edge.getSource()) && StringUtils.hasText(edge.getTarget())) {
+                    adjForward.computeIfAbsent(edge.getSource(), k -> new ArrayList<>()).add(edge.getTarget());
+                }
+            }
+        }
+
+        // 编译 BPMN 模型并执行拓扑 + Flowable 原生校验
+        String effectiveKey = StringUtils.hasText(processKey) ? processKey : ProcessConstants.PROCESS_KEY_PREFIX + "preview";
+        BpmnBuildResult buildResult = bpmnModelBuilder.build(
+                effectiveKey, processName, processDescription, rawData, globalFormValid ? globalForm : null);
+        errors.addAll(bpmnValidator.collectIssues(buildResult.bpmnModel()));
+
+        // 逐节点校验业务配置
+        for (DesignerNode node : rawData.getNodes()) {
+            if (node == null || !StringUtils.hasText(node.getId()) || !StringUtils.hasText(node.getType())) {
+                continue;
+            }
+            Map<String, Object> data = node.getData() == null ? Collections.emptyMap() : node.getData();
+            String nodeName = nodeNames.getOrDefault(node.getId(), node.getId());
+            switch (node.getType()) {
+                case "startEvent" -> validateNodeFormAndPermissions(
+                        node.getId(), nodeName, data, hasGlobalForm, globalFormValid, validFormFieldKeys, errors);
+                case "userTask" -> {
+                    validateUserTask(node.getId(), nodeName, data, nodeNames, userTaskIds, adjForward, errors, warnings);
+                    validateNodeFormAndPermissions(
+                            node.getId(), nodeName, data, hasGlobalForm, globalFormValid, validFormFieldKeys, errors);
+                }
+                case "serviceTask" -> validateServiceTask(node.getId(), nodeName, data, errors);
+                default -> {
+                }
+            }
+        }
+
+        // 全量校验分叉排他/包容网关条件（当全局表单本身已报无效错误时，避免对 FORM_FIELD 重复误报“未绑定”）
+        String gatewayFormId = globalFormValid ? globalForm.getFormId().trim() : null;
+        String gatewayFormVersion = globalFormValid ? globalForm.getFormVersion() : null;
+        if (!hasGlobalForm || globalFormValid) {
+            gatewayConditionValidator.collectIssues(
+                    buildResult.gatewayConditions(), nodeNames, edgeNames, gatewayFormId, gatewayFormVersion,
+                    errors, warnings);
+        }
+
+        return new ValidationOutcome(ProcessValidationResultVO.of(errors, warnings), buildResult);
+    }
+
+    private void validateUserTask(String nodeId,
+                                  String nodeName,
+                                  Map<String, Object> data,
+                                  Map<String, String> nodeNames,
+                                  Set<String> userTaskIds,
+                                  Map<String, List<String>> adjForward,
+                                  List<ProcessValidationIssueVO> errors,
+                                  List<ProcessValidationIssueVO> warnings) {
+        if (!StringUtils.hasText(asString(data.get("label")))) {
+            warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, "label",
+                    "用户任务 [" + nodeName + "] 未填写节点名称"));
+        }
+
+        // 1. 审批类型
+        String rawApprovalType = asString(data.get(APPROVAL_TYPE.getCode()));
+        ApprovalTypeEnum approvalType = ApprovalTypeEnum.of(rawApprovalType);
+        if (approvalType == null) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "approvalType",
+                    "节点 [" + nodeName + "] 必须配置合法的审批类型"));
+        }
+
+        // 2. 候选人配置（APPLICANT_SELF 除外）
+        int candidatePoolSize = -1;
+        if (approvalType != null && approvalType != ApprovalTypeEnum.APPLICANT_SELF) {
+            List<String> users = splitCsv(asString(data.get(CANDIDATE_USERS.getCode())));
+            List<String> roles = splitCsv(asString(data.get(CANDIDATE_ROLES.getCode())));
+            List<String> depts = splitCsv(asString(data.get(CANDIDATE_DEPTS.getCode())));
+            if (users.isEmpty() && roles.isEmpty() && depts.isEmpty()) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "candidateUsers",
+                        "节点 [" + nodeName + "] 未配置候选审批人、角色或部门"));
+            } else if (!allPositiveIntegers(users) || !allPositiveIntegers(roles) || !allPositiveIntegers(depts)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "candidateUsers",
+                        "节点 [" + nodeName + "] 候选审批人/角色/部门 ID 必须为正整数"));
+            } else {
+                ApprovalContext ctx = new ApprovalContext(
+                        approvalType, null, users, roles, List.of(), depts,
+                        BigDecimal.ONE, BigDecimal.ONE, List.of(), null, null, null);
+                candidatePoolSize = candidateResolver.listCandidateUsersWithoutApplicant(ctx).size();
+                if (candidatePoolSize == 0) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "candidateUsers",
+                            "节点 [" + nodeName + "] 候选配置解析后无有效审批人"));
+                }
+            }
+        }
+
+        // 3. 会签通过率 passRate（留空默认 1.00，填写则须 0 < passRate <= 1）
+        if (approvalType != null && approvalType.isCountersign()) {
+            String rawPassRate = asString(data.get(PASS_RATE.getCode()));
+            if (StringUtils.hasText(rawPassRate)) {
+                try {
+                    BigDecimal rate = new BigDecimal(rawPassRate.trim());
+                    if (rate.compareTo(BigDecimal.ZERO) <= 0 || rate.compareTo(BigDecimal.ONE) > 0) {
+                        errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "passRate",
+                                "节点 [" + nodeName + "] 会签通过率必须在 (0, 1] 范围内"));
+                    }
+                } catch (NumberFormatException e) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "passRate",
+                            "节点 [" + nodeName + "] 会签通过率格式不合法: " + rawPassRate));
+                }
+            }
+        }
+
+        // 4. 随机人数 randomCount（仅随机多人 5 / 6）
+        if (approvalType == ApprovalTypeEnum.RANDOM_COUNTERSIGN || approvalType == ApprovalTypeEnum.RANDOM_OR_SIGN) {
+            String rawRandomCount = asString(data.get(RANDOM_COUNT.getCode()));
+            Integer count = parsePositiveInt(rawRandomCount);
+            if (count == null) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "randomCount",
+                        "节点 [" + nodeName + "] 随机人数必须为大于 0 的整数"));
+            } else if (candidatePoolSize > 0 && count > candidatePoolSize) {
+                warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, "randomCount",
+                        "节点 [" + nodeName + "] 随机人数(" + count + ")大于当前候选池实际人数("
+                                + candidatePoolSize + ")，运行时将按 " + candidatePoolSize + " 人执行"));
+            }
+        }
+
+        // 5. 自审自动通过 autoApproveIfSelf
+        Object rawAuto = data.get(AUTO_APPROVE_IF_SELF.getCode());
+        if (rawAuto != null && !(rawAuto instanceof Boolean)) {
+            String autoStr = String.valueOf(rawAuto).trim();
+            if (!autoStr.isEmpty() && !"0".equals(autoStr) && !"1".equals(autoStr)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "autoApproveIfSelf",
+                        "节点 [" + nodeName + "] 自审自动通过配置不合法: " + autoStr));
+            }
+        }
+
+        // 6. 操作按钮 actionButtons（必填且须含 pass，仅允许 pass / back / reject）
+        List<String> buttons = splitCsv(asString(data.get(ACTION_BUTTONS.getCode())));
+        List<String> invalidButtons = buttons.stream()
+                .filter(b -> !ProcessConstants.VALID_ACTION_BUTTONS.contains(b))
+                .toList();
+        if (!invalidButtons.isEmpty()) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "actionButtons",
+                    "节点 [" + nodeName + "] 存在不支持的操作按钮: " + String.join(", ", invalidButtons)));
+        }
+        if (!buttons.contains(ProcessConstants.ACTION_BUTTON_PASS)) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "actionButtons",
+                    "节点 [" + nodeName + "] 操作按钮必须包含通过(pass)"));
+        }
+
+        // 7. 驳回配置 backType / backNodeId / backAssigneePolicy
+        String rawBackType = asString(data.get(BACK_TYPE.getCode()));
+        boolean hasBackButton = buttons.contains(ProcessConstants.ACTION_BUTTON_BACK);
+        if (hasBackButton && !StringUtils.hasText(rawBackType)) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backType",
+                    "节点 [" + nodeName + "] 已开启驳回按钮，必须配置驳回方式"));
+        }
+        if (StringUtils.hasText(rawBackType)) {
+            BackTypeEnum backType = BackTypeEnum.of(rawBackType.trim());
+            if (backType == null) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backType",
+                        "节点 [" + nodeName + "] 驳回方式不合法: " + rawBackType));
+            } else if (backType == BackTypeEnum.SPECIFIC) {
+                String backNodeId = asString(data.get(BACK_NODE_ID.getCode()));
+                if (!StringUtils.hasText(backNodeId)) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backNodeId",
+                            "节点 [" + nodeName + "] 驳回方式为指定节点时，必须选择目标节点"));
+                } else if (backNodeId.trim().equals(nodeId)) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backNodeId",
+                            "节点 [" + nodeName + "] 固定驳回目标不能指向自身"));
+                } else if (!userTaskIds.contains(backNodeId.trim())) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backNodeId",
+                            "节点 [" + nodeName + "] 固定驳回目标 [" + backNodeId + "] 不存在或非用户任务"));
+                } else if (!isReachable(backNodeId.trim(), nodeId, adjForward)) {
+                    String targetLabel = nodeNames.getOrDefault(backNodeId.trim(), backNodeId.trim());
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backNodeId",
+                            "节点 [" + nodeName + "] 固定驳回目标 [" + targetLabel + "] 不在当前节点的上游路径中"));
+                }
+            }
+        }
+        String rawBackPolicy = asString(data.get(BACK_ASSIGNEE_POLICY.getCode()));
+        if (StringUtils.hasText(rawBackPolicy) && BackAssigneePolicyEnum.of(rawBackPolicy.trim()) == null) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "backAssigneePolicy",
+                    "节点 [" + nodeName + "] 回退后任务分配策略不合法: " + rawBackPolicy));
+        }
+    }
+
+    private void validateServiceTask(String nodeId,
+                                     String nodeName,
+                                     Map<String, Object> data,
+                                     List<ProcessValidationIssueVO> errors) {
+        String rawExpr = asString(data.get(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION));
+        if (!StringUtils.hasText(rawExpr)) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "delegateExpression",
+                    "服务任务 [" + nodeName + "] 必须配置委托表达式"));
+        } else {
+            String beanName = extractDelegateBeanName(rawExpr);
+            if (!ALLOWED_DELEGATE_NAMES.contains(beanName)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "delegateExpression",
+                        "服务任务 [" + nodeName + "] 委托表达式不在允许白名单内: " + rawExpr));
+            } else if (applicationContext != null) {
+                if (!applicationContext.containsBean(beanName)) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "delegateExpression",
+                            "服务任务 [" + nodeName + "] 委托 Bean 未注册: " + beanName));
+                } else {
+                    Object bean = applicationContext.getBean(beanName);
+                    if (!(bean instanceof JavaDelegate) && !(bean instanceof ActivityBehavior)) {
+                        errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "delegateExpression",
+                                "服务任务 [" + nodeName + "] 委托 Bean 未实现 JavaDelegate: " + beanName));
+                    }
+                }
+            }
+        }
+
+        Object rawAsync = data.get(ProcessConstants.SERVICE_TASK_ASYNC);
+        if (rawAsync != null && !(rawAsync instanceof Boolean)) {
+            String s = String.valueOf(rawAsync).trim();
+            if (!"true".equalsIgnoreCase(s) && !"false".equalsIgnoreCase(s)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "async",
+                        "服务任务 [" + nodeName + "] async 必须为布尔值"));
+            }
+        }
+    }
+
+    private void validateNodeFormAndPermissions(String nodeId,
+                                                String nodeName,
+                                                Map<String, Object> data,
+                                                boolean hasGlobalForm,
+                                                boolean globalFormValid,
+                                                Set<String> validFormFieldKeys,
+                                                List<ProcessValidationIssueVO> errors) {
+        boolean inheritMainForm = Boolean.TRUE.equals(parseBoolean(data.get("inheritMainForm")));
+        if (!inheritMainForm) {
+            return;
+        }
+        if (!hasGlobalForm) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "inheritMainForm",
+                    "节点 [" + nodeName + "] 开启了继承主表单，但流程未绑定全局表单"));
+            return;
+        }
+        Object rawPermissions = data.get("fieldPermissions");
+        if (rawPermissions == null) {
+            return;
+        }
+        if (!(rawPermissions instanceof List<?> list)) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "fieldPermissions",
+                    "节点 [" + nodeName + "] 字段权限配置格式必须为数组"));
+            return;
+        }
+        Set<String> seenKeys = new HashSet<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "fieldPermissions",
+                        "节点 [" + nodeName + "] 字段权限项格式非法"));
+                continue;
+            }
+            String fieldKey = asString(map.get("fieldKey"));
+            String permission = asString(map.get("permission"));
+            if (!StringUtils.hasText(fieldKey)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "fieldPermissions",
+                        "节点 [" + nodeName + "] 存在缺少 fieldKey 的字段权限配置"));
+                continue;
+            }
+            String trimmedKey = fieldKey.trim();
+            if (!seenKeys.add(trimmedKey)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "fieldPermissions",
+                        "节点 [" + nodeName + "] 字段权限重复配置了字段: " + trimmedKey));
+            }
+            if (!StringUtils.hasText(permission) || !ProcessConstants.VALID_FIELD_PERMISSIONS.contains(permission.trim())) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "fieldPermissions",
+                        "节点 [" + nodeName + "] 字段 [" + trimmedKey + "] 的权限值不合法: " + permission));
+            }
+            if (globalFormValid && !validFormFieldKeys.contains(trimmedKey)) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "fieldPermissions",
+                        "节点 [" + nodeName + "] 字段权限引用的字段 [" + trimmedKey + "] 不存在于绑定的表单中"));
+            }
+        }
+    }
+
+    private boolean isReachable(String fromId, String targetId, Map<String, List<String>> adjForward) {
+        Set<String> visited = new HashSet<>();
+        Queue<String> queue = new LinkedList<>();
+        visited.add(fromId);
+        queue.offer(fromId);
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            List<String> nexts = adjForward.get(cur);
+            if (nexts == null) {
+                continue;
+            }
+            for (String next : nexts) {
+                if (targetId.equals(next)) {
+                    return true;
+                }
+                if (visited.add(next)) {
+                    queue.offer(next);
+                }
+            }
+        }
+        return false;
+    }
+
+    private String extractDelegateBeanName(String rawExpr) {
+        String s = rawExpr.trim();
+        if (s.startsWith("${") && s.endsWith("}")) {
+            return s.substring(2, s.length() - 1).trim();
+        }
+        return s;
+    }
+
+    private String resolveNodeLabel(DesignerNode node) {
+        String label = node.getData() == null ? null : asString(node.getData().get("label"));
+        return StringUtils.hasText(label) ? label.trim() : node.getId();
+    }
+
+    private String resolveEdgeLabel(DesignerEdge edge) {
+        String dataLabel = edge.getData() == null ? null : asString(edge.getData().get("label"));
+        if (StringUtils.hasText(dataLabel)) {
+            return dataLabel.trim();
+        }
+        return StringUtils.hasText(edge.getLabel()) ? edge.getLabel().trim() : edge.getId();
+    }
+
+    private List<String> splitCsv(String csv) {
+        if (!StringUtils.hasText(csv) || "null".equals(csv.trim())) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (String part : csv.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                result.add(trimmed);
+            }
+        }
+        return result;
+    }
+
+    private boolean allPositiveIntegers(List<String> items) {
+        for (String item : items) {
+            if (parsePositiveInt(item) == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Integer parsePositiveInt(String text) {
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        try {
+            BigDecimal bd = new BigDecimal(text.trim());
+            if (bd.stripTrailingZeros().scale() > 0) {
+                return null;
+            }
+            int val = bd.intValueExact();
+            return val > 0 ? val : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private Boolean parseBoolean(Object value) {
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            return Boolean.parseBoolean(s.trim());
+        }
+        return null;
+    }
+
+    private String asString(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
+}

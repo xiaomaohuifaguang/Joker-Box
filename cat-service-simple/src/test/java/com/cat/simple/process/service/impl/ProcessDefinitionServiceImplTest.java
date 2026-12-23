@@ -7,9 +7,10 @@ import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
+import com.cat.simple.process.engine.bpmn.ProcessDefinitionValidator;
 import com.cat.simple.process.engine.gateway.GatewayConditionEngine;
-import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
 import com.cat.simple.process.engine.guard.ProcessGuard;
+import com.cat.simple.process.exception.ProcessValidationException;
 import com.cat.simple.process.mapper.ProcessDefinitionContentMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionFormMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
@@ -20,12 +21,15 @@ import com.cat.simple.process.mapper.ProcessNodeFieldPermissionMapper;
 import com.cat.simple.process.model.designer.RawData;
 import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
 import com.cat.simple.process.model.entity.ProcessDefinitionContentDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionDO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
+import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
+import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessFormService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.flowable.bpmn.model.BpmnModel;
@@ -68,7 +72,7 @@ class ProcessDefinitionServiceImplTest {
     @Mock private ProcessGatewayConditionNodeMapper gatewayConditionNodeMapper;
     @Mock private ObjectProvider<RepositoryService> repositoryServiceProvider;
     @Mock private FlowableFacade flowableFacade;
-    @Mock private GatewayConditionValidator gatewayConditionValidator;
+    @Mock private ProcessDefinitionValidator processDefinitionValidator;
     @Mock private GatewayConditionEngine gatewayConditionEngine;
     @Mock private ProcessFormService processFormService;
     @Mock private ProcessGuard guard;
@@ -88,7 +92,7 @@ class ProcessDefinitionServiceImplTest {
         service = new ProcessDefinitionServiceImpl(
                 definitionMapper, versionMapper, contentMapper, definitionFormMapper, fieldPermissionMapper,
                 gatewayConditionMapper, gatewayConditionNodeMapper, repositoryServiceProvider,
-                flowableFacade, gatewayConditionValidator, gatewayConditionEngine,
+                flowableFacade, processDefinitionValidator, gatewayConditionEngine,
                 processFormService, guard, userNameHelper);
         LoginUser user = new LoginUser().setUserId(10).setUsername("tester").setAdmin(false);
         SecurityContextHolder.getContext().setAuthentication(
@@ -147,8 +151,48 @@ class ProcessDefinitionServiceImplTest {
         assertEquals(100, contentCaptor.getValue().getProcessDefinitionId());
         assertSame(rawData, contentCaptor.getValue().getRawData());
 
-        verify(gatewayConditionValidator).validate(any());
+        verifyNoInteractions(processDefinitionValidator);
         verify(processFormService).saveDraftBindings(eq(100), any(), any(), any(), eq("10"));
+    }
+
+    @Test
+    @DisplayName("validate：只读预校验直接委托 ProcessDefinitionValidator，不触碰数据库与 Flowable")
+    void validateIsReadOnly() {
+        ProcessValidationResultVO expected = ProcessValidationResultVO.of(
+                List.of(ProcessValidationIssueVO.global("topology", "缺少开始事件")), List.of());
+        when(processDefinitionValidator.validate(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new ProcessDefinitionValidator.ValidationOutcome(expected, null));
+
+        ProcessValidationResultVO result = service.validate(new ProcessDefinitionValidateDTO()
+                .setProcessName("测试").setProcessCategory("oa").setRawData(new RawData()));
+
+        assertFalse(result.isValid());
+        assertEquals(1, result.getErrors().size());
+        verifyNoInteractions(definitionMapper, versionMapper, contentMapper, repositoryServiceProvider);
+    }
+
+    @Test
+    @DisplayName("deploy：强校验未通过时抛出 ProcessValidationException 且不调用 Flowable 部署")
+    void deployThrowsStructuredValidationExceptionWhenInvalid() {
+        RawData rawData = new RawData();
+        when(definitionMapper.selectById(1)).thenReturn(new ProcessDefinitionDO()
+                .setId(1).setProcessKey("p1").setProcessName("测试").setProcessCategory("oa")
+                .setStatus(ProcessConstants.DEF_STATUS_DRAFT).setVersion(ProcessConstants.VERSION_DRAFT));
+        when(versionMapper.selectOne(any())).thenReturn(new ProcessDefinitionVersionDO()
+                .setId(10L).setProcessDefinitionId(1).setVersion(ProcessConstants.VERSION_DRAFT).setVersionNum(0));
+        when(contentMapper.selectById(10L)).thenReturn(new ProcessDefinitionContentDO()
+                .setVersionId(10L).setProcessDefinitionId(1).setRawData(rawData));
+
+        ProcessValidationResultVO invalid = ProcessValidationResultVO.of(
+                List.of(ProcessValidationIssueVO.node("u1", "审批", "candidateUsers", "未配置候选人")),
+                List.of(ProcessValidationIssueVO.node("gw1", "分叉", "defaultFlow", "未配置默认分支")));
+        when(processDefinitionValidator.validate(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new ProcessDefinitionValidator.ValidationOutcome(invalid, null));
+
+        ProcessValidationException ex = assertThrows(ProcessValidationException.class, () -> service.deploy(1, null));
+        assertEquals(1, ex.getErrors().size());
+        assertEquals(1, ex.getWarnings().size());
+        verifyNoInteractions(repositoryServiceProvider);
     }
 
     @Test
@@ -175,8 +219,11 @@ class ProcessDefinitionServiceImplTest {
         when(contentMapper.selectById(20L)).thenReturn(new ProcessDefinitionContentDO()
                 .setVersionId(20L).setProcessDefinitionId(1).setRawData(rawData)
                 .setXml("<definitions/>".getBytes(StandardCharsets.UTF_8)));
-        when(flowableFacade.buildBpmn(any(), any(), any(), any(), any()))
-                .thenReturn(new BpmnBuildResult(new BpmnModel(), "<definitions/>", List.of(), List.of(), List.of()));
+        BpmnBuildResult buildResult = new BpmnBuildResult(
+                new BpmnModel(), "<definitions/>", List.of(), List.of(), List.of());
+        when(processDefinitionValidator.validate(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new ProcessDefinitionValidator.ValidationOutcome(
+                        ProcessValidationResultVO.of(List.of(), List.of()), buildResult));
 
         RepositoryService repositoryService = mock(RepositoryService.class);
         DeploymentBuilder deploymentBuilder = mock(DeploymentBuilder.class);

@@ -1,14 +1,18 @@
 package com.cat.simple.process.controller;
 
 import com.cat.common.security.model.LoginUser;
+import com.cat.simple.process.exception.ProcessValidationException;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
+import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
+import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
 import com.cat.simple.process.service.ProcessInstanceService;
 import com.cat.simple.support.CatWebMvcTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -25,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @CatWebMvcTest(controllers = {ProcessDefinitionController.class, ProcessInstanceController.class})
+@Import(ProcessExceptionHandler.class)
 @DisplayName("Process Controllers Web 切片测试")
 class ProcessControllersWebTest {
 
@@ -55,6 +60,48 @@ class ProcessControllersWebTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
         verifyNoInteractions(processDefinitionService);
+    }
+
+    @Test
+    @DisplayName("POST /processDefinition/validate 返回 HTTP 200 与结构化 valid/errors/warnings")
+    void validateDefinitionReturnsStructuredResult() throws Exception {
+        ProcessValidationResultVO result = ProcessValidationResultVO.of(
+                List.of(ProcessValidationIssueVO.node("u1", "经理审批", "candidateUsers", "未配置候选审批人")),
+                List.of(ProcessValidationIssueVO.node("gw1", "判断", "defaultFlow", "未配置默认分支")));
+        when(processDefinitionService.validate(any())).thenReturn(result);
+
+        mockMvc.perform(post("/processDefinition/validate")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processName\":\"请假\",\"processCategory\":\"oa\",\"rawData\":{\"nodes\":[],\"edges\":[]}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.valid").value(false))
+                .andExpect(jsonPath("$.data.errors[0].scope").value("NODE"))
+                .andExpect(jsonPath("$.data.errors[0].targetId").value("u1"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("candidateUsers"))
+                .andExpect(jsonPath("$.data.warnings[0].field").value("defaultFlow"));
+    }
+
+    @Test
+    @DisplayName("POST /processDefinition/deploy 抛出 ProcessValidationException 返回 HTTP 400 与 data.errors")
+    void deployValidationFailureReturns400WithStructuredIssues() throws Exception {
+        when(processDefinitionService.deploy(1, null)).thenThrow(new ProcessValidationException(
+                List.of(
+                        ProcessValidationIssueVO.node("u1", "经理审批", "candidateUsers", "节点 [经理审批] 未配置候选人"),
+                        ProcessValidationIssueVO.edge("e1", "分支1", "ruleTree", "连线 [分支1] 未配置条件")
+                ),
+                List.of(ProcessValidationIssueVO.node("gw1", "分叉", "defaultFlow", "未配置默认分支"))));
+
+        mockMvc.perform(post("/processDefinition/deploy")
+                        .with(authentication(authUser()))
+                        .param("id", "1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value("节点 [经理审批] 未配置候选人（共 2 处校验未通过）"))
+                .andExpect(jsonPath("$.data.errors.length()").value(2))
+                .andExpect(jsonPath("$.data.errors[0].targetId").value("u1"))
+                .andExpect(jsonPath("$.data.warnings.length()").value(1));
     }
 
     @Test

@@ -6,10 +6,12 @@ import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionUpdateDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
+import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 
 import java.util.List;
 
@@ -19,17 +21,22 @@ import java.util.List;
 public interface ProcessDefinitionService {
 
     /**
-     * 新增流程定义草稿（生成唯一 processKey，编译画布、校验网关条件并保存 DRAFT 快照）
+     * 新增流程定义草稿（松规则校验，生成唯一 processKey 并保存 DRAFT 快照）
      */
     ProcessDefinitionDetailVO add(ProcessDefinitionCreateDTO dto);
 
     /**
-     * 更新草稿态或停用态流程定义（覆写 DRAFT 快照、表单绑定、字段权限与网关条件）
+     * 更新草稿态或停用态流程定义（松规则校验，覆写 DRAFT 快照与派生草稿配置）
      */
     ProcessDefinitionDetailVO save(ProcessDefinitionUpdateDTO dto);
 
     /**
-     * 部署发布流程定义（BPMN 拓扑 + 网关条件 + 表单版本全量校验，生成新数字版本快照并清理 DRAFT）
+     * 画布发布预校验（只读不落库，全量返回错误与风险警告列表）
+     */
+    ProcessValidationResultVO validate(ProcessDefinitionValidateDTO dto);
+
+    /**
+     * 部署发布流程定义（复用发布强校验全量检查，生成新数字版本快照并清理 DRAFT）
      */
     ProcessDefinitionDetailVO deploy(Integer id, String publishRemark);
 

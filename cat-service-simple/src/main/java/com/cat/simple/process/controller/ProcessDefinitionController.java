@@ -7,10 +7,12 @@ import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionUpdateDTO;
+import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
+import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -47,6 +49,12 @@ public class ProcessDefinitionController {
     @Operation(summary = "保存流程定义草稿")
     public HttpResult<ProcessDefinitionDetailVO> save(@Valid @RequestBody ProcessDefinitionUpdateDTO dto) {
         return HttpResult.back(processDefinitionService.save(dto));
+    }
+
+    @PostMapping("/validate")
+    @Operation(summary = "画布发布预校验（只读不落库，返回全量错误与风险警告）")
+    public HttpResult<ProcessValidationResultVO> validate(@RequestBody(required = false) ProcessDefinitionValidateDTO dto) {
+        return HttpResult.back(processDefinitionService.validate(dto));
     }
 
     @PostMapping("/deploy")
