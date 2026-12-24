@@ -24,6 +24,9 @@ public class ProcessInstanceDetailVO extends ProcessInstanceVO {
     @Schema(description = "当前任务驳回配置")
     private BackConfigVO backConfig;
 
+    @Schema(description = "当前待办命中直返栈时的提示信息（无待直返时为 null）")
+    private PendingDirectReturnVO pendingDirectReturn;
+
     @Schema(description = "当前任务表单渲染数据")
     private TaskFormVO taskForm;
 

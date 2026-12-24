@@ -359,6 +359,205 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(res.getErrors(), "EDGE", "e4", "ruleTree"));
     }
 
+    @Test
+    @DisplayName("退回模式增强强校验：applyNode 禁配自审、不可逆目标拦截、白名单与枚举校验全覆盖")
+    void validatesEnhancedBackRulesAndApplyNodeConstraint() {
+        RawData rawData = new RawData();
+        rawData.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "approvalType", "0",
+                        "autoApproveIfSelf", "1",
+                        "actionButtons", "pass"
+                )),
+                node("pay", "userTask", Map.of(
+                        "label", "财务打款",
+                        "approvalType", "3",
+                        "candidateUsers", "2",
+                        "backTargetAllowed", false,
+                        "actionButtons", "pass"
+                )),
+                node("uBadSpecific", "userTask", Map.of(
+                        "label", "归档审核",
+                        "approvalType", "3",
+                        "candidateUsers", "3",
+                        "actionButtons", "pass,back",
+                        "backType", "specific",
+                        "backNodeId", "applyNode",
+                        "backReturnStrategy", "bad_strategy",
+                        "backParallelPolicy", "bad_parallel",
+                        "backMultiInstancePolicy", "bad_mi"
+                )),
+                node("uBadChoose", "userTask", Map.of(
+                        "label", "终审",
+                        "approvalType", "3",
+                        "candidateUsers", "4",
+                        "actionButtons", "pass,back",
+                        "backType", "choose",
+                        "backCandidateNodeIds", "pay,missingNode"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        rawData.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "pay", null),
+                edge("e2", "pay", "uBadSpecific", null),
+                edge("e3", "uBadSpecific", "uBadChoose", null),
+                edge("e4", "uBadChoose", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(2)));
+
+        ProcessValidationResultVO res = validator.validate("p_back_enh", "退回增强校验", "oa", null, rawData, null).result();
+        assertFalse(res.isValid());
+        assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "autoApproveIfSelf"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backNodeId"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backReturnStrategy"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backParallelPolicy"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backMultiInstancePolicy"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadChoose", "backCandidateNodeIds"));
+    }
+
+    @Test
+    @DisplayName("退回模式增强合规画布（specific->applyNode / direct_return / skip_approved / current_branch_only）校验通过")
+    void validEnhancedBackConfigPasses() {
+        RawData rawData = new RawData();
+        rawData.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "approvalType", "0",
+                        "actionButtons", "pass"
+                )),
+                node("cs", "userTask", Map.ofEntries(
+                        Map.entry("label", "部门会签"),
+                        Map.entry("approvalType", "1"),
+                        Map.entry("candidateUsers", "2,3"),
+                        Map.entry("passRate", "0.50"),
+                        Map.entry("backMultiInstancePolicy", "skip_approved"),
+                        Map.entry("backTargetAllowed", true),
+                        Map.entry("actionButtons", "pass,back"),
+                        Map.entry("backType", "specific"),
+                        Map.entry("backNodeId", "applyNode"),
+                        Map.entry("backReturnStrategy", "direct_return"),
+                        Map.entry("backGatewayGuard", true),
+                        Map.entry("backParallelPolicy", "current_branch_only")
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        rawData.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "cs", null),
+                edge("e2", "cs", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(2), new UserSelectorVO().setId(3)));
+
+        ProcessValidationResultVO res = validator.validate("p_back_ok", "合规退回", "oa", null, rawData, null).result();
+        assertTrue(res.isValid(), () -> "意外校验失败: " + res.getErrors());
+        assertTrue(res.getWarnings().isEmpty());
+    }
+
+    @Test
+    @DisplayName("复杂拓扑强校验：首节点禁开驳回、并行同分支无前置、跨分叉矛盾 A、汇合后退进并行块防死锁与带环禁选下游")
+    void validatesComplexTopologyBackConstraints() {
+        // 1. 并行分支 + 汇合 + 首节点误开驳回
+        RawData parallelData = new RawData();
+        parallelData.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "approvalType", "0",
+                        "actionButtons", "pass,back",
+                        "backType", "prev"
+                )),
+                node("pgFork", "parallelGateway", Map.of("label", "并行分叉")),
+                node("b1", "userTask", Map.of(
+                        "label", "分支B1",
+                        "approvalType", "3",
+                        "candidateUsers", "2",
+                        "actionButtons", "pass,back",
+                        "backType", "prev",
+                        "backParallelPolicy", "current_branch_only"
+                )),
+                node("b2", "userTask", Map.of(
+                        "label", "分支B2",
+                        "approvalType", "3",
+                        "candidateUsers", "2",
+                        "actionButtons", "pass,back",
+                        "backType", "specific",
+                        "backNodeId", "applyNode",
+                        "backParallelPolicy", "current_branch_only"
+                )),
+                node("c1", "userTask", Map.of(
+                        "label", "分支C1",
+                        "approvalType", "3",
+                        "candidateUsers", "3",
+                        "actionButtons", "pass"
+                )),
+                node("pgJoin", "parallelGateway", Map.of("label", "并行汇合")),
+                node("afterJoin", "userTask", Map.of(
+                        "label", "汇合后终审",
+                        "approvalType", "3",
+                        "candidateUsers", "4",
+                        "actionButtons", "pass,back",
+                        "backType", "specific",
+                        "backNodeId", "b2"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        parallelData.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "pgFork", null),
+                edge("e2", "pgFork", "b1", null),
+                edge("e3", "b1", "b2", null),
+                edge("e4", "b2", "pgJoin", null),
+                edge("e5", "pgFork", "c1", null),
+                edge("e6", "c1", "pgJoin", null),
+                edge("e7", "pgJoin", "afterJoin", null),
+                edge("e8", "afterJoin", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(2)));
+
+        ProcessValidationResultVO parRes = validator.validate("p_par_chk", "并行强校验", "oa", null, parallelData, null).result();
+        assertFalse(parRes.isValid());
+        // 矛盾 B：首节点 applyNode 无上游前置，报 actionButtons
+        assertTrue(hasIssue(parRes.getErrors(), "NODE", "applyNode", "actionButtons"));
+        // 矛盾 B 细化：b1 仅因 current_branch_only 导致同分支无前置，报 backParallelPolicy
+        assertTrue(hasIssue(parRes.getErrors(), "NODE", "b1", "backParallelPolicy"));
+        // 矛盾 A：b2 在 current_branch_only 下跨并行分叉网关指定 applyNode，报 backNodeId
+        assertTrue(hasIssue(parRes.getErrors(), "NODE", "b2", "backNodeId"));
+        // 防死锁：afterJoin 跨并行汇合指定分支内节点 b2，报 backNodeId
+        assertTrue(hasIssue(parRes.getErrors(), "NODE", "afterJoin", "backNodeId"));
+
+        // 2. 带环图：Start -> A -> B -> C -> GW -> A，B 指定下游 C 为退回目标应报错
+        RawData cycleData = new RawData();
+        cycleData.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("nodeA", "userTask", Map.of("label", "节点A", "approvalType", "0", "actionButtons", "pass")),
+                node("nodeB", "userTask", Map.of(
+                        "label", "节点B", "approvalType", "3", "candidateUsers", "2",
+                        "actionButtons", "pass,back", "backType", "specific", "backNodeId", "nodeC"
+                )),
+                node("nodeC", "userTask", Map.of("label", "节点C", "approvalType", "3", "candidateUsers", "3", "actionButtons", "pass")),
+                node("gwLoop", "exclusiveGateway", Map.of("label", "循环判断")),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        cycleData.setEdges(List.of(
+                edge("c0", "start", "nodeA", null),
+                edge("c1", "nodeA", "nodeB", null),
+                edge("c2", "nodeB", "nodeC", null),
+                edge("c3", "nodeC", "gwLoop", null),
+                edge("c4", "gwLoop", "nodeA", Map.of("isDefault", false, "conditionType", "NATIVE", "nativeExpression", "${retry == true}")),
+                edge("c5", "gwLoop", "end", Map.of("isDefault", true))
+        ));
+        ProcessValidationResultVO cycRes = validator.validate("p_cyc_chk", "带环强校验", "oa", null, cycleData, null).result();
+        assertFalse(cycRes.isValid());
+        assertTrue(hasIssue(cycRes.getErrors(), "NODE", "nodeB", "backNodeId"));
+    }
+
     private boolean hasIssue(List<ProcessValidationIssueVO> issues, String scope, String targetId, String field) {
         return issues.stream().anyMatch(i ->
                 scope.equals(i.getScope())

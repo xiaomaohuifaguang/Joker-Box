@@ -11,7 +11,7 @@
   - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`，仅对出线 `>= 2` 的分叉排他/包容网关生成条件）、`BpmnValidator`（全量收集拓扑/双向 BFS 连通性与 Flowable 原生 `ProcessValidator` 校验）、`ProcessDefinitionValidator`（`POST /processDefinition/validate` 与 `deploy` 同源全量强校验，覆盖拓扑、UserTask、ServiceTask、表单与字段权限、网关条件）、`BpmnModelGetter`
   - `engine/approval/`：`ApprovalContext`、`ApprovalUserTaskParseHandler`（10 种审批类型转译）、`CandidateResolver`（按用户/角色/机构展开候选人并收口 `CHOOSE*` 选人校验）
   - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 支持 `fieldId` 与复合字段子维度 `fieldId.subKey` 取值 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`；绑定全局表单时对 `FORM_FIELD` 节点经由 `DynamicFormService` 委托字段处理器执行校验与比较，支持 `UNDER_ORG` / `NOT_UNDER_ORG` / `CONTAINS_ALL`）
-  - `engine/back/`：`BackEngine`（支持 `PREV`/`SPECIFIC`/`CHOOSE`、多实例与并行分支收敛退回、`AUTO`/`LAST_HANDLER`/`REASSIGN` 策略且保护 `CLAIM`/`RANDOM` 语义）
+  - `engine/back/`：`BackEngine`、`BackReturnStackManager`、`BackGatewayGuardSupport`（支持 `prev`/`specific`/`choose`、不可逆节点截断与白名单、`normal`/`direct_return`/`choose_on_back` 栈式直返与网关防绕过降级、会签 `re_approve_all`/`skip_approved` 重审粒度、并行 `collapse_all`/`current_branch_only`/`forbid_in_parallel` 退回粒度及 `auto`/`last_handler`/`reassign` 办理人策略）
   - `engine/guard/`：`ProcessGuard`（凭 `taskId` 反查并绑定活跃实例，杜绝跨实例越权）
   - `engine/recorder/`：`HandleInfoRecorder`（单一写入入口 + Jackson `extra` 序列化）
   - `engine/hook/`：`ProcessLifecycleHook`（恒定 3 方法：`supports()` / `before()` / `after()`）、`ProcessHookDispatcher`（按 `@Order` 与 `supports()` 精准分发）、`ProcessHookContext` 及示例 `LoggingProcessLifecycleHook`

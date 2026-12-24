@@ -95,6 +95,12 @@ public final class ProcessConstants {
     public static final String VAR_CACHE_ASSIGNEES_PREFIX = "cachedAssignees_";
     /** 流程变量前缀：节点审批轮次 */
     public static final String VAR_ROUND_PREFIX = "ROUND_";
+    /** 流程变量键：退回重提直返栈（JSON 字符串） */
+    public static final String VAR_BACK_RETURN_STACK = "backReturnStack";
+    /** 流程变量前缀：会签退回已通过免重审人数（供 passRate 整轮折算） */
+    public static final String VAR_MI_PRE_APPROVED_PREFIX = "miPreApproved_";
+    /** 流程变量前缀：会签退回 skip_approved 一次性待重审人员覆写集合 */
+    public static final String VAR_MI_OVERRIDE_ASSIGNEES_PREFIX = "miOverrideAssignees_";
 
     /** ServiceTask 画布属性键：委托表达式 */
     public static final String SERVICE_TASK_DELEGATE_EXPRESSION = "delegateExpression";

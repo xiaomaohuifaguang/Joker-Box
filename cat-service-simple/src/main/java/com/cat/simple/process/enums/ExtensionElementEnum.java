@@ -21,7 +21,13 @@ public enum ExtensionElementEnum {
     ACTION_BUTTONS("actionButtons", "处理按钮"),
     BACK_TYPE("backType", "驳回方式"),
     BACK_NODE_ID("backNodeId", "驳回节点"),
-    BACK_ASSIGNEE_POLICY("backAssigneePolicy", "回退后任务分配策略");
+    BACK_ASSIGNEE_POLICY("backAssigneePolicy", "回退后任务分配策略"),
+    BACK_RETURN_STRATEGY("backReturnStrategy", "重提后流转策略"),
+    BACK_GATEWAY_GUARD("backGatewayGuard", "直返网关防绕过开关"),
+    BACK_TARGET_ALLOWED("backTargetAllowed", "是否允许作为退回目标"),
+    BACK_CANDIDATE_NODE_IDS("backCandidateNodeIds", "自选驳回目标白名单"),
+    BACK_MULTI_INSTANCE_POLICY("backMultiInstancePolicy", "会签退回重审粒度"),
+    BACK_PARALLEL_POLICY("backParallelPolicy", "并行分支退回粒度");
 
     private final String code;
     private final String description;

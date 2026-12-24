@@ -263,15 +263,17 @@ class ProcessActionDispatcherAndHandlersTest {
         verify(recorder).recordTaskHandle(inst, task, 1, "10", HandleTypeEnum.REJECT, "预算超标", null);
 
         // back（返回 extra 自动交由基类落库）
-        when(backEngine.back(task, "u1")).thenReturn(new BackResult("u1", "初审"));
         ProcessTaskBackDTO backDTO = new ProcessTaskBackDTO();
         backDTO.setTaskId("t-1");
         backDTO.setTargetNodeId("u1");
         backDTO.setRemark("请补充附件");
+        when(backEngine.back(task, backDTO, inst, "10"))
+                .thenReturn(new BackResult("u1", "初审", "normal", "collapse_all"));
         dispatcher.dispatch(backDTO, "10");
         verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"),
                 eq(HandleTypeEnum.BACK), eq("请补充附件"),
-                eq(Map.of("targetNodeId", "u1", "targetNodeName", "初审")));
+                eq(Map.of("targetNodeId", "u1", "targetNodeName", "初审",
+                        "returnStrategy", "normal", "backParallelPolicy", "collapse_all")));
 
         // autoPass
         when(guard.resolveSystemTaskContext("t-1")).thenReturn(ctx);

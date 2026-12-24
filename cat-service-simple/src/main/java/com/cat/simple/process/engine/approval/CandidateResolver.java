@@ -94,7 +94,15 @@ public class CandidateResolver {
             log.warn("节点 {} 缺少 approvalType 配置，返回空候选人集合", execution.getCurrentActivityId());
             return List.of();
         }
-        String cacheKey = ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + execution.getCurrentActivityId();
+        String activityId = execution.getCurrentActivityId();
+        String overrideKey = ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + activityId;
+        Object override = execution.getVariable(overrideKey);
+        if (override instanceof List<?> overrideList && !overrideList.isEmpty()) {
+            execution.removeVariable(overrideKey);
+            return overrideList.stream().map(String::valueOf).toList();
+        }
+
+        String cacheKey = ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + activityId;
         Object cached = execution.getVariable(cacheKey);
         if (cached instanceof List<?> list && !list.isEmpty()) {
             return list.stream().map(String::valueOf).toList();
@@ -119,6 +127,56 @@ public class CandidateResolver {
         }
         execution.setVariable(cacheKey, result);
         return result;
+    }
+
+    /**
+     * 会签完成条件表达式入口：支持 {@code skip_approved} 场景按整轮总人数折算通过率
+     * <p>
+     * 判定公式：{@code (nrOfCompletedInstances + preApproved) >= (nrOfInstances + preApproved) * passRate}
+     * </p>
+     */
+    public boolean isCountersignCompleted(DelegateExecution execution, double passRate) {
+        if (execution == null) {
+            return false;
+        }
+        int completed = toInt(execution.getVariable("nrOfCompletedInstances"));
+        int total = toInt(execution.getVariable("nrOfInstances"));
+        String preKey = ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + execution.getCurrentActivityId();
+        int preApproved = Math.max(0, toInt(execution.getVariable(preKey)));
+        boolean done = isPassRateMet(completed, total, preApproved, BigDecimal.valueOf(passRate));
+        if (done && preApproved > 0) {
+            execution.removeVariable(preKey);
+        }
+        return done;
+    }
+
+    /**
+     * 纯算法判定会签是否满足通过率（供 Flowable 完成条件与 {@code PassTaskHandler} 直返预判同源复用）
+     */
+    public static boolean isPassRateMet(int completed, int total, int preApproved, BigDecimal passRate) {
+        int safePre = Math.max(0, preApproved);
+        int effectiveTotal = Math.max(0, total) + safePre;
+        if (effectiveTotal <= 0) {
+            return true;
+        }
+        int effectiveCompleted = Math.max(0, completed) + safePre;
+        BigDecimal rate = passRate == null ? BigDecimal.ONE : passRate;
+        BigDecimal threshold = BigDecimal.valueOf(effectiveTotal).multiply(rate);
+        return BigDecimal.valueOf(effectiveCompleted).compareTo(threshold) >= 0;
+    }
+
+    public static int toInt(Object val) {
+        if (val instanceof Number n) {
+            return n.intValue();
+        }
+        if (val instanceof String s && !s.isBlank()) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
     }
 
     /**

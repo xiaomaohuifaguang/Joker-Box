@@ -6,6 +6,8 @@ import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
+import com.cat.simple.process.engine.back.BackGatewayGuardSupport;
+import com.cat.simple.process.engine.back.BackReturnStackManager;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
@@ -46,6 +48,8 @@ class BackEngineAndGuardTest {
     @Mock private ObjectProvider<HistoryService> historyServiceProvider;
     @Mock private ObjectProvider<RuntimeService> runtimeServiceProvider;
     @Mock private ObjectProvider<TaskService> taskServiceProvider;
+    @Mock private BackReturnStackManager stackManager;
+    @Mock private BackGatewayGuardSupport gatewayGuardSupport;
     @Mock private ProcessInstanceMapper processInstanceMapper;
     @Mock private ProcessDefinitionMapper processDefinitionMapper;
     @Mock private ProcessHandleInfoMapper handleInfoMapper;
@@ -55,7 +59,8 @@ class BackEngineAndGuardTest {
     @DisplayName("BackEngine：节点未开启驳回时优先报“未开启驳回”（修复旧版校验顺序倒置）")
     void backThrowsAllowBackFirst() {
         BackEngine engine = new BackEngine(flowableFacade, bpmnModelGetter, candidateResolver,
-                historyServiceProvider, runtimeServiceProvider, taskServiceProvider);
+                historyServiceProvider, runtimeServiceProvider, taskServiceProvider,
+                stackManager, gatewayGuardSupport, handleInfoMapper);
         Task task = mock(Task.class);
         ApprovalContext ctx = new ApprovalContext(ApprovalTypeEnum.RANDOM, null,
                 java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(),

@@ -26,6 +26,21 @@ public class BackConfigVO {
     @Schema(description = "回退后分配策略：auto / last_handler / reassign")
     private String backAssigneePolicy;
 
+    @Schema(description = "重提后流转策略：normal / direct_return / choose_on_back")
+    private String backReturnStrategy;
+
+    @Schema(description = "是否开启直返网关防绕过")
+    private boolean backGatewayGuard;
+
+    @Schema(description = "并行分支退回粒度：collapse_all / current_branch_only / forbid_in_parallel")
+    private String backParallelPolicy;
+
+    @Schema(description = "当前无法执行驳回时的受阻原因（非空时前端置灰按钮并展示提示）")
+    private String backBlockedReason;
+
+    @Schema(description = "预计退回目标节点（prev / specific 且未受阻时返回，供确认弹窗提示）")
+    private BackTargetNodeVO resolvedBackTarget;
+
     @Schema(description = "可驳回的目标节点列表")
     private List<BackTargetNodeVO> availableBackTargets;
 

@@ -2,6 +2,7 @@ package com.cat.simple.process.engine.bpmn;
 
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.enums.BackAssigneePolicyEnum;
 import com.cat.simple.process.mapper.handler.ProcessJsonCodec;
 import com.cat.simple.process.model.designer.DesignerEdge;
@@ -34,12 +35,15 @@ import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static com.cat.simple.process.enums.ExtensionElementEnum.*;
 
@@ -330,6 +334,12 @@ public class BpmnModelBuilder {
             backAssigneePolicy = BackAssigneePolicyEnum.AUTO.getCode();
         }
         addExtensionIfPresent(userTask, BACK_ASSIGNEE_POLICY.getCode(), backAssigneePolicy, BACK_ASSIGNEE_POLICY.getDescription());
+        addExtensionIfPresent(userTask, BACK_RETURN_STRATEGY.getCode(), asString(data.get(BACK_RETURN_STRATEGY.getCode())), BACK_RETURN_STRATEGY.getDescription());
+        addExtensionIfPresent(userTask, BACK_GATEWAY_GUARD.getCode(), asFlexibleBooleanString(data.get(BACK_GATEWAY_GUARD.getCode())), BACK_GATEWAY_GUARD.getDescription());
+        addExtensionIfPresent(userTask, BACK_TARGET_ALLOWED.getCode(), asFlexibleBooleanString(data.get(BACK_TARGET_ALLOWED.getCode())), BACK_TARGET_ALLOWED.getDescription());
+        addExtensionIfPresent(userTask, BACK_CANDIDATE_NODE_IDS.getCode(), asCsvString(data.get(BACK_CANDIDATE_NODE_IDS.getCode())), BACK_CANDIDATE_NODE_IDS.getDescription());
+        addExtensionIfPresent(userTask, BACK_MULTI_INSTANCE_POLICY.getCode(), asString(data.get(BACK_MULTI_INSTANCE_POLICY.getCode())), BACK_MULTI_INSTANCE_POLICY.getDescription());
+        addExtensionIfPresent(userTask, BACK_PARALLEL_POLICY.getCode(), asString(data.get(BACK_PARALLEL_POLICY.getCode())), BACK_PARALLEL_POLICY.getDescription());
     }
 
     private void setServiceTaskExtensionElements(ServiceTask serviceTask, Map<String, Object> data) {
@@ -371,6 +381,30 @@ public class BpmnModelBuilder {
             return Boolean.parseBoolean(s.trim());
         }
         return null;
+    }
+
+    private String asFlexibleBooleanString(Object value) {
+        Boolean parsed = ApprovalContext.parseFlexibleBoolean(value);
+        if (parsed != null) {
+            return parsed.toString();
+        }
+        String text = asString(value);
+        return StringUtils.hasText(text) && !"null".equalsIgnoreCase(text.trim()) ? text.trim() : null;
+    }
+
+    private String asCsvString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Collection<?> collection) {
+            return collection.stream()
+                    .filter(Objects::nonNull)
+                    .map(String::valueOf)
+                    .map(String::trim)
+                    .filter(StringUtils::hasText)
+                    .collect(Collectors.joining(","));
+        }
+        return asString(value);
     }
 
 }

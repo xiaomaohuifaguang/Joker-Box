@@ -17,4 +17,7 @@ public class ProcessTaskBackDTO extends ProcessTaskActionDTO {
     @Schema(description = "目标回退节点 ID（仅节点配置为 choose 自选模式时必填）")
     private String targetNodeId;
 
+    @Schema(description = "重提后流转策略：normal / direct_return（仅节点配置为 choose_on_back 动态选择模式时必填）")
+    private String returnStrategy;
+
 }

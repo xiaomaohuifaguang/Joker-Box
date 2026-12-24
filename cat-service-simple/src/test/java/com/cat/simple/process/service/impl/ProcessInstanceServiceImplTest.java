@@ -4,15 +4,19 @@ import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
+import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
+import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessHandleInfoDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.model.entity.ProcessInstanceRow;
+import com.cat.simple.process.model.vo.NextUserTaskInfoVO;
+import com.cat.simple.process.model.vo.PendingDirectReturnVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessTrackVO;
@@ -48,6 +52,7 @@ class ProcessInstanceServiceImplTest {
     @Mock private ProcessDefinitionMapper processDefinitionMapper;
     @Mock private ProcessHandleInfoMapper processHandleInfoMapper;
     @Mock private FlowableFacade flowableFacade;
+    @Mock private BackEngine backEngine;
     @Mock private ProcessFormService processFormService;
     @Mock private ProcessUserNameHelper userNameHelper;
     @Mock private ObjectProvider<TaskService> taskServiceProvider;
@@ -58,7 +63,7 @@ class ProcessInstanceServiceImplTest {
     void setUp() {
         service = new ProcessInstanceServiceImpl(
                 actionDispatcher, guard, processInstanceMapper, processDefinitionMapper,
-                processHandleInfoMapper, flowableFacade, processFormService,
+                processHandleInfoMapper, flowableFacade, backEngine, processFormService,
                 userNameHelper, taskServiceProvider);
         loginAs(10, false);
     }
@@ -180,6 +185,64 @@ class ProcessInstanceServiceImplTest {
         assertEquals("deptApprove", vo.getProcessTrack().getCurrentNodeId());
         assertEquals(2, vo.getProcessTrack().getProcessHandleInfoList().size());
         assertEquals("to_do", vo.getProcessTrack().getProcessHandleInfoList().get(1).getHandleType());
+    }
+
+    @Test
+    @DisplayName("info：命中直返栈且关闭网关防绕过时隐藏 nextUserTaskInfos；开启网关防绕过时照常透出")
+    void infoHandlesPendingDirectReturnAndNextUserTaskInfos() {
+        ProcessInstanceRow row = new ProcessInstanceRow()
+                .setId(53)
+                .setProcessDefinitionId(1)
+                .setProcessDefinitionVersion("1")
+                .setProcessInstanceId("fi-53")
+                .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus())
+                .setCreateBy("10");
+        when(processInstanceMapper.selectInstanceById(53)).thenReturn(row);
+        when(processDefinitionMapper.selectById(1))
+                .thenReturn(new ProcessDefinitionDO().setId(1).setProcessKey("proc_1"));
+
+        Task task = mock(Task.class);
+        when(task.getId()).thenReturn("task-53");
+        when(task.getName()).thenReturn("申请人修改");
+        when(task.getProcessInstanceId()).thenReturn("fi-53");
+        when(task.getTaskDefinitionKey()).thenReturn("applyNode");
+        when(task.getAssignee()).thenReturn("10");
+
+        TaskService taskService = mock(TaskService.class);
+        TaskQuery queryById = mock(TaskQuery.class);
+        TaskQuery queryCandidate = mock(TaskQuery.class);
+        TaskQuery queryActiveList = mock(TaskQuery.class);
+        when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
+        when(taskService.createTaskQuery()).thenReturn(queryById, queryCandidate, queryActiveList,
+                queryById, queryCandidate, queryActiveList);
+        when(queryById.taskId("task-53")).thenReturn(queryById);
+        when(queryById.singleResult()).thenReturn(task);
+        when(queryCandidate.taskId("task-53")).thenReturn(queryCandidate);
+        when(queryCandidate.taskCandidateUser("10")).thenReturn(queryCandidate);
+        when(queryCandidate.singleResult()).thenReturn(null);
+        when(queryActiveList.processInstanceId("fi-53")).thenReturn(queryActiveList);
+        when(queryActiveList.list()).thenReturn(List.of(task));
+        when(guard.resolveTaskRound(task)).thenReturn(2);
+        when(flowableFacade.getProcessTrack("fi-53")).thenReturn(new ProcessTrackVO());
+        when(processHandleInfoMapper.selectByProcessInstanceId(53)).thenReturn(List.of());
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三"));
+
+        // 1. gatewayGuardEnabled = false → 隐藏 nextUserTaskInfos
+        when(backEngine.getPendingDirectReturn(task))
+                .thenReturn(new PendingDirectReturnVO("cfo", "CFO终审", false));
+        ProcessInstanceDetailVO noGuardVo = service.info(53, "task-53");
+        assertNotNull(noGuardVo.getPendingDirectReturn());
+        assertEquals("cfo", noGuardVo.getPendingDirectReturn().getReturnToNodeId());
+        assertTrue(noGuardVo.getNextUserTaskInfos().isEmpty());
+
+        // 2. gatewayGuardEnabled = true → 照常透出 nextUserTaskInfos
+        when(backEngine.getPendingDirectReturn(task))
+                .thenReturn(new PendingDirectReturnVO("cfo", "CFO终审", true));
+        when(flowableFacade.findNextUserTaskInfos("proc_1", "1", "applyNode"))
+                .thenReturn(List.of(new NextUserTaskInfoVO(7, "mgr", "经理审批")));
+        ProcessInstanceDetailVO guardVo = service.info(53, "task-53");
+        assertEquals(1, guardVo.getNextUserTaskInfos().size());
+        assertEquals("mgr", guardVo.getNextUserTaskInfos().get(0).getNodeId());
     }
 
     private void loginAs(int userId, boolean admin) {

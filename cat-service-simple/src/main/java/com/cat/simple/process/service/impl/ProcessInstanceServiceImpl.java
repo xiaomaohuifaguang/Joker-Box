@@ -10,8 +10,8 @@ import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
-import com.cat.simple.process.enums.BackTypeEnum;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
@@ -31,6 +31,7 @@ import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.model.entity.ProcessInstanceRow;
 import com.cat.simple.process.model.vo.BackConfigVO;
 import com.cat.simple.process.model.vo.BackTargetNodeVO;
+import com.cat.simple.process.model.vo.PendingDirectReturnVO;
 import com.cat.simple.process.model.vo.ProcessHandleInfoVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
@@ -67,6 +68,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     private final ProcessDefinitionMapper processDefinitionMapper;
     private final ProcessHandleInfoMapper processHandleInfoMapper;
     private final FlowableFacade flowableFacade;
+    private final BackEngine backEngine;
     private final ProcessFormService processFormService;
     private final ProcessUserNameHelper userNameHelper;
     private final ObjectProvider<TaskService> taskServiceProvider;
@@ -196,12 +198,12 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
 
     @Override
     public List<BackTargetNodeVO> getAvailableBackTargets(String taskId) {
-        return flowableFacade.getAvailableBackTargets(taskId);
+        return backEngine.getAvailableBackTargets(taskId);
     }
 
     @Override
     public BackConfigVO getBackConfig(String taskId) {
-        return flowableFacade.getBackConfig(taskId);
+        return backEngine.buildBackConfig(taskId);
     }
 
     /* ========== 私有辅助方法 ========== */
@@ -261,17 +263,18 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
             if (approvalCtx != null) {
                 vo.setButtonActions(approvalCtx.actionButtons());
                 if (approvalCtx.actionButtons().contains(HandleTypeEnum.BACK.getCode())) {
-                    BackConfigVO backConfig = flowableFacade.toBackConfig(approvalCtx);
-                    if (backConfig.isAllowBack() && BackTypeEnum.CHOOSE.getCode().equals(backConfig.getBackType())) {
-                        backConfig.setAvailableBackTargets(flowableFacade.getAvailableBackTargets(taskId));
-                    }
-                    vo.setBackConfig(backConfig);
+                    vo.setBackConfig(backEngine.buildBackConfig(task));
                 }
             }
+            vo.setPendingDirectReturn(backEngine.getPendingDirectReturn(task));
         }
 
         vo.setTaskForm(processFormService.renderTaskForm(row.getId(), task.getTaskDefinitionKey()));
-        if (definition != null) {
+        PendingDirectReturnVO pendingDirectReturn = vo.getPendingDirectReturn();
+        if (pendingDirectReturn != null && !pendingDirectReturn.isGatewayGuardEnabled()) {
+            // 未开启网关防绕过时提交必然直返，无需展示原下一跳选人框
+            vo.setNextUserTaskInfos(List.of());
+        } else if (definition != null) {
             vo.setNextUserTaskInfos(flowableFacade.findNextUserTaskInfos(
                     definition.getProcessKey(), row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
         }

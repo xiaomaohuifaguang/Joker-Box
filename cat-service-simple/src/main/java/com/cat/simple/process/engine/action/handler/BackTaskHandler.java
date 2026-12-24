@@ -42,10 +42,16 @@ public class BackTaskHandler extends AbstractTaskActionHandler<ProcessTaskBackDT
 
     @Override
     protected Map<String, Object> doExecute(TaskExecutionContext ctx, ProcessTaskBackDTO request, String operatorUserId) {
-        BackResult result = backEngine.back(ctx.task(), request.getTargetNodeId());
+        BackResult result = backEngine.back(ctx.task(), request, ctx.instance(), operatorUserId);
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("targetNodeId", result.targetNodeId());
         extra.put("targetNodeName", result.targetNodeName() == null ? "" : result.targetNodeName());
+        if (result.returnStrategy() != null) {
+            extra.put("returnStrategy", result.returnStrategy());
+        }
+        if (result.backParallelPolicy() != null) {
+            extra.put("backParallelPolicy", result.backParallelPolicy());
+        }
         return extra;
     }
 

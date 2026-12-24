@@ -9,10 +9,11 @@ import com.cat.simple.process.engine.bpmn.BpmnModelBuilder;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.bpmn.BpmnValidator;
 import com.cat.simple.process.enums.BackAssigneePolicyEnum;
+import com.cat.simple.process.enums.BackReturnStrategyEnum;
+import com.cat.simple.process.enums.ParallelBackPolicyEnum;
 import com.cat.simple.process.model.designer.RawData;
 import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
 import com.cat.simple.process.model.vo.BackConfigVO;
-import com.cat.simple.process.model.vo.BackTargetNodeVO;
 import com.cat.simple.process.model.vo.NextUserTaskInfoVO;
 import com.cat.simple.process.model.vo.ProcessTrackVO;
 import lombok.RequiredArgsConstructor;
@@ -34,10 +35,8 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -99,15 +98,14 @@ public class FlowableFacade {
         return ApprovalContext.from(userTask);
     }
 
-    public BackConfigVO getBackConfig(String taskId) {
-        return toBackConfig(getApprovalContext(taskId));
-    }
-
     public BackConfigVO toBackConfig(ApprovalContext context) {
         BackConfigVO config = new BackConfigVO();
         if (context == null) {
             return config.setAllowBack(false)
-                    .setBackAssigneePolicy(BackAssigneePolicyEnum.AUTO.getCode());
+                    .setBackAssigneePolicy(BackAssigneePolicyEnum.AUTO.getCode())
+                    .setBackReturnStrategy(BackReturnStrategyEnum.NORMAL.getCode())
+                    .setBackGatewayGuard(false)
+                    .setBackParallelPolicy(ParallelBackPolicyEnum.COLLAPSE_ALL.getCode());
         }
         String backType = context.backType();
         String policy = StringUtils.hasText(context.backAssigneePolicy())
@@ -116,33 +114,10 @@ public class FlowableFacade {
         return config.setAllowBack(StringUtils.hasText(backType))
                 .setBackType(backType)
                 .setBackNodeId(context.backNodeId())
-                .setBackAssigneePolicy(policy);
-    }
-
-    /**
-     * 获取当前任务可回退的历史用户任务节点列表（按最近结束时间倒序去重，排除当前节点自身）
-     */
-    public List<BackTargetNodeVO> getAvailableBackTargets(String taskId) {
-        Task task = requireTaskService().createTaskQuery().taskId(taskId).singleResult();
-        if (task == null) {
-            throw new BaseBusinessException("任务不存在: " + taskId);
-        }
-        List<HistoricActivityInstance> history = requireHistoryService()
-                .createHistoricActivityInstanceQuery()
-                .processInstanceId(task.getProcessInstanceId())
-                .activityType("userTask")
-                .orderByHistoricActivityInstanceEndTime().desc()
-                .list();
-
-        Map<String, BackTargetNodeVO> targets = new LinkedHashMap<>();
-        for (HistoricActivityInstance item : history) {
-            String nodeId = item.getActivityId();
-            if (!StringUtils.hasText(nodeId) || nodeId.equals(task.getTaskDefinitionKey())) {
-                continue;
-            }
-            targets.putIfAbsent(nodeId, new BackTargetNodeVO(nodeId, item.getActivityName()));
-        }
-        return new ArrayList<>(targets.values());
+                .setBackAssigneePolicy(policy)
+                .setBackReturnStrategy(context.resolvedBackReturnStrategy().getCode())
+                .setBackGatewayGuard(context.isBackGatewayGuardEnabled())
+                .setBackParallelPolicy(context.resolvedBackParallelPolicy().getCode());
     }
 
     public StartEvent getStartEvent(String processKey, String version) {

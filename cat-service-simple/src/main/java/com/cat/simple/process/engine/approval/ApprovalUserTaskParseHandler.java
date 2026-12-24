@@ -84,7 +84,7 @@ public class ApprovalUserTaskParseHandler implements BpmnParseHandler {
 
     private String completionByPassRate(BigDecimal passRate) {
         BigDecimal rate = passRate == null ? BigDecimal.ONE : passRate;
-        return "${nrOfCompletedInstances >= nrOfInstances * " + rate.toPlainString() + "}";
+        return "${candidateResolver.isCountersignCompleted(execution, " + rate.toPlainString() + ")}";
     }
 
 }

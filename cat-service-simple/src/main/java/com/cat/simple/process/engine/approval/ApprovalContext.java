@@ -1,6 +1,9 @@
 package com.cat.simple.process.engine.approval;
 
 import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.BackReturnStrategyEnum;
+import com.cat.simple.process.enums.MultiInstanceBackPolicyEnum;
+import com.cat.simple.process.enums.ParallelBackPolicyEnum;
 import org.flowable.bpmn.model.ExtensionElement;
 import org.flowable.bpmn.model.UserTask;
 
@@ -26,8 +29,34 @@ public record ApprovalContext(
         List<String> actionButtons,
         String backType,
         String backNodeId,
-        String backAssigneePolicy
+        String backAssigneePolicy,
+        String backReturnStrategy,
+        Boolean backGatewayGuard,
+        Boolean backTargetAllowed,
+        List<String> backCandidateNodeIds,
+        String backMultiInstancePolicy,
+        String backParallelPolicy
 ) {
+
+    /**
+     * 兼容历史 12 参构造器（新扩展字段使用默认行为）
+     */
+    public ApprovalContext(ApprovalTypeEnum type,
+                           String autoApproveIfSelf,
+                           List<String> candidateUsers,
+                           List<String> candidateRoles,
+                           List<String> candidateGroups,
+                           List<String> candidateDepts,
+                           BigDecimal passRate,
+                           BigDecimal randomCount,
+                           List<String> actionButtons,
+                           String backType,
+                           String backNodeId,
+                           String backAssigneePolicy) {
+        this(type, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
+                passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
+                null, null, null, List.of(), null, null);
+    }
 
     /**
      * 从 {@link UserTask} 的扩展元素中解析审批上下文；非审批节点返回 {@code null}
@@ -56,7 +85,13 @@ public record ApprovalContext(
                 splitCsv(readText(map, ACTION_BUTTONS.getCode())),
                 readText(map, BACK_TYPE.getCode()),
                 readText(map, BACK_NODE_ID.getCode()),
-                readText(map, BACK_ASSIGNEE_POLICY.getCode())
+                readText(map, BACK_ASSIGNEE_POLICY.getCode()),
+                readText(map, BACK_RETURN_STRATEGY.getCode()),
+                parseFlexibleBoolean(readText(map, BACK_GATEWAY_GUARD.getCode())),
+                parseFlexibleBoolean(readText(map, BACK_TARGET_ALLOWED.getCode())),
+                splitCsv(readText(map, BACK_CANDIDATE_NODE_IDS.getCode())),
+                readText(map, BACK_MULTI_INSTANCE_POLICY.getCode()),
+                readText(map, BACK_PARALLEL_POLICY.getCode())
         );
     }
 
@@ -64,7 +99,49 @@ public record ApprovalContext(
      * 是否开启申请人自审自动通过
      */
     public boolean isAutoApproveIfSelfEnabled() {
-        return "1".equals(autoApproveIfSelf);
+        return "1".equals(autoApproveIfSelf) || "true".equalsIgnoreCase(autoApproveIfSelf);
+    }
+
+    /**
+     * 是否允许作为被退回目标（默认 {@code true}；{@code false} 表示不可逆节点）
+     */
+    public boolean isBackTargetAllowed() {
+        return !Boolean.FALSE.equals(backTargetAllowed);
+    }
+
+    /**
+     * 解析重提后流转策略（缺省为 {@link BackReturnStrategyEnum#NORMAL}）
+     */
+    public BackReturnStrategyEnum resolvedBackReturnStrategy() {
+        BackReturnStrategyEnum parsed = BackReturnStrategyEnum.of(backReturnStrategy);
+        return parsed == null ? BackReturnStrategyEnum.NORMAL : parsed;
+    }
+
+    /**
+     * 是否开启直返网关防绕过（仅直返/动态选择模式下生效，默认 {@code true}）
+     */
+    public boolean isBackGatewayGuardEnabled() {
+        BackReturnStrategyEnum strategy = resolvedBackReturnStrategy();
+        if (strategy == BackReturnStrategyEnum.NORMAL) {
+            return false;
+        }
+        return !Boolean.FALSE.equals(backGatewayGuard);
+    }
+
+    /**
+     * 解析会签退回重审粒度（缺省为 {@link MultiInstanceBackPolicyEnum#RE_APPROVE_ALL}）
+     */
+    public MultiInstanceBackPolicyEnum resolvedBackMultiInstancePolicy() {
+        MultiInstanceBackPolicyEnum parsed = MultiInstanceBackPolicyEnum.of(backMultiInstancePolicy);
+        return parsed == null ? MultiInstanceBackPolicyEnum.RE_APPROVE_ALL : parsed;
+    }
+
+    /**
+     * 解析并行分支退回粒度（缺省为 {@link ParallelBackPolicyEnum#COLLAPSE_ALL}）
+     */
+    public ParallelBackPolicyEnum resolvedBackParallelPolicy() {
+        ParallelBackPolicyEnum parsed = ParallelBackPolicyEnum.of(backParallelPolicy);
+        return parsed == null ? ParallelBackPolicyEnum.COLLAPSE_ALL : parsed;
     }
 
     private static String readText(Map<String, List<ExtensionElement>> map, String name) {
@@ -94,6 +171,29 @@ public record ApprovalContext(
         } catch (NumberFormatException e) {
             return defaultValue;
         }
+    }
+
+    /**
+     * 兼容 {@code true/false} 与 {@code 1/0} 的布尔解析；空值返回 {@code null}
+     */
+    public static Boolean parseFlexibleBoolean(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+            return null;
+        }
+        if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+            return Boolean.FALSE;
+        }
+        return null;
     }
 
 }
