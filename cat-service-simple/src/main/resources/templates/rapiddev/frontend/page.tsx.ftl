@@ -34,22 +34,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConsolePageHeader } from "@/components/console/ConsolePageHeader";
+import { ConsoleTableCard } from "@/components/console/ConsoleTableCard";
+import { ObsidianConfirmDialog } from "@/components/console/ObsidianConfirmDialog";
 import { DataPagination } from "@/components/DataPagination";
 import { TableEmptyRow } from "@/components/TableEmptyRow";
 import type { ${entityName} } from "@/types";
 import { ${entityName}FormDialog } from "./_components/${entityName}FormDialog";
 
-// ${tableComment}管理：扁平列表 + 搜索 + 分页 + 新增/编辑（${entityName}FormDialog）+ 删除（AlertDialog）。
+// ${tableComment}管理：扁平列表 + 搜索 + 分页 + 新增/编辑（${entityName}FormDialog）+ 删除（ObsidianConfirmDialog）。
 // 路由权限由 app/console/layout.tsx 的 RequireAdmin 统一守卫（需在「菜单管理」注册 /console/${kebabName}）。
 export default function ${entityName}ManagerPage() {
   const [searchInput, setSearchInput] = useState("");
@@ -118,38 +111,53 @@ export default function ${entityName}ManagerPage() {
 
   return (
     <div className="flex h-full flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-page-title font-semibold">${tableComment}</h1>
-        <Button onClick={openAdd} size="sm" className="ml-auto">
-          <Plus className="h-4 w-4" />
-          新增${tableComment}
-        </Button>
-      </div>
+      <ConsolePageHeader
+        defaultTitle="${tableComment}"
+        subtitle={`共 ${r"${total.toLocaleString()}"} 条记录`}
+        actions={
+          <Button onClick={openAdd} size="sm" className="h-8">
+            <Plus className="size-3.5" />
+            新增${tableComment}
+          </Button>
+        }
+      />
 
-      {/* 筛选 */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative">
-          <Search className="absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="<#if (searchableFields?size > 0)>搜索<#list searchableFields as sf>${sf.comment}<#sep> / </#list><#else>搜索关键字</#if>"
-            className="h-9 w-56 pl-8"
+      <ConsoleTableCard
+        toolbar={
+          <>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="<#if (searchableFields?size > 0)>搜索<#list searchableFields as sf>${sf.comment}<#sep> / </#list><#else>搜索关键字</#if>"
+                className="h-8 w-60 bg-background/60 pl-8 text-xs focus-visible:bg-surface"
+              />
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={reset}
+              className="h-8 text-xs text-muted-foreground"
+            >
+              <RotateCcw className="size-3.5" />
+              重置
+            </Button>
+          </>
+        }
+        footer={
+          <DataPagination
+            current={current}
+            size={size}
+            total={total}
+            onCurrentChange={setCurrent}
+            onSizeChange={(s) => {
+              setSize(s);
+              setCurrent(1);
+            }}
           />
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={reset}
-          className="text-muted-foreground"
-        >
-          <RotateCcw className="h-4 w-4" />
-          重置
-        </Button>
-      </div>
-
-      {/* 表格 */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border">
+        }
+      >
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -259,19 +267,7 @@ export default function ${entityName}ManagerPage() {
             )}
           </TableBody>
         </Table>
-      </div>
-
-      {/* 分页 */}
-      <DataPagination
-        current={current}
-        size={size}
-        total={total}
-        onCurrentChange={setCurrent}
-        onSizeChange={(s) => {
-          setSize(s);
-          setCurrent(1);
-        }}
-      />
+      </ConsoleTableCard>
 
       <${entityName}FormDialog
         open={formOpen}
@@ -280,33 +276,17 @@ export default function ${entityName}ManagerPage() {
         onSuccess={handleMutated}
       />
 
-      <AlertDialog
+      <ObsidianConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => {
-          if (!o && !deletingBusy) setDeleting(null);
+          if (!o) setDeleting(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              确认删除「{deleting?.${displayTitleField.fieldName}}」？
-            </AlertDialogTitle>
-            <AlertDialogDescription>此操作不可撤销。</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deletingBusy}>取消</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deletingBusy}
-              onClick={(e) => {
-                e.preventDefault();
-                void confirmDelete();
-              }}
-            >
-              {deletingBusy ? "删除中…" : "删除"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={`确认删除「${r"${deleting?."}${displayTitleField.fieldName}${r" ?? ''}"}」？`}
+        description="删除后数据将无法恢复。"
+        confirmLabel={deletingBusy ? "删除中…" : "确认删除"}
+        busy={deletingBusy}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

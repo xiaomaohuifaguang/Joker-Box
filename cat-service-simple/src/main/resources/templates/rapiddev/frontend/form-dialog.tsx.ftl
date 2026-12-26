@@ -40,14 +40,8 @@ import { Button } from "@/components/ui/button";
 <#if hasDatetime>
 import { Calendar } from "@/components/ui/calendar";
 </#if>
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { ObsidianDialogContent } from "@/components/console/ObsidianDialog";
 <#if hasInput>
 import { Input } from "@/components/ui/input";
 </#if>
@@ -302,14 +296,26 @@ export function ${entityName}FormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{editing ? "编辑${tableComment}" : "新增${tableComment}"}</DialogTitle>
-          <DialogDescription>
-            {editing ? "修改${tableComment}信息。" : "新建一条${tableComment}记录。"}
-          </DialogDescription>
-        </DialogHeader>
-
+      <ObsidianDialogContent
+        title={editing ? "编辑${tableComment}" : "新增${tableComment}"}
+        description={editing ? "修改${tableComment}信息。" : "新建一条${tableComment}记录。"}
+        className="sm:max-w-2xl"
+        bodyClassName="max-h-[65vh] overflow-y-auto"
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              onClick={submit}
+              disabled={busy || detailLoading || infoError}
+            >
+              {busy ? "保存中…" : "保存"}
+            </Button>
+          </>
+        }
+      >
         {detailLoading ? (
           <div className="flex flex-col gap-4">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -321,6 +327,7 @@ export function ${entityName}FormDialog({
             <p className="text-sm text-muted-foreground">加载详情失败</p>
             <Button
               variant="outline"
+              size="sm"
               onClick={() => {
                 setInfoError(false);
                 setDetailLoading(true);
@@ -331,7 +338,7 @@ export function ${entityName}FormDialog({
             </Button>
           </div>
         ) : (
-          <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1">
+          <div className="flex flex-col gap-4">
 <#list createFields as f>
 <#assign lowerCol = f.columnName?lower_case>
 <#assign isCodeHint = (lowerCol?contains("status") || lowerCol?contains("state") || lowerCol?contains("type") || lowerCol?contains("code"))>
@@ -492,19 +499,7 @@ export function ${entityName}FormDialog({
 </#list>
           </div>
         )}
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button
-            onClick={submit}
-            disabled={busy || detailLoading || infoError}
-          >
-            {busy ? "保存中…" : "保存"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+      </ObsidianDialogContent>
     </Dialog>
   );
 }

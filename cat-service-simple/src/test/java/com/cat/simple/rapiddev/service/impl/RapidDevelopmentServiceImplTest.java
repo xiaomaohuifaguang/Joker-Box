@@ -269,8 +269,10 @@ class RapidDevelopmentServiceImplTest {
         assertThat(dialogCode)
                 .contains("import { format } from \"date-fns\";")
                 .contains("import { Calendar } from \"@/components/ui/calendar\";")
+                .contains("import { ObsidianDialogContent } from \"@/components/console/ObsidianDialog\";")
                 .contains("import { Switch } from \"@/components/ui/switch\";")
                 .contains("import { Textarea } from \"@/components/ui/textarea\";")
+                .contains("<ObsidianDialogContent")
                 .contains("return v.length === 5 ? `${v}:00` : v;")
                 .contains("set(\"expireTime\", `${base} ${normalizeTime(keep)}`);")
                 .contains("className=\"field-sizing-fixed h-28 resize-y\"")
@@ -284,21 +286,25 @@ class RapidDevelopmentServiceImplTest {
                 .contains("passwordHash: form.passwordHash.trim(),")
                 .contains("type=\"password\"")
                 .contains("placeholder={editing ? \"留空则保留原值\" : \"请输入访问密码\"}")
-                .doesNotContain("d.passwordHash", "d.apiKey");
+                .doesNotContain("d.passwordHash", "d.apiKey", "<DialogContent", "</DialogContent>", "DialogFooter");
 
         String pageCode = frontendByName.get("page.tsx").getContent().replace("\r\n", "\n");
         assertThat(pageCode)
                 .contains("import { Badge } from \"@/components/ui/badge\";")
+                .contains("import { ConsolePageHeader } from \"@/components/console/ConsolePageHeader\";")
+                .contains("import { ConsoleTableCard } from \"@/components/console/ConsoleTableCard\";")
+                .contains("import { ObsidianConfirmDialog } from \"@/components/console/ObsidianConfirmDialog\";")
                 .contains("export default function SampleOrderManagerPage()")
+                .contains("subtitle={`共 ${total.toLocaleString()} 条记录`}")
                 .contains("placeholder=\"搜索订单编号 / 订单标题\"")
                 .contains("hidden md:table-cell")
                 .contains("hidden lg:table-cell")
                 .contains("<TableCell className=\"hidden md:table-cell\">\n                    <Skeleton className=\"h-6 w-full\" />")
                 .contains("<TableCell className=\"hidden lg:table-cell\">\n                    <Skeleton className=\"h-6 w-full\" />")
-                .contains("确认删除「{deleting?.orderNo}」？")
+                .contains("title={`确认删除「${deleting?.orderNo ?? ''}」？`}")
                 .contains("DataPagination")
                 .contains("TableEmptyRow")
-                .doesNotContain("record.content");
+                .doesNotContain("record.content", "@/components/ui/alert-dialog");
     }
 
     @Test
@@ -361,7 +367,7 @@ class RapidDevelopmentServiceImplTest {
         String pageCode = frontendByName.get("page.tsx").getContent().replace("\r\n", "\n");
         assertThat(pageCode)
                 .contains("placeholder=\"搜索关键字\"")
-                .contains("确认删除「{deleting?.metricId}」？")
+                .contains("title={`确认删除「${deleting?.metricId ?? ''}」？`}")
                 .doesNotContain("@/components/ui/badge");
 
         // 2. 关闭前端模板：frontendTree 为空，readme 不含前端接入步骤
