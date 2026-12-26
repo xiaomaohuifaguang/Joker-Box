@@ -38,7 +38,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 干大事主贴业务实现
@@ -47,6 +50,11 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class GanDaShiPostServiceImpl implements GanDaShiPostService {
+
+    private static final int MAX_SEARCH_TERMS = 5;
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+    private static final Pattern SCRIPT_OR_STYLE_PATTERN = Pattern.compile("(?is)<(script|style)\\b[^>]*>.*?</\\1>");
+    private static final Pattern HTML_TAG_PATTERN = Pattern.compile("<[^>]+>");
 
     private final GanDaShiPostMapper ganDaShiPostMapper;
     private final UserService userService;
@@ -74,12 +82,15 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
         String title = StringUtils.hasText(dto.getTitle())
                 ? dto.getTitle().trim()
                 : GanDaShiConstants.DEFAULT_TITLE;
-        String digest = buildDigest(dto.getText());
+        String plainText = StringUtils.hasText(dto.getText())
+                ? dto.getText()
+                : extractPlainText(dto.getContent());
+        String digest = buildDigest(plainText);
 
         GanDaShiPostDO entity = new GanDaShiPostDO()
                 .setTitle(title)
                 .setContent(dto.getContent())
-                .setText(dto.getText())
+                .setText(plainText)
                 .setDigest(digest)
                 .setDeleted("0")
                 .setCreateBy(userId)
@@ -247,14 +258,31 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
         return CursorResult.of(records, hasMore, nextCursor, size);
     }
 
-    private static Query buildPostSearchDsl(String search, String userId) {
+    static Query buildPostSearchDsl(String search, String userId) {
         return Query.of(q -> q.bool(b -> {
             b.filter(f -> f.term(t -> t.field("deleted").value(FieldValue.of("0"))));
             if (StringUtils.hasText(search)) {
-                b.must(m -> m.multiMatch(mm -> mm
-                        .fields("title", "text")
-                        .query(search.trim())
-                ));
+                // 固定按 (createTime DESC, id DESC) 排序，全量走 bool.filter 跳过 BM25 打分并命中 Filter Cache
+                for (String term : splitSearchTerms(search)) {
+                    b.filter(f -> f.bool(tb -> {
+                        tb.minimumShouldMatch("1");
+                        tb.should(s -> s.multiMatch(mm -> mm
+                                .fields("title", "text")
+                                .query(term)
+                        ));
+                        tb.should(s -> s.matchPhrase(mp -> mp
+                                .field("title.ngram")
+                                .query(term)
+                        ));
+                        if (term.codePointCount(0, term.length()) >= 2) {
+                            tb.should(s -> s.matchPhrase(mp -> mp
+                                    .field("text.ngram")
+                                    .query(term)
+                            ));
+                        }
+                        return tb;
+                    }));
+                }
             }
             if (StringUtils.hasText(userId)) {
                 b.filter(f -> f.term(t -> t.field("createBy").value(FieldValue.of(userId.trim()))));
@@ -263,10 +291,25 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
         }));
     }
 
+    private static List<String> splitSearchTerms(String search) {
+        String trimmed = search.trim();
+        String[] parts = WHITESPACE_PATTERN.split(trimmed);
+        Set<String> unique = new LinkedHashSet<>();
+        for (String part : parts) {
+            if (StringUtils.hasText(part)) {
+                unique.add(part);
+            }
+        }
+        if (unique.size() > MAX_SEARCH_TERMS) {
+            return List.of(trimmed);
+        }
+        return List.copyOf(unique);
+    }
+
     private static SourceConfig buildPostSourceConfig() {
         return SourceConfig.of(src -> src.filter(f -> f
                 .includes("*")
-                .excludes("textEmbeddings")
+                .excludes("textEmbeddings", "content", "text")
         ));
     }
 
@@ -341,6 +384,25 @@ public class GanDaShiPostServiceImpl implements GanDaShiPostService {
             copy.setUserId(query.getUserId());
         }
         return copy;
+    }
+
+    static String extractPlainText(String content) {
+        if (!StringUtils.hasText(content)) {
+            return null;
+        }
+        String withoutScripts = SCRIPT_OR_STYLE_PATTERN.matcher(content).replaceAll(" ");
+        String stripped = HTML_TAG_PATTERN.matcher(withoutScripts).replaceAll(" ");
+        // &amp; 必须最后解码，避免 &amp;lt; 被二次反转义成 <
+        String unescaped = stripped
+                .replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&");
+        String normalized = WHITESPACE_PATTERN.matcher(unescaped).replaceAll(" ").trim();
+        return normalized.isEmpty() ? null : normalized;
     }
 
     private static String buildDigest(String text) {

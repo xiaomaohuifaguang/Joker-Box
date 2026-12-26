@@ -25,7 +25,9 @@ import com.cat.simple.gandashi.opensearch.GanDaShiIndexConfig;
 import com.cat.simple.support.TestSecuritySupport;
 import com.cat.simple.system.model.entity.UserDO;
 import com.cat.simple.system.service.UserService;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.json.stream.JsonGenerator;
 import org.apache.rocketmq.common.message.MessageExt;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,12 +37,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.opensearch.client.json.JsonpMapper;
+import org.opensearch.client.json.PlainJsonSerializable;
+import org.opensearch.client.json.jackson.JacksonJsonpMapper;
 import org.opensearch.client.opensearch._types.SortOptions;
 import org.opensearch.client.opensearch._types.query_dsl.Query;
 import org.opensearch.client.opensearch.core.search.SourceConfig;
 import org.opensearch.client.opensearch.indices.CreateIndexRequest;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -126,6 +132,71 @@ class GanDaShiPostAndPipelineTest {
     }
 
     @Test
+    @DisplayName("发帖未传 text 时应自动剥离 HTML 标签并反转义实体生成纯文本与摘要")
+    void addPostShouldExtractPlainTextFromHtmlWhenTextOmitted() {
+        when(openSearchServiceProvider.getIfAvailable()).thenReturn(openSearchService);
+        doAnswer(inv -> {
+            GanDaShiPostDO arg = inv.getArgument(0);
+            arg.setId(201);
+            return 1;
+        }).when(ganDaShiPostMapper).insert(any(GanDaShiPostDO.class));
+
+        postService.add(new GanDaShiPostCreateDTO()
+                .setTitle("富文本测试")
+                .setContent("<p>第一段</p><script>alert(1)</script><p>31231231 &amp; 测试&nbsp;文本</p>")
+                .setText(null));
+
+        ArgumentCaptor<GanDaShiPostDO> doCaptor = ArgumentCaptor.forClass(GanDaShiPostDO.class);
+        verify(ganDaShiPostMapper).insert(doCaptor.capture());
+        assertThat(doCaptor.getValue().getText()).isEqualTo("第一段 31231231 & 测试 文本");
+        assertThat(doCaptor.getValue().getDigest()).isEqualTo("第一段 31231231 & 测试 文本");
+
+        ArgumentCaptor<GanDaShiPostDocument> docCaptor = ArgumentCaptor.forClass(GanDaShiPostDocument.class);
+        verify(openSearchService).index(eq(GanDaShiConstants.POST_INDEX), eq("201"), docCaptor.capture());
+        assertThat(docCaptor.getValue().getText()).isEqualTo("第一段 31231231 & 测试 文本");
+
+        assertThat(GanDaShiPostServiceImpl.extractPlainText("<p><br/></p>")).isNull();
+        assertThat(GanDaShiPostServiceImpl.extractPlainText("&amp;lt;tag&amp;gt;")).isEqualTo("&lt;tag&gt;");
+    }
+
+    @Test
+    @DisplayName("buildPostSearchDsl 应全量走 bool.filter 并按关键词长度路由 n-gram 与拆词去重上限")
+    void buildPostSearchDslShouldRouteByTermLengthAndUseFilter() throws Exception {
+        // 1. 单字符：不扫描 text.ngram，仅 IK + title.ngram
+        JsonNode oneChar = toJsonNode(GanDaShiPostServiceImpl.buildPostSearchDsl("1", null));
+        assertThat(oneChar.path("bool").has("must")).isFalse();
+        JsonNode oneCharFilters = oneChar.path("bool").path("filter");
+        assertThat(oneCharFilters).hasSize(2);
+        String oneCharClause = oneCharFilters.get(1).toString();
+        assertThat(oneCharClause)
+                .contains("\"minimum_should_match\":\"1\"")
+                .contains("multi_match")
+                .contains("\"title.ngram\"")
+                .doesNotContain("\"text.ngram\"");
+
+        // 2. 多字符：IK + title.ngram + text.ngram
+        JsonNode threeChars = toJsonNode(GanDaShiPostServiceImpl.buildPostSearchDsl("312", "7"));
+        assertThat(threeChars.path("bool").has("must")).isFalse();
+        JsonNode threeCharsFilters = threeChars.path("bool").path("filter");
+        assertThat(threeCharsFilters).hasSize(3);
+        String threeCharsClause = threeCharsFilters.get(1).toString();
+        assertThat(threeCharsClause)
+                .contains("multi_match")
+                .contains("\"match_phrase\"")
+                .contains("\"title.ngram\"")
+                .contains("\"text.ngram\"");
+
+        // 3. 多词空白拆分与去重（AND 语义）：deleted + 嘻嘻 + 312
+        JsonNode multiTerms = toJsonNode(GanDaShiPostServiceImpl.buildPostSearchDsl("嘻嘻  312  312", null));
+        assertThat(multiTerms.path("bool").path("filter")).hasSize(3);
+
+        // 4. 超过 5 个词时回退为单整体短语查询，控制 DSL 复杂度
+        JsonNode tooManyTerms = toJsonNode(GanDaShiPostServiceImpl.buildPostSearchDsl("a b c d e f", null));
+        assertThat(tooManyTerms.path("bool").path("filter")).hasSize(2);
+        assertThat(tooManyTerms.path("bool").path("filter").get(1).toString()).contains("a b c d e f");
+    }
+
+    @Test
     @DisplayName("删帖与详情浏览量递增应校验存在性并安全同步 OpenSearch")
     void deleteAndInfoShouldValidateExistenceAndSyncOpenSearch() {
         assertThatThrownBy(() -> postService.delete(null)).isInstanceOf(BaseBusinessException.class);
@@ -198,6 +269,13 @@ class GanDaShiPostAndPipelineTest {
         PageResult<GanDaShiPostVO> osRes = postService.queryPage(osQuery);
         assertThat(osRes.getRecords()).hasSize(1);
         assertThat(osRes.getRecords().getFirst().getTitle()).isEqualTo("OpenSearch 命中");
+
+        ArgumentCaptor<SourceConfig> sourceCaptor = ArgumentCaptor.forClass(SourceConfig.class);
+        verify(openSearchService).searchPage(
+                eq(GanDaShiConstants.POST_INDEX), any(), any(Query.class), sourceCaptor.capture(),
+                eq(GanDaShiPostDocument.class), any(SortOptions[].class));
+        assertThat(sourceCaptor.getValue().filter().excludes())
+                .containsExactly("textEmbeddings", "content", "text");
 
         // 3. OpenSearch 抛异常自动降级 MySQL
         when(openSearchService.searchPage(
@@ -298,7 +376,46 @@ class GanDaShiPostAndPipelineTest {
         CreateIndexRequest req = indexConfig.createIndexRequest();
         assertThat(req.index()).isEqualTo("joker-box_dev_gan_da_shi");
         assertThat(req.settings().knn()).isTrue();
-        assertThat(req.mappings().properties()).containsKeys("title", "text", "textEmbeddings", "deleted", "viewCount");
+        assertThat(req.mappings().properties()).containsKeys(
+                "title", "text", "content", "digest", "createUsername", "createByName",
+                "textEmbeddings", "deleted", "viewCount"
+        );
+
+        JsonNode indexJson = toJsonNode(req);
+        JsonNode analysis = indexJson.path("settings").path("analysis");
+        assertThat(analysis.path("tokenizer").path("cat_unigram_tokenizer").path("min_gram").asInt()).isEqualTo(1);
+        assertThat(analysis.path("tokenizer").path("cat_unigram_tokenizer").path("max_gram").asInt()).isEqualTo(1);
+        assertThat(analysis.path("tokenizer").path("cat_unigram_tokenizer").path("token_chars").isEmpty()).isTrue();
+        assertThat(analysis.path("tokenizer").path("cat_bigram_tokenizer").path("min_gram").asInt()).isEqualTo(2);
+        assertThat(analysis.path("tokenizer").path("cat_bigram_tokenizer").path("max_gram").asInt()).isEqualTo(2);
+        assertThat(analysis.path("tokenizer").path("cat_bigram_tokenizer").path("token_chars").isEmpty()).isTrue();
+        assertThat(analysis.path("analyzer")).hasSize(2);
+        assertThat(analysis.path("analyzer").has("cat_unigram_analyzer")).isTrue();
+        assertThat(analysis.path("analyzer").has("cat_bigram_analyzer")).isTrue();
+        assertThat(analysis.path("normalizer").has("cat_lowercase_normalizer")).isTrue();
+
+        JsonNode propsNode = indexJson.path("mappings").path("properties");
+        assertThat(propsNode.path("title").path("fields").path("ngram").path("analyzer").asText())
+                .isEqualTo("cat_unigram_analyzer");
+        assertThat(propsNode.path("title").path("fields").path("keyword").path("normalizer").asText())
+                .isEqualTo("cat_lowercase_normalizer");
+        assertThat(propsNode.path("text").path("fields").path("ngram").path("analyzer").asText())
+                .isEqualTo("cat_bigram_analyzer");
+        assertThat(propsNode.path("content").path("type").asText()).isEqualTo("text");
+        assertThat(propsNode.path("content").path("index").asBoolean()).isFalse();
+        assertThat(propsNode.path("digest").path("type").asText()).isEqualTo("text");
+        assertThat(propsNode.path("digest").path("index").asBoolean()).isFalse();
+        assertThat(propsNode.path("createUsername").path("type").asText()).isEqualTo("keyword");
+        assertThat(propsNode.path("createUsername").path("normalizer").asText()).isEqualTo("cat_lowercase_normalizer");
+        assertThat(propsNode.path("createUsername").path("fields").path("ngram").path("analyzer").asText())
+                .isEqualTo("cat_unigram_analyzer");
+        assertThat(propsNode.path("createByName").path("analyzer").asText()).isEqualTo("ik_max_word");
+        assertThat(propsNode.path("createByName").path("fields").path("keyword").path("ignore_above").asInt())
+                .isEqualTo(128);
+        assertThat(propsNode.path("createByName").path("fields").path("ngram").path("analyzer").asText())
+                .isEqualTo("cat_unigram_analyzer");
+        assertThat(propsNode.path("textEmbeddings").path("type").asText()).isEqualTo("knn_vector");
+        assertThat(propsNode.path("textEmbeddings").path("dimension").asInt()).isEqualTo(1024);
 
         @SuppressWarnings("unchecked")
         ObjectProvider<RocketMqService> mqProvider = mock(ObjectProvider.class);
@@ -336,6 +453,15 @@ class GanDaShiPostAndPipelineTest {
         ArgumentCaptor<GanDaShiPostDocument> indexedCaptor = ArgumentCaptor.forClass(GanDaShiPostDocument.class);
         verify(openSearchService).index(eq(GanDaShiConstants.POST_INDEX), eq("55"), indexedCaptor.capture());
         assertThat(indexedCaptor.getValue().getTextEmbeddings()).containsExactly(0.5f, 0.6f);
+    }
+
+    private static JsonNode toJsonNode(PlainJsonSerializable value) throws Exception {
+        JsonpMapper jsonpMapper = new JacksonJsonpMapper();
+        StringWriter writer = new StringWriter();
+        try (JsonGenerator generator = jsonpMapper.jsonProvider().createGenerator(writer)) {
+            value.serialize(generator, jsonpMapper);
+        }
+        return new ObjectMapper().readTree(writer.toString());
     }
 
 }
