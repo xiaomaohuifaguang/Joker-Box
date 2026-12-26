@@ -4,6 +4,9 @@ import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.opensearch.OpenSearchService;
 import com.cat.common.rocketmq.RocketMqService;
+import com.cat.common.security.model.LoginUser;
+import com.cat.common.security.util.SecurityUtils;
+import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.simple.ai.config.AiProperties;
 import com.cat.simple.ai.constant.AiConstants;
 import com.cat.simple.ai.langchain4j.guardrails.SystemInputGuardrail;
@@ -14,6 +17,7 @@ import com.cat.simple.ai.langchain4j.skill.CatSkills;
 import com.cat.simple.ai.langchain4j.skill.SkillsBuilder;
 import com.cat.simple.ai.langchain4j.store.DbMemoryStore;
 import com.cat.simple.ai.langchain4j.store.RedisMemoryStore;
+import com.cat.simple.ai.langchain4j.tool.SecurityContextToolExecutor;
 import com.cat.simple.ai.langchain4j.vector.VectorService;
 import com.cat.simple.ai.mapper.AiMemoryMapper;
 import com.cat.simple.ai.mapper.handler.ChatAttachmentListTypeHandler;
@@ -38,12 +42,21 @@ import com.cat.simple.system.model.vo.UserExtendVO;
 import com.cat.simple.system.model.vo.UserVO;
 import com.cat.simple.system.service.UserService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderRequest;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.skills.Skill;
 import org.apache.rocketmq.common.message.MessageExt;
 import org.junit.jupiter.api.DisplayName;
@@ -54,7 +67,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.opensearch.client.opensearch.indices.CreateIndexRequest;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -65,6 +80,11 @@ import java.sql.ResultSet;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -216,10 +236,10 @@ class AiMemoryAndAgentComponentsTest {
         String timeStr = systemTools.getCurrentTime();
         assertThat(timeStr).contains("星期").doesNotEndWith(")");
 
-        assertThatThrownBy(() -> systemTools.getUserInfo(InvocationParameters.from(java.util.Map.of())))
-                .isInstanceOf(BaseBusinessException.class);
-        assertThatThrownBy(() -> systemTools.getUserInfo(InvocationParameters.from("userId", "abc")))
-                .isInstanceOf(BaseBusinessException.class);
+        SecurityContextHolder.clearContext();
+        assertThatThrownBy(systemTools::getUserInfo)
+                .isInstanceOf(BaseBusinessException.class)
+                .extracting("code").isEqualTo(401L);
 
         UserVO userVO = new UserVO();
         userVO.setId(7);
@@ -241,7 +261,8 @@ class AiMemoryAndAgentComponentsTest {
         when(userService.getRolesByUserId(7)).thenReturn(List.of(adminRole));
         when(userService.getOrgsByUserId(7)).thenReturn(List.of(orgVO));
 
-        AiToolUserInfoVO info = systemTools.getUserInfo(InvocationParameters.from("userId", "7"));
+        LoginUser loginUser = new LoginUser().setUserId(7).setUsername("cat").setNickname("小猫").setAdmin(true);
+        AiToolUserInfoVO info = SecurityUtils.runWithLoginUser(loginUser, systemTools::getUserInfo);
         assertThat(info.getUsername()).isEqualTo("cat");
         assertThat(info.isAdmin()).isTrue();
         assertThat(info.getRoles()).containsExactly("管理员");
@@ -284,6 +305,144 @@ class AiMemoryAndAgentComponentsTest {
         assertThat(MinerUClient.extractMarkdown(om.readTree(json), "report")).isEqualTo("# 报告正文");
         assertThat(MinerUClient.extractMarkdown(om.readTree(json), "other")).isEqualTo("# 报告正文");
         assertThat(MinerUClient.stripExtension("report.pdf")).isEqualTo("report");
+    }
+
+    @Test
+    @DisplayName("SecurityContextToolExecutor 应在空白子线程透传 LoginUser 与 traceId 并在正常/异常后彻底清理")
+    void securityContextToolExecutorShouldPropagateLoginUserAndTraceIdAcrossThreads() throws Exception {
+        UserVO userVO = new UserVO();
+        userVO.setId(7);
+        userVO.setUsername("cat");
+        userVO.setNickname("小猫");
+        RoleVO adminRole = new RoleVO();
+        adminRole.setName("管理员");
+        adminRole.setAdmin("1");
+        OrgVO orgVO = new OrgVO();
+        orgVO.setName("研发部");
+        when(userService.getUserInfo(7)).thenReturn(userVO);
+        when(userService.getRolesByUserId(7)).thenReturn(List.of(adminRole));
+        when(userService.getOrgsByUserId(7)).thenReturn(List.of(orgVO));
+
+        SystemTools systemTools = new SystemTools(userService);
+        AiServiceTool getUserInfoTool = SecurityContextToolExecutor.wrapBeanTools(systemTools).stream()
+                .filter(t -> "getUserInfo".equals(t.name()))
+                .findFirst()
+                .orElseThrow();
+
+        LoginUser loginUser = new LoginUser()
+                .setUserId(7)
+                .setUsername("cat")
+                .setNickname("小猫")
+                .setAdmin(true)
+                .setRoleIds(List.of(1));
+        InvocationParameters params = InvocationParameters.from(Map.of(
+                AiConstants.INVOCATION_PARAM_LOGIN_USER, loginUser,
+                AiConstants.INVOCATION_PARAM_TRACE_ID, "trace-tool-001"
+        ));
+        InvocationContext invocationContext = InvocationContext.builder()
+                .chatMemoryId("s-tool-1")
+                .invocationParameters(params)
+                .build();
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("call-1")
+                .name("getUserInfo")
+                .arguments("{}")
+                .build();
+
+        try (ExecutorService worker = Executors.newSingleThreadExecutor()) {
+            // 1. 正常执行：空白子线程可读取 LoginUser 并返回结果，结束后彻底清理
+            Future<String> normalFuture = worker.submit(() -> {
+                assertThat(SecurityUtils.getLoginUserOrNull()).isNull();
+                assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
+                ToolExecutionResult result = getUserInfoTool.toolExecutor().executeWithContext(request, invocationContext);
+                assertThat(SecurityUtils.getLoginUserOrNull()).isNull();
+                assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isNull();
+                return result.resultText();
+            });
+            assertThat(normalFuture.get()).contains("cat", "小猫", "管理员", "研发部");
+
+            // 2. 抛异常执行：安全上下文与 MDC 依然必须彻底清理
+            ToolExecutor failingExecutor = SecurityContextToolExecutor.wrap(new ToolExecutor() {
+                @Override
+                public String execute(ToolExecutionRequest req, Object memoryId) {
+                    throw new IllegalStateException("tool boom");
+                }
+
+                @Override
+                public ToolExecutionResult executeWithContext(ToolExecutionRequest req, InvocationContext ctx) {
+                    assertThat(SecurityUtils.getUserId()).isEqualTo(7);
+                    assertThat(MDC.get(TraceIdFilter.MDC_KEY)).isEqualTo("trace-tool-001");
+                    throw new IllegalStateException("tool boom");
+                }
+            });
+            Future<Boolean> failureCleanupFuture = worker.submit(() -> {
+                assertThatThrownBy(() -> failingExecutor.executeWithContext(request, invocationContext))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessage("tool boom");
+                return SecurityUtils.getLoginUserOrNull() == null && MDC.get(TraceIdFilter.MDC_KEY) == null;
+            });
+            assertThat(failureCleanupFuture.get()).isTrue();
+
+            // 3. wrapToolProvider 保留 isDynamic 并包装动态返回的工具执行器
+            AtomicReference<String> observedTraceId = new AtomicReference<>();
+            AtomicReference<Integer> observedUserId = new AtomicReference<>();
+            ToolSpecification dynamicSpec = ToolSpecification.builder().name("dynamicPing").description("ping").build();
+            ToolProvider dynamicProvider = new ToolProvider() {
+                @Override
+                public ToolProviderResult provideTools(ToolProviderRequest req) {
+                    return ToolProviderResult.builder()
+                            .add(dynamicSpec, (r, m) -> {
+                                observedUserId.set(SecurityUtils.getUserId());
+                                observedTraceId.set(MDC.get(TraceIdFilter.MDC_KEY));
+                                return "pong";
+                            })
+                            .build();
+                }
+
+                @Override
+                public boolean isDynamic() {
+                    return true;
+                }
+            };
+            ToolProvider wrappedProvider = SecurityContextToolExecutor.wrapToolProvider(dynamicProvider);
+            assertThat(wrappedProvider.isDynamic()).isTrue();
+            ToolProviderResult provided = wrappedProvider.provideTools(
+                    ToolProviderRequest.builder().invocationContext(invocationContext).userMessage(UserMessage.from("hi")).build());
+            assertThat(provided.toolExecutorByName("dynamicPing"))
+                    .isInstanceOf(SecurityContextToolExecutor.class);
+            ToolExecutionResult dynamicResult = worker.submit(() ->
+                    provided.toolExecutorByName("dynamicPing").executeWithContext(
+                            ToolExecutionRequest.builder().id("call-2").name("dynamicPing").arguments("{}").build(),
+                            invocationContext)).get();
+            assertThat(dynamicResult.resultText()).isEqualTo("pong");
+            assertThat(observedUserId.get()).isEqualTo(7);
+            assertThat(observedTraceId.get()).isEqualTo("trace-tool-001");
+
+            // 4. 未传 loginUser 时必须隔离为空上下文，防止误继承线程池残留身份，结束后恢复外层现场
+            AtomicReference<LoginUser> observedInsideEmpty = new AtomicReference<>(loginUser);
+            ToolExecutor isolationExecutor = SecurityContextToolExecutor.wrap((r, m) -> {
+                observedInsideEmpty.set(SecurityUtils.getLoginUserOrNull());
+                return "ok";
+            });
+            InvocationContext emptyCtx = InvocationContext.builder()
+                    .chatMemoryId("s-tool-empty")
+                    .invocationParameters(InvocationParameters.from(Map.of()))
+                    .build();
+            LoginUser staleUser = new LoginUser().setUserId(999).setUsername("stale");
+            Integer restoredOuterId = worker.submit(() -> {
+                SecurityContextHolder.setContext(SecurityUtils.createSecurityContext(staleUser));
+                try {
+                    isolationExecutor.executeWithContext(request, emptyCtx);
+                    return SecurityUtils.getUserIdOrNull();
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            }).get();
+            assertThat(observedInsideEmpty.get()).isNull();
+            assertThat(restoredOuterId).isEqualTo(999);
+        }
+        assertThat(SecurityContextToolExecutor.wrapBeanTools(null)).isEmpty();
+        assertThat(SecurityContextToolExecutor.wrapToolProvider(null)).isNull();
     }
 
     @Test

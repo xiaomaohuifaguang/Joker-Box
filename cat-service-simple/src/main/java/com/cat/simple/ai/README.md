@@ -62,4 +62,4 @@
   - 后台异常/超时/节点宕机租约过期时，保留 `USER` + `ASSISTANT(FAILED, error_msg)`、回滚 `DbMemoryStore`、不入 QA 向量库；`POST /ai/completions/chat/retry` 仅允许重试会话末尾 `FAILED` 消息；
   - 仅当消息到达 `COMPLETED` 且正文非空时，在终态事务 `afterCommit` 投递确定性 ID（`ansMessage.messageId`）的 QA 向量化消息。
 - **默认模型删除保护**：已绑定为默认模型的记录禁止删除，级联删除供应商或渠道时同样受此校验保护并整体回滚。
-- **工具安全边界**：`SystemTools` 仅允许依据 `InvocationParameters` 中的 `userId` 查询当前用户非敏感资料；`CommandTools` 限制在工作区相对路径内并拦截高危命令与 Shell 元字符；`FileParseTools` 无论成功与否均在 `finally` 中清理临时文件。
+- **工具安全边界**：`SecurityContextToolExecutor` 在工具执行线程中自动从 `InvocationParameters` 透传 `LoginUser`（`SecurityContext`）与 `traceId`（`MDC`），并在 `finally` 中严格恢复/清理（未传 `LoginUser` 时亦隔离为空上下文），防止线程池串号；`SystemTools` 及后续业务工具可直接使用 `SecurityUtils` 获取当前登录用户（`SystemTools.getUserInfo()` 仅查询本人非敏感资料）；`CommandTools` 限制在工作区相对路径内并拦截高危命令与 Shell 元字符；`FileParseTools` 无论成功与否均在 `finally` 中清理临时文件。

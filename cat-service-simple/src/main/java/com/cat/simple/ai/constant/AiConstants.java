@@ -87,4 +87,14 @@ public final class AiConstants {
      */
     public static final String CHAT_RUN_CANCEL_TOPIC = "ai:chat:run:cancel";
 
+    /**
+     * LangChain4j InvocationParameters 键：当前登录用户（供工具执行器透传 SecurityContext）
+     */
+    public static final String INVOCATION_PARAM_LOGIN_USER = "loginUser";
+
+    /**
+     * LangChain4j InvocationParameters 键：链路追踪 ID（供工具执行器透传 MDC）
+     */
+    public static final String INVOCATION_PARAM_TRACE_ID = "traceId";
+
 }

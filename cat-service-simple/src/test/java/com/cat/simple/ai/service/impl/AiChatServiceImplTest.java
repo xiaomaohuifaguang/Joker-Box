@@ -12,6 +12,7 @@ import com.cat.common.model.page.CursorResult;
 import com.cat.common.model.page.PageQuery;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
+import com.cat.common.security.model.LoginUser;
 import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.simple.ai.config.AiProperties;
 import com.cat.simple.ai.constant.AiConstants;
@@ -223,10 +224,12 @@ class AiChatServiceImplTest {
                 .finalResponse(finalResp)
                 .build();
         AtomicReference<List<ChatActiveRunVO>> activeDuringSync = new AtomicReference<>();
+        AtomicReference<InvocationParameters> capturedParams = new AtomicReference<>();
         when(catAiService.chatResult(anyString(), anyString(), anyList(), any(InvocationParameters.class)))
                 .thenAnswer(inv -> {
                     // 验证非流式执行期间 activeRuns 能实时查到该活跃任务
                     activeDuringSync.set(aiChatService.activeRuns());
+                    capturedParams.set(inv.getArgument(3));
                     return llmResult;
                 });
 
@@ -235,7 +238,19 @@ class AiChatServiceImplTest {
                 .setFileIds(List.of("f-pdf", "f-png"))
                 .setStream(false);
 
-        Object raw = aiChatService.chat(dto);
+        MDC.put(TraceIdFilter.MDC_KEY, "trace-sync-42");
+        Object raw;
+        try {
+            raw = aiChatService.chat(dto);
+        } finally {
+            MDC.remove(TraceIdFilter.MDC_KEY);
+        }
+        assertThat(capturedParams.get()).isNotNull();
+        assertThat(capturedParams.get().<LoginUser>get(AiConstants.INVOCATION_PARAM_LOGIN_USER))
+                .isNotNull()
+                .extracting(LoginUser::getUserId, LoginUser::getUsername)
+                .containsExactly(42, "tester");
+        assertThat(capturedParams.get().<String>get(AiConstants.INVOCATION_PARAM_TRACE_ID)).isEqualTo("trace-sync-42");
         assertThat(activeDuringSync.get()).hasSize(1);
         assertThat(activeDuringSync.get().getFirst().getStage()).isEqualTo(AiChatServiceImpl.STAGE_WAITING_MODEL);
         assertThat(aiChatService.activeRuns()).isEmpty();
@@ -606,13 +621,18 @@ class AiChatServiceImplTest {
 
         AtomicBoolean started = new AtomicBoolean(false);
         TokenStream retryStream = buildMockTokenStream(true, started);
-        when(catAiService.chatStream(eq("s-retry"), eq("原始问题"), anyList(), any()))
+        ArgumentCaptor<InvocationParameters> retryParamsCaptor = ArgumentCaptor.forClass(InvocationParameters.class);
+        when(catAiService.chatStream(eq("s-retry"), eq("原始问题"), anyList(), retryParamsCaptor.capture()))
                 .thenReturn(retryStream);
 
         Object retryRes = aiChatService.retryChat(new ChatRetryDTO()
                 .setSessionId("s-retry").setMessageId("m-fail").setModelId("m-new").setStream(true));
         assertThat(retryRes).isInstanceOf(SseEmitter.class);
         assertThat(started.get()).isTrue();
+        assertThat(retryParamsCaptor.getValue().<LoginUser>get(AiConstants.INVOCATION_PARAM_LOGIN_USER))
+                .isNotNull()
+                .extracting(LoginUser::getUserId, LoginUser::getUsername)
+                .containsExactly(42, "tester");
         // 重试不重复 insert 新消息，只 update 原 FAILED 占位
         verify(chatMessageMapper, never()).insert(any(ChatMessageDO.class));
         verify(chatMessageMapper, atLeastOnce()).update(eq(null), any());

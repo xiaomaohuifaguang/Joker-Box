@@ -27,6 +27,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -155,6 +156,52 @@ class SecurityCommonTest {
         assertThat(cfg.passwordEncoder().matches("raw123", encoded)).isTrue();
         assertThatThrownBy(() -> cfg.noopAuthenticationManager().authenticate(mock(Authentication.class)))
                 .isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    @DisplayName("SecurityUtils.createSecurityContext 与 runWithLoginUser 应在正常、异常及嵌套场景安全绑定和恢复上下文")
+    void securityUtilsPropagationHelpersShouldBindAndRestoreSafely() {
+        assertThat(SecurityUtils.createSecurityContext(null).getAuthentication()).isNull();
+
+        LoginUser user = new LoginUser()
+                .setUserId(7)
+                .setUsername("alice")
+                .setNickname("爱丽丝")
+                .setAdmin(true)
+                .setRoleIds(List.of(1, 2))
+                .setOrgIds(List.of(10));
+
+        // 1. 空白线程执行完成后自动清空上下文
+        String result = SecurityUtils.runWithLoginUser(user, () -> {
+            assertThat(SecurityUtils.getUserId()).isEqualTo(7);
+            assertThat(SecurityUtils.isAdmin()).isTrue();
+            return SecurityUtils.getLoginUser().getUsername();
+        });
+        assertThat(result).isEqualTo("alice");
+        assertThat(SecurityUtils.getLoginUserOrNull()).isNull();
+
+        // 2. 抛异常后仍清空上下文
+        assertThatThrownBy(() -> SecurityUtils.runWithLoginUser(user, () -> {
+            assertThat(SecurityUtils.getUserId()).isEqualTo(7);
+            throw new IllegalStateException("boom");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(SecurityUtils.getLoginUserOrNull()).isNull();
+
+        // 3. 嵌套切换（含 null 清空态）结束后恢复外层上下文
+        LoginUser outer = new LoginUser().setUserId(1).setUsername("outer");
+        SecurityContextHolder.setContext(SecurityUtils.createSecurityContext(outer));
+        AtomicReference<Integer> insideNull = new AtomicReference<>(-1);
+        SecurityUtils.runWithLoginUser(user, () -> {
+            assertThat(SecurityUtils.getUserId()).isEqualTo(7);
+            SecurityUtils.runWithLoginUser(null, () -> {
+                insideNull.set(SecurityUtils.getUserIdOrNull());
+                return null;
+            });
+            assertThat(SecurityUtils.getUserId()).isEqualTo(7);
+            return null;
+        });
+        assertThat(insideNull.get()).isNull();
+        assertThat(SecurityUtils.getUserId()).isEqualTo(1);
     }
 
 }

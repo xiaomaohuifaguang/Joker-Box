@@ -3,11 +3,16 @@ package com.cat.common.security.util;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.security.model.LoginUser;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * 当前登录用户上下文工具类
@@ -15,6 +20,45 @@ import java.util.List;
 public final class SecurityUtils {
 
     private SecurityUtils() {
+    }
+
+    /**
+     * 基于 {@link LoginUser} 构建独立的 Spring Security {@link SecurityContext}。
+     * <p>
+     * 传入 {@code null} 时返回空上下文（未认证状态）。
+     */
+    public static SecurityContext createSecurityContext(LoginUser loginUser) {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        if (loginUser != null) {
+            List<SimpleGrantedAuthority> authorities = loginUser.getRoleIds() == null
+                    ? Collections.emptyList()
+                    : loginUser.getRoleIds().stream()
+                            .filter(Objects::nonNull)
+                            .map(roleId -> new SimpleGrantedAuthority(String.valueOf(roleId)))
+                            .toList();
+            UsernamePasswordAuthenticationToken authentication =
+                    new UsernamePasswordAuthenticationToken(loginUser, null, authorities);
+            context.setAuthentication(authentication);
+        }
+        return context;
+    }
+
+    /**
+     * 在指定的 {@link LoginUser} 安全上下文中执行操作，并在结束（含异常）后恢复原上下文或清空，防止线程池串号。
+     */
+    public static <T> T runWithLoginUser(LoginUser loginUser, Supplier<T> action) {
+        Objects.requireNonNull(action, "action 不能为空");
+        SecurityContext previous = SecurityContextHolder.getContext();
+        try {
+            SecurityContextHolder.setContext(createSecurityContext(loginUser));
+            return action.get();
+        } finally {
+            if (previous != null && previous.getAuthentication() != null) {
+                SecurityContextHolder.setContext(previous);
+            } else {
+                SecurityContextHolder.clearContext();
+            }
+        }
     }
 
     /**

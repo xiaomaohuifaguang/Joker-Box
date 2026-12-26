@@ -13,6 +13,7 @@ import com.cat.common.model.response.HttpResult;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.mybatis.util.TransactionUtils;
+import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.common.web.filter.TraceIdFilter;
 import com.cat.simple.ai.config.AiProperties;
@@ -97,7 +98,9 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -224,7 +227,8 @@ public class AiChatServiceImpl implements AiChatService {
         if (dto == null || !StringUtils.hasText(dto.getContent())) {
             throw new BaseBusinessException("对话内容不能为空");
         }
-        String userId = String.valueOf(SecurityUtils.getUserId());
+        LoginUser loginUser = SecurityUtils.getLoginUser();
+        String userId = String.valueOf(loginUser.getUserId());
         LocalDateTime now = LocalDateTime.now();
 
         // 1. 解析附件元信息与会话归属
@@ -265,7 +269,7 @@ public class AiChatServiceImpl implements AiChatService {
                 .setUpdateTime(now);
 
         String askContent = appendDocAttachmentPrompt(dto.getContent(), attachments);
-        InvocationParameters invocationParameters = InvocationParameters.from("userId", userId);
+        InvocationParameters invocationParameters = buildInvocationParameters(loginUser);
 
         if (dto.isStream()) {
             return startStreamingTurn(catAiService, resolvedModel, chatSession, isNewSession,
@@ -438,7 +442,8 @@ public class AiChatServiceImpl implements AiChatService {
         if (dto == null || !StringUtils.hasText(dto.getSessionId()) || !StringUtils.hasText(dto.getMessageId())) {
             throw new BaseBusinessException("会话 ID 与消息 ID 不能为空");
         }
-        String userId = String.valueOf(SecurityUtils.getUserId());
+        LoginUser loginUser = SecurityUtils.getLoginUser();
+        String userId = String.valueOf(loginUser.getUserId());
         String sessionId = dto.getSessionId().trim();
         String targetMessageId = dto.getMessageId().trim();
 
@@ -475,7 +480,7 @@ public class AiChatServiceImpl implements AiChatService {
 
         List<FileInfoVO> attachments = askMessage.getFiles() == null ? Collections.emptyList() : askMessage.getFiles();
         String askContent = appendDocAttachmentPrompt(askMessage.getContent(), attachments);
-        InvocationParameters invocationParameters = InvocationParameters.from("userId", userId);
+        InvocationParameters invocationParameters = buildInvocationParameters(loginUser);
 
         LocalDateTime now = LocalDateTime.now();
         String runId = newUuid();
@@ -1746,6 +1751,16 @@ public class AiChatServiceImpl implements AiChatService {
     private String requireOwnedSessionId(String rawSessionId) {
         String userId = String.valueOf(SecurityUtils.getUserId());
         return requireOwnedSession(rawSessionId, userId).getSessionId();
+    }
+
+    private InvocationParameters buildInvocationParameters(LoginUser loginUser) {
+        Map<String, Object> params = new HashMap<>(2);
+        params.put(AiConstants.INVOCATION_PARAM_LOGIN_USER, loginUser);
+        String traceId = MDC.get(TraceIdFilter.MDC_KEY);
+        if (StringUtils.hasText(traceId)) {
+            params.put(AiConstants.INVOCATION_PARAM_TRACE_ID, traceId);
+        }
+        return InvocationParameters.from(params);
     }
 
     private List<ChatMessageVO> toReversedMessageVOs(List<ChatMessageDO> descending, int limit) {

@@ -6,6 +6,7 @@ import com.cat.simple.ai.langchain4j.guardrails.SystemInputGuardrail;
 import com.cat.simple.ai.langchain4j.guardrails.SystemOutputGuardrail;
 import com.cat.simple.ai.langchain4j.skill.SkillsBuilder;
 import com.cat.simple.ai.langchain4j.store.DbMemoryStore;
+import com.cat.simple.ai.langchain4j.tool.SecurityContextToolExecutor;
 import com.cat.simple.ai.model.entity.AiResolvedModel;
 import com.cat.simple.ai.tools.file.FileParseTools;
 import com.cat.simple.ai.tools.system.CommandTools;
@@ -14,6 +15,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.skills.Skill;
 import dev.langchain4j.skills.Skills;
 import lombok.RequiredArgsConstructor;
@@ -80,15 +82,15 @@ public class AiServicesBuilder {
                 .maxMessages(maxMessages)
                 .build());
 
-        List<Object> enabledTools = new ArrayList<>();
-        enabledTools.add(systemTools);
+        List<AiServiceTool> enabledTools = new ArrayList<>();
+        enabledTools.addAll(SecurityContextToolExecutor.wrapBeanTools(systemTools));
         if (aiProperties.isCommandToolEnabled()) {
-            enabledTools.add(commandTools);
+            enabledTools.addAll(SecurityContextToolExecutor.wrapBeanTools(commandTools));
         }
-        enabledTools.add(fileParseTools);
+        enabledTools.addAll(SecurityContextToolExecutor.wrapBeanTools(fileParseTools));
         builder.tools(enabledTools);
 
-        builder.toolProvider(skills.toolProvider());
+        builder.toolProvider(SecurityContextToolExecutor.wrapToolProvider(skills.toolProvider()));
         builder.maxToolCallingRoundTrips(Math.max(1, aiProperties.getMaxToolCallingRoundTrips()));
         builder.inputGuardrails(systemInputGuardrail);
         builder.outputGuardrails(systemOutputGuardrail);

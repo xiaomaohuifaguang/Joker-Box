@@ -3,6 +3,7 @@ package com.cat.common.security.filter;
 import com.cat.common.security.model.AuthCredential;
 import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.spi.TokenAuthenticator;
+import com.cat.common.security.util.SecurityUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,17 +11,11 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.lang.NonNull;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Collections;
-import java.util.List;
-import java.util.Objects;
 
 /**
  * 无状态凭证认证过滤器（统一识别 Authorization: Bearer Token 与 X-API-Key）
@@ -46,18 +41,7 @@ public class TokenAuthenticationFilter extends OncePerRequestFilter {
             if (authenticator != null) {
                 LoginUser loginUser = authenticator.authenticate(credential);
                 if (loginUser != null) {
-                    List<SimpleGrantedAuthority> authorities = loginUser.getRoleIds() == null
-                            ? Collections.emptyList()
-                            : loginUser.getRoleIds().stream()
-                                    .filter(Objects::nonNull)
-                                    .map(roleId -> new SimpleGrantedAuthority(String.valueOf(roleId)))
-                                    .toList();
-
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(loginUser, null, authorities);
-                    SecurityContext context = SecurityContextHolder.createEmptyContext();
-                    context.setAuthentication(authentication);
-                    SecurityContextHolder.setContext(context);
+                    SecurityContextHolder.setContext(SecurityUtils.createSecurityContext(loginUser));
                 }
             }
         }

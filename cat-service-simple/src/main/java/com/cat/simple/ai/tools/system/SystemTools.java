@@ -1,6 +1,6 @@
 package com.cat.simple.ai.tools.system;
 
-import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.ai.model.vo.AiToolUserInfoVO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
@@ -8,7 +8,6 @@ import com.cat.simple.system.model.vo.UserExtendVO;
 import com.cat.simple.system.model.vo.UserVO;
 import com.cat.simple.system.service.UserService;
 import dev.langchain4j.agent.tool.Tool;
-import dev.langchain4j.invocation.InvocationParameters;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -52,20 +51,13 @@ public class SystemTools {
     }
 
     /**
-     * 获取当前对话用户的安全资料、角色与机构信息（仅允许通过上下文中的 userId 查询本人信息）
+     * 获取当前对话用户的安全资料、角色与机构信息。
+     * <p>
+     * 依赖 {@code SecurityContextToolExecutor} 透传当前登录用户安全上下文，直接通过 {@link SecurityUtils} 读取本人身份。
      */
     @Tool("获取当前用户信息。当用户询问'我是谁''你认识我吗''我的角色''我的机构'，注意仅能获取当前用户信息")
-    public AiToolUserInfoVO getUserInfo(InvocationParameters parameters) {
-        String userIdStr = parameters == null ? null : parameters.get("userId");
-        if (!StringUtils.hasText(userIdStr)) {
-            throw new BaseBusinessException("工具上下文中缺少 userId");
-        }
-        int userId;
-        try {
-            userId = Integer.parseInt(userIdStr.trim());
-        } catch (NumberFormatException ex) {
-            throw new BaseBusinessException("工具上下文中 userId 格式非法");
-        }
+    public AiToolUserInfoVO getUserInfo() {
+        int userId = SecurityUtils.getUserId();
 
         UserVO user = userService.getUserInfo(userId);
         List<RoleVO> roles = userService.getRolesByUserId(userId);
