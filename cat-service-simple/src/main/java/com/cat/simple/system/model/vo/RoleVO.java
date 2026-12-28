@@ -26,6 +26,12 @@ public class RoleVO implements Serializable {
     @Schema(description = "后台管理权限（0-否，1-是）")
     private String admin;
 
+    @Schema(description = "是否系统内置角色（内置角色禁止删除）")
+    private boolean builtIn;
+
+    @Schema(description = "权限配置是否只读（系统全权限角色置灰权限/API/admin 开关，仅允许改名）")
+    private boolean permissionReadonly;
+
     @Schema(description = "创建时间")
     private LocalDateTime createTime;
 

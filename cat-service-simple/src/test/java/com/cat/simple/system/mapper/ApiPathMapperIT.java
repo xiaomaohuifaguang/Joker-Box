@@ -52,10 +52,10 @@ class ApiPathMapperIT {
         assertThat(apiPathMapper.selectServers()).contains(server);
         assertThat(apiPathMapper.selectGroups(server)).containsExactly(group);
         assertThat(apiPathMapper.selectListByRoleId(null, server, group)).hasSize(1);
-        assertThat(apiPathMapper.selectListByMenuId(-999, server, group)).hasSize(1);
+        assertThat(apiPathMapper.selectListByPermissionId(-999, server, group)).hasSize(1);
         assertThat(apiPathMapper.selectAllByRoleId(-999)).isEmpty();
         assertThat(apiPathMapper.deleteStaleRoleApi(server, List.of(path))).isGreaterThanOrEqualTo(0);
-        assertThat(apiPathMapper.deleteStaleMenuApi(server, List.of(path))).isGreaterThanOrEqualTo(0);
+        assertThat(apiPathMapper.deleteStalePermissionApi(server, List.of(path))).isGreaterThanOrEqualTo(0);
     }
 
 }

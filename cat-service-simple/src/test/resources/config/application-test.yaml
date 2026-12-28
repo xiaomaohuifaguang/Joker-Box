@@ -47,3 +47,4 @@ cat:
       - /auth/register
       - /auth/mailCode
       - /auth/avatar
+      - /permission/myAccess

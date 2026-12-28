@@ -33,45 +33,24 @@
           AND ur.user_id = #{userId}
     </select>
 
-    <select id="getRoleByPath" resultType="com.cat.simple.system.model.entity.RoleDO">
-        SELECT DISTINCT
-            id,
-            name,
-            admin,
-            deleted,
-            create_time,
-            update_time
-        FROM (
-            SELECT
-                role.id,
-                role.name,
-                role.admin,
-                role.deleted,
-                role.create_time,
-                role.update_time
-            FROM cat_role role
-            INNER JOIN cat_role_api re ON role.id = re.role_id
-            INNER JOIN cat_api_path api ON re.api_path = api.path AND re.server = api.server
-            WHERE role.deleted = '0'
-              AND api.server = #{server}
-              AND api.path = #{apiPath}
-            UNION ALL
-            SELECT
-                role.id,
-                role.name,
-                role.admin,
-                role.deleted,
-                role.create_time,
-                role.update_time
-            FROM cat_role role
-            INNER JOIN cat_role_menu crm ON role.id = crm.role_id
-            INNER JOIN cat_menu cm ON crm.menu_id = cm.id
-            INNER JOIN cat_menu_api cma ON cm.id = cma.menu_id
-            INNER JOIN cat_api_path api ON cma.api_path = api.path AND cma.server = api.server
-            WHERE role.deleted = '0'
-              AND api.server = #{server}
-              AND api.path = #{apiPath}
-        ) total
+    <select id="selectRoleIdsByDirectApiPath" resultType="java.lang.Integer">
+        SELECT DISTINCT role.id
+        FROM cat_role role
+        INNER JOIN cat_role_api re ON role.id = re.role_id
+        WHERE role.deleted = '0'
+          AND re.server = #{server}
+          AND re.api_path = #{apiPath}
+    </select>
+
+    <select id="selectRoleIdsByPermissionIds" resultType="java.lang.Integer">
+        SELECT DISTINCT role.id
+        FROM cat_role role
+        INNER JOIN cat_role_permission crp ON role.id = crp.role_id
+        WHERE role.deleted = '0'
+          AND crp.permission_id IN
+        <foreach collection="permissionIds" item="permissionId" open="(" separator="," close=")">
+            #{permissionId}
+        </foreach>
     </select>
 
     <select id="countActiveUsersByRoleId" resultType="long">
@@ -106,8 +85,8 @@
         WHERE role_id = #{roleId}
     </delete>
 
-    <delete id="deleteRoleMenuRelation">
-        DELETE FROM cat_role_menu
+    <delete id="deleteRolePermissionRelation">
+        DELETE FROM cat_role_permission
         WHERE role_id = #{roleId}
     </delete>
 
@@ -128,20 +107,17 @@
         ) insertTmp
     </insert>
 
-    <insert id="insertRoleMenuRelation">
-        INSERT INTO cat_role_menu
-        SELECT *
-        FROM (
-            SELECT
-                #{roleId},
-                id,
-                #{updateTime}
-            FROM cat_menu
-            WHERE id IN
-            <foreach collection="menuIds" item="menuId" open="(" separator="," close=")">
-                #{menuId}
-            </foreach>
-        ) insertTmp
+    <insert id="insertRolePermissionRelation">
+        INSERT INTO cat_role_permission (role_id, permission_id, create_time)
+        SELECT
+            #{roleId},
+            id,
+            #{createTime}
+        FROM cat_permission
+        WHERE id IN
+        <foreach collection="permissionIds" item="permissionId" open="(" separator="," close=")">
+            #{permissionId}
+        </foreach>
     </insert>
 
 </mapper>

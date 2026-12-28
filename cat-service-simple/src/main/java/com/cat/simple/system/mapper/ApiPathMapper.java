@@ -25,14 +25,14 @@ public interface ApiPathMapper extends BaseMapper<ApiPathDO> {
                                            @Param("server") String server,
                                            @Param("groupName") String groupName);
 
-    List<ApiPathBindVO> selectListByMenuId(@Param("menuId") Integer menuId,
-                                           @Param("server") String server,
-                                           @Param("groupName") String groupName);
+    List<ApiPathBindVO> selectListByPermissionId(@Param("permissionId") Integer permissionId,
+                                                 @Param("server") String server,
+                                                 @Param("groupName") String groupName);
 
     List<ApiPathDO> selectAllByRoleId(@Param("roleId") Integer roleId);
 
     int deleteStaleRoleApi(@Param("server") String server, @Param("paths") List<String> paths);
 
-    int deleteStaleMenuApi(@Param("server") String server, @Param("paths") List<String> paths);
+    int deleteStalePermissionApi(@Param("server") String server, @Param("paths") List<String> paths);
 
 }

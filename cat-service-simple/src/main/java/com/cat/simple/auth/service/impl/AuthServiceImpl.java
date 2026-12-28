@@ -25,7 +25,6 @@ import com.cat.simple.system.mapper.UserMapper;
 import com.cat.simple.system.model.entity.UserDO;
 import com.cat.simple.system.model.entity.UserExtendDO;
 import com.cat.simple.system.model.vo.UserExtendVO;
-import com.cat.simple.system.service.MenuService;
 import com.cat.simple.system.service.RoleService;
 import com.cat.simple.system.service.UserService;
 import jakarta.servlet.http.HttpServletResponse;
@@ -50,7 +49,6 @@ public class AuthServiceImpl implements AuthService {
 
     private final UserService userService;
     private final RoleService roleService;
-    private final MenuService menuService;
     private final MailService mailService;
     private final FileService fileService;
     private final UserMapper userMapper;
@@ -215,7 +213,6 @@ public class AuthServiceImpl implements AuthService {
             vo.setPhone(extend.getPhone());
         }
 
-        vo.setAuthPaths(menuService.queryAllPathByAuth());
         return vo;
     }
 

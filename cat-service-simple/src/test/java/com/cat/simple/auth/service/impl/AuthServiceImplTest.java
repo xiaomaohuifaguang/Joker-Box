@@ -23,7 +23,6 @@ import com.cat.simple.system.model.entity.UserExtendDO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
 import com.cat.simple.system.model.vo.UserExtendVO;
-import com.cat.simple.system.service.MenuService;
 import com.cat.simple.system.service.RoleService;
 import com.cat.simple.system.service.UserService;
 import org.junit.jupiter.api.AfterEach;
@@ -65,8 +64,6 @@ class AuthServiceImplTest {
     private UserService userService;
     @Mock
     private RoleService roleService;
-    @Mock
-    private MenuService menuService;
     @Mock
     private MailService mailService;
     @Mock
@@ -181,7 +178,6 @@ class AuthServiceImplTest {
         when(roleService.listByIds(List.of(2))).thenReturn(List.of(role));
         when(userService.buildOrgsByIds(List.of(10))).thenReturn(List.of(org));
         when(userService.getUserExtendCached(1001)).thenReturn(extend);
-        when(menuService.queryAllPathByAuth()).thenReturn(List.of("/dashboard", "/system/user"));
 
         // when
         CurrentUserVO vo = authService.currentUserInfo();
@@ -195,7 +191,6 @@ class AuthServiceImplTest {
         assertThat(vo.getOrgs()).containsExactly(org);
         assertThat(vo.getMail()).isEqualTo("alice@example.com");
         assertThat(vo.getPhone()).isEqualTo(13800138000L);
-        assertThat(vo.getAuthPaths()).containsExactly("/dashboard", "/system/user");
         verifyNoInteractions(userMapper, userExtendMapper);
     }
 

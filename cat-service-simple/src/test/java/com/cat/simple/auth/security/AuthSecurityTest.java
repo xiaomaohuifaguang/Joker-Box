@@ -13,7 +13,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.util.Collections;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,14 +64,19 @@ class AuthSecurityTest {
         assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/dynamicForm/custom/action")).isTrue();
         verifyNoInteractions(roleService);
 
-        // 未登录访问自服务路径不直放，仍委派 RoleService.allow（传空角色支持动态白名单）
-        when(roleService.allow(Collections.emptyList(), "joker-box", "/auth/userInfo")).thenReturn(false);
+        // 内部超管直放，不查 RoleService
+        LoginUser superAdmin = TestSecuritySupport.adminUser();
+        assertThat(authorizer.isAllowed(superAdmin, "joker-box", "POST", "/any/path")).isTrue();
+        verifyNoInteractions(roleService);
+
+        // 未登录访问自服务路径不直放，仍委派 RoleService.allow（支持 FRONT PUBLIC）
+        when(roleService.allow((LoginUser) null, "joker-box", "/auth/userInfo")).thenReturn(false);
         assertThat(authorizer.isAllowed(null, "joker-box", "GET", "/auth/userInfo")).isFalse();
 
         // 普通路径委派 RoleService.allow
-        when(roleService.allow(List.of(2), "joker-box", "/user/queryPage")).thenReturn(true);
+        when(roleService.allow(user, "joker-box", "/user/queryPage")).thenReturn(true);
         assertThat(authorizer.isAllowed(user, "joker-box", "POST", "/user/queryPage")).isTrue();
-        verify(roleService).allow(List.of(2), "joker-box", "/user/queryPage");
+        verify(roleService).allow(user, "joker-box", "/user/queryPage");
     }
 
     @Test

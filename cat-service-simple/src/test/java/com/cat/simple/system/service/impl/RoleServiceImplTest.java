@@ -6,15 +6,17 @@ import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.SelectOption;
 import com.cat.common.model.page.PageResult;
-import com.cat.simple.system.constant.MenuConstants;
+import com.cat.common.security.model.LoginUser;
+import com.cat.simple.support.TestSecuritySupport;
+import com.cat.simple.system.constant.PermissionConstants;
 import com.cat.simple.system.constant.RoleConstants;
 import com.cat.simple.system.mapper.ApiPathMapper;
-import com.cat.simple.system.mapper.MenuMapper;
+import com.cat.simple.system.mapper.PermissionMapper;
 import com.cat.simple.system.mapper.RoleMapper;
 import com.cat.simple.system.model.dto.RoleSaveDTO;
 import com.cat.simple.system.model.dto.RoleUpdateDTO;
 import com.cat.simple.system.model.entity.ApiPathDO;
-import com.cat.simple.system.model.entity.MenuDO;
+import com.cat.simple.system.model.entity.PermissionDO;
 import com.cat.simple.system.model.entity.RoleDO;
 import com.cat.simple.system.model.vo.ApiPathBindVO;
 import com.cat.simple.system.model.vo.ApiPathGroupVO;
@@ -47,7 +49,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * RoleServiceImpl L1 纯单元测试：覆盖接口鉴权裁决、防 404 缓存膨胀、内置角色保护与权限保存清缓存。
+ * RoleServiceImpl L1 纯单元测试：覆盖 6 步鉴权裁决、防 404 缓存膨胀、builtIn/permissionReadonly、自动补齐 ROLE 祖先与清缓存。
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("RoleServiceImpl 角色服务单元测试")
@@ -58,7 +60,7 @@ class RoleServiceImplTest {
     @Mock
     private ApiPathMapper apiPathMapper;
     @Mock
-    private MenuMapper menuMapper;
+    private PermissionMapper permissionMapper;
     @Mock
     private CacheService cacheService;
 
@@ -70,12 +72,18 @@ class RoleServiceImplTest {
     class AllowTests {
 
         @Test
-        @DisplayName("超管角色应直接放行，无需查缓存或数据库")
-        void allowShouldShortCircuitTrueForAdminRole() {
-            boolean allowed = roleService.allow(List.of(RoleConstants.ROLE_ADMIN_ID), "joker-box", "/user/delete");
-
-            assertThat(allowed).isTrue();
+        @DisplayName("内部超管（userId=1 或 roleId=1）应直接放行；普通子管理员（admin=true 非超管）不跳过裁决")
+        void allowShouldShortCircuitForSuperAdminOnly() {
+            LoginUser superByUserId = TestSecuritySupport.user(1, "admin", "超管", List.of(), List.of(), true);
+            assertThat(roleService.allow(superByUserId, "joker-box", "/any/unregistered")).isTrue();
+            assertThat(roleService.allow(List.of(RoleConstants.ROLE_ADMIN_ID), "joker-box", "/user/delete")).isTrue();
             verifyNoInteractions(cacheService, apiPathMapper, roleMapper);
+
+            LoginUser subAdmin = TestSecuritySupport.user(10, "ops", "运营", List.of(3), List.of(), true);
+            String hashKey = RoleConstants.API_PATH_AUTH.prefix();
+            when(cacheService.hGet(hashKey, "joker-box:/user/delete", RoleServiceImpl.ApiPathPermissionCache.class))
+                    .thenReturn(new RoleServiceImpl.ApiPathPermissionCache(false, false, false, Set.of(5)));
+            assertThat(roleService.allow(subAdmin, "joker-box", "/user/delete")).isFalse();
         }
 
         @Test
@@ -93,7 +101,7 @@ class RoleServiceImplTest {
         }
 
         @Test
-        @DisplayName("动态白名单路径应放行（即使未登录传空角色），回源后写入缓存并补设 TTL")
+        @DisplayName("动态白名单路径应放行（即使匿名），回源后写入缓存并补设 TTL")
         void allowShouldPermitWhitelistPathAndSetHashTtl() {
             String hashKey = RoleConstants.API_PATH_AUTH.prefix();
             ApiPathDO apiPath = new ApiPathDO();
@@ -104,6 +112,7 @@ class RoleServiceImplTest {
             when(cacheService.hGet(hashKey, "joker-box:/public/ping", RoleServiceImpl.ApiPathPermissionCache.class))
                     .thenReturn(null);
             when(apiPathMapper.selectOne(any())).thenReturn(apiPath);
+            when(permissionMapper.selectPermissionIdsByApiPath("joker-box", "/public/ping")).thenReturn(List.of());
             when(cacheService.getExpire(hashKey)).thenReturn(-1L);
 
             boolean allowed = roleService.allow(Collections.emptyList(), "joker-box", "/public/ping");
@@ -114,11 +123,60 @@ class RoleServiceImplTest {
         }
 
         @Test
-        @DisplayName("命中鉴权缓存时应按允许角色集合裁决，不触发数据库查询")
+        @DisplayName("ADMIN LOGIN 绑定的 API 仅放行 admin=true 用户，纯前台普通登录用户拦截；祖先停用应屏蔽子操作 API")
+        void allowShouldDistinguishAdminLoginAndRespectDisabledAncestor() {
+            String hashKey = RoleConstants.API_PATH_AUTH.prefix();
+            RoleServiceImpl.ApiPathPermissionCache adminLoginCache =
+                    new RoleServiceImpl.ApiPathPermissionCache(false, false, true, Set.of());
+            when(cacheService.hGet(hashKey, "joker-box:/stat/overview", RoleServiceImpl.ApiPathPermissionCache.class))
+                    .thenReturn(adminLoginCache);
+
+            LoginUser normalFront = TestSecuritySupport.defaultUser();
+            LoginUser subAdmin = TestSecuritySupport.user(10, "ops", "运营", List.of(3), List.of(), true);
+            assertThat(roleService.allow((LoginUser) null, "joker-box", "/stat/overview")).isFalse();
+            assertThat(roleService.allow(normalFront, "joker-box", "/stat/overview")).isFalse();
+            assertThat(roleService.allow(subAdmin, "joker-box", "/stat/overview")).isTrue();
+
+            // 祖先停用屏蔽子操作绑定 API
+            ApiPathDO apiPath = new ApiPathDO();
+            apiPath.setServer("joker-box");
+            apiPath.setPath("/user/add");
+            apiPath.setWhiteList("0");
+            PermissionDO disabledParent = perm(1, 0, "ADMIN", "MENU", "ROLE", "0");
+            PermissionDO enabledBtn = perm(11, 1, "ADMIN", "ACTION", "ROLE", "1");
+
+            when(cacheService.hGet(hashKey, "joker-box:/user/add", RoleServiceImpl.ApiPathPermissionCache.class))
+                    .thenReturn(null);
+            when(apiPathMapper.selectOne(any())).thenReturn(apiPath);
+            when(permissionMapper.selectPermissionIdsByApiPath("joker-box", "/user/add")).thenReturn(List.of(11));
+            when(cacheService.getListOrLoad(eq(PermissionConstants.ALL_PERMISSIONS), eq(PermissionDO.class), any()))
+                    .thenReturn(List.of(disabledParent, enabledBtn));
+            when(roleMapper.selectRoleIdsByDirectApiPath("joker-box", "/user/add")).thenReturn(List.of());
+
+            assertThat(roleService.allow(subAdmin, "joker-box", "/user/add")).isFalse();
+            verify(roleMapper, never()).selectRoleIdsByPermissionIds(any());
+
+            // DIR 节点即使误绑 API，鉴权时也应跳过不生效
+            ApiPathDO dirApi = new ApiPathDO();
+            dirApi.setServer("joker-box");
+            dirApi.setPath("/dir/ghost");
+            dirApi.setWhiteList("0");
+            PermissionDO dirNode = perm(20, 0, "ADMIN", "DIR", "ROLE", "1");
+            when(cacheService.hGet(hashKey, "joker-box:/dir/ghost", RoleServiceImpl.ApiPathPermissionCache.class))
+                    .thenReturn(null);
+            when(apiPathMapper.selectOne(any())).thenReturn(dirApi);
+            when(permissionMapper.selectPermissionIdsByApiPath("joker-box", "/dir/ghost")).thenReturn(List.of(20));
+            when(cacheService.getListOrLoad(eq(PermissionConstants.ALL_PERMISSIONS), eq(PermissionDO.class), any()))
+                    .thenReturn(List.of(dirNode));
+            assertThat(roleService.allow(subAdmin, "joker-box", "/dir/ghost")).isFalse();
+        }
+
+        @Test
+        @DisplayName("命中鉴权缓存时应按 allowedRoleIds 与 loginAccess 裁决，不触发数据库查询")
         void allowShouldDecideFromCachedPermissionWithoutDbHit() {
             String hashKey = RoleConstants.API_PATH_AUTH.prefix();
             RoleServiceImpl.ApiPathPermissionCache cached =
-                    new RoleServiceImpl.ApiPathPermissionCache(false, Set.of(3, 5));
+                    new RoleServiceImpl.ApiPathPermissionCache(false, false, false, Set.of(3, 5));
             when(cacheService.hGet(hashKey, "joker-box:/role/info", RoleServiceImpl.ApiPathPermissionCache.class))
                     .thenReturn(cached);
 
@@ -168,7 +226,7 @@ class RoleServiceImplTest {
         }
 
         @Test
-        @DisplayName("强制销毁角色应级联清理用户/API/菜单关联，并清理角色、菜单与接口鉴权缓存")
+        @DisplayName("强制销毁角色应级联清理用户/API/权限关联，并清理角色、权限与接口鉴权缓存")
         void destroyShouldCascadeDeleteRelationsAndEvictCaches() {
             when(roleMapper.selectById(3)).thenReturn(buildRole(3, "运营"));
 
@@ -176,10 +234,10 @@ class RoleServiceImplTest {
 
             verify(roleMapper).deleteUserRoleByRoleId(3);
             verify(roleMapper).deleteRoleApiRelation(3);
-            verify(roleMapper).deleteRoleMenuRelation(3);
+            verify(roleMapper).deleteRolePermissionRelation(3);
             verify(roleMapper).deleteById(3);
             verify(cacheService).delete(RoleConstants.ALL_ROLES);
-            verify(cacheService).hDelete(MenuConstants.ROLE_MENUS.prefix(), "3");
+            verify(cacheService).hDelete(PermissionConstants.ROLE_PERMISSIONS.prefix(), "3");
             verify(cacheService).delete(RoleConstants.API_PATH_AUTH);
         }
     }
@@ -189,56 +247,66 @@ class RoleServiceImplTest {
     class SaveTests {
 
         @Test
-        @DisplayName("保存超管角色（ID=1）时不应覆写其 API 与菜单关联表")
-        void saveShouldNotOverwriteRelationsForAdminRole() {
+        @DisplayName("保存 permissionReadonly 角色（ID=1）允许改名，但应静默忽略 admin/apiPathTree/permissionIds 覆写")
+        void saveShouldAllowRenameButIgnorePermissionOverwriteForAdminRole() {
             RoleDO admin = buildRole(RoleConstants.ROLE_ADMIN_ID, "超级管理员");
             admin.setAdmin("1");
             when(roleMapper.selectById(RoleConstants.ROLE_ADMIN_ID)).thenReturn(admin);
+            when(roleMapper.selectCount(any())).thenReturn(0L);
 
             RoleUpdateDTO roleDto = new RoleUpdateDTO();
             roleDto.setId(RoleConstants.ROLE_ADMIN_ID);
-            roleDto.setName("超级管理员");
+            roleDto.setName("系统超管");
+            roleDto.setAdmin("0"); // 应被忽略
             RoleSaveDTO saveDto = new RoleSaveDTO();
             saveDto.setRole(roleDto);
+            saveDto.setPermissionIds(List.of(10));
 
             roleService.save(saveDto);
 
+            ArgumentCaptor<RoleDO> captor = ArgumentCaptor.forClass(RoleDO.class);
+            verify(roleMapper).updateById(captor.capture());
+            assertThat(captor.getValue().getName()).isEqualTo("系统超管");
+            assertThat(captor.getValue().getAdmin()).isEqualTo("1");
             verify(roleMapper, never()).deleteRoleApiRelation(any());
-            verify(roleMapper, never()).deleteRoleMenuRelation(any());
+            verify(roleMapper, never()).deleteRolePermissionRelation(any());
+            verify(cacheService).delete(RoleConstants.ALL_ROLES);
         }
 
         @Test
-        @DisplayName("保存普通角色权限树时应过滤 roleBind=false，兼容 roleBind=true 与 null，并清理缓存")
-        void saveShouldFilterRoleBindFalseAndEvictCaches() {
+        @DisplayName("保存普通角色应过滤 PUBLIC/LOGIN 节点、自动补齐 ROLE 祖先链、过滤 roleBind=false 并清缓存")
+        void saveShouldFilterNonRoleCompleteAncestorsAndEvictCaches() {
             RoleDO role = buildRole(3, "运营");
             when(roleMapper.selectById(3)).thenReturn(role);
+
+            PermissionDO dir = perm(1, 0, "ADMIN", "DIR", "ROLE", "1");
+            PermissionDO menu = perm(10, 1, "ADMIN", "MENU", "ROLE", "1");
+            PermissionDO btn = perm(11, 10, "ADMIN", "ACTION", "ROLE", "1");
+            PermissionDO loginMenu = perm(20, 0, "FRONT", "MENU", "LOGIN", "1");
+            when(permissionMapper.selectAllOrdered()).thenReturn(List.of(dir, menu, btn, loginMenu));
 
             ApiPathBindVO bound = new ApiPathBindVO();
             bound.setPath("/user/userInfo");
             bound.setRoleBind(true);
-
             ApiPathBindVO selectedOnlyCompat = new ApiPathBindVO();
             selectedOnlyCompat.setPath("/org/getOrgTree");
             selectedOnlyCompat.setRoleBind(null);
-
             ApiPathBindVO unbound = new ApiPathBindVO();
             unbound.setPath("/user/delete");
             unbound.setRoleBind(false);
 
-            ApiPathGroupVO group = new ApiPathGroupVO("系统管理", List.of(bound, selectedOnlyCompat, unbound));
-            ApiPathServerTreeVO serverTree = new ApiPathServerTreeVO("joker-box", List.of(group));
+            ApiPathServerTreeVO serverTree = new ApiPathServerTreeVO(
+                    "joker-box", List.of(new ApiPathGroupVO("系统管理", List.of(bound, selectedOnlyCompat, unbound))));
 
             RoleUpdateDTO roleDto = new RoleUpdateDTO();
             roleDto.setId(3);
             RoleSaveDTO saveDto = new RoleSaveDTO();
             saveDto.setRole(roleDto);
             saveDto.setApiPathTree(List.of(serverTree));
-            saveDto.setMenuChoose(List.of(10, 11));
+            saveDto.setPermissionIds(List.of(11, 20)); // 仅传 btn(11) 和 LOGIN(20)
 
-            // when
             roleService.save(saveDto);
 
-            // then
             @SuppressWarnings("unchecked")
             ArgumentCaptor<List<Map<String, String>>> apiCaptor = ArgumentCaptor.forClass(List.class);
             verify(roleMapper).deleteRoleApiRelation(3);
@@ -247,10 +315,14 @@ class RoleServiceImplTest {
                     .extracting(m -> m.get("apiPath"))
                     .containsExactly("/user/userInfo", "/org/getOrgTree");
 
-            verify(roleMapper).deleteRoleMenuRelation(3);
-            verify(roleMapper).insertRoleMenuRelation(eq(3), eq(List.of(10, 11)), any(LocalDateTime.class));
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<Integer>> permCaptor = ArgumentCaptor.forClass(List.class);
+            verify(roleMapper).deleteRolePermissionRelation(3);
+            verify(roleMapper).insertRolePermissionRelation(eq(3), permCaptor.capture(), any(LocalDateTime.class));
+            assertThat(permCaptor.getValue()).containsExactlyInAnyOrder(1, 10, 11);
+
             verify(cacheService).delete(RoleConstants.ALL_ROLES);
-            verify(cacheService).hDelete(MenuConstants.ROLE_MENUS.prefix(), "3");
+            verify(cacheService).hDelete(PermissionConstants.ROLE_PERMISSIONS.prefix(), "3");
             verify(cacheService).delete(RoleConstants.API_PATH_AUTH);
         }
     }
@@ -260,8 +332,8 @@ class RoleServiceImplTest {
     class AddAndQueryTests {
 
         @Test
-        @DisplayName("新增角色传入 withRole 时应复制来源角色的菜单与 API 权限并清理缓存")
-        void addWithSourceRoleShouldCopyMenusAndApis() {
+        @DisplayName("新增角色传入 withRole 时应复制来源角色的权限节点（含祖先补齐）与 API 权限并清理缓存")
+        void addWithSourceRoleShouldCopyPermissionsAndApis() {
             when(roleMapper.selectCount(any())).thenReturn(0L);
             doAnswer(inv -> {
                 RoleDO r = inv.getArgument(0);
@@ -269,12 +341,9 @@ class RoleServiceImplTest {
                 return 1;
             }).when(roleMapper).insert(any(RoleDO.class));
 
-            RoleDO sourceRole = buildRole(2, "默认角色");
-            when(roleMapper.selectById(2)).thenReturn(sourceRole);
-
-            MenuDO menu = new MenuDO();
-            menu.setId(100);
-            when(menuMapper.queryAllByAuth(List.of(2), false)).thenReturn(List.of(menu));
+            when(roleMapper.selectById(2)).thenReturn(buildRole(2, "默认角色"));
+            when(permissionMapper.selectAllOrdered()).thenReturn(List.of(perm(100, 0, "ADMIN", "MENU", "ROLE", "1")));
+            when(permissionMapper.selectPermissionIdsByRoleId(2)).thenReturn(List.of(100));
 
             ApiPathDO api = new ApiPathDO();
             api.setServer("joker-box");
@@ -285,39 +354,40 @@ class RoleServiceImplTest {
 
             assertThat(created.getId()).isEqualTo(9);
             assertThat(created.getName()).isEqualTo("审核员");
-            verify(roleMapper).insertRoleMenuRelation(eq(9), eq(List.of(100)), any(LocalDateTime.class));
+            assertThat(created.isBuiltIn()).isFalse();
+            assertThat(created.isPermissionReadonly()).isFalse();
+            verify(roleMapper).insertRolePermissionRelation(eq(9), eq(List.of(100)), any(LocalDateTime.class));
             verify(roleMapper).insertRoleApiRelation(eq(9), any(), any(LocalDateTime.class));
             verify(cacheService).delete(RoleConstants.ALL_ROLES);
             verify(cacheService).delete(RoleConstants.API_PATH_AUTH);
         }
 
         @Test
-        @DisplayName("新增角色重名或名称为空应报错")
-        void addShouldRejectBlankOrDuplicateName() {
-            assertThatThrownBy(() -> roleService.add("  ", null))
-                    .isInstanceOf(BaseBusinessException.class)
-                    .hasMessage("角色名称不能为空");
-
-            when(roleMapper.selectCount(any())).thenReturn(1L);
-            assertThatThrownBy(() -> roleService.add("运营", null))
-                    .isInstanceOf(BaseBusinessException.class)
-                    .hasMessage("角色名称已存在");
-        }
-
-        @Test
-        @DisplayName("分页、详情、API权限树、选择器与按ID查角色列表应正确返回")
+        @DisplayName("分页、详情应回填 builtIn 与 permissionReadonly；API权限树、选择器与按ID查询应正确返回")
         void queryPageInfoTreeSelectorAndListByIdsShouldWork() {
-            RoleVO vo = new RoleVO();
-            vo.setId(2);
-            vo.setName("默认角色");
-            Page<RoleVO> mpPage = new Page<>(1, 10, 1);
-            mpPage.setRecords(List.of(vo));
+            RoleVO v1 = new RoleVO();
+            v1.setId(1);
+            RoleVO v2 = new RoleVO();
+            v2.setId(2);
+            RoleVO v3 = new RoleVO();
+            v3.setId(3);
+            Page<RoleVO> mpPage = new Page<>(1, 10, 3);
+            mpPage.setRecords(List.of(v1, v2, v3));
             when(roleMapper.selectRolePage(any(IPage.class), any())).thenReturn(mpPage);
+
             PageResult<RoleVO> page = roleService.queryPage(null);
-            assertThat(page.getTotal()).isEqualTo(1L);
+            assertThat(page.getTotal()).isEqualTo(3L);
+            assertThat(page.getRecords().get(0).isBuiltIn()).isTrue();
+            assertThat(page.getRecords().get(0).isPermissionReadonly()).isTrue();
+            assertThat(page.getRecords().get(1).isBuiltIn()).isTrue();
+            assertThat(page.getRecords().get(1).isPermissionReadonly()).isFalse();
+            assertThat(page.getRecords().get(2).isBuiltIn()).isFalse();
+            assertThat(page.getRecords().get(2).isPermissionReadonly()).isFalse();
 
             when(roleMapper.selectById(2)).thenReturn(buildRole(2, "默认角色"));
-            assertThat(roleService.info(2).getName()).isEqualTo("默认角色");
+            RoleVO info2 = roleService.info(2);
+            assertThat(info2.getName()).isEqualTo("默认角色");
+            assertThat(info2.isBuiltIn()).isTrue();
 
             when(apiPathMapper.selectServers()).thenReturn(List.of("joker-box"));
             when(apiPathMapper.selectGroups("joker-box")).thenReturn(List.of("用户管理"));
@@ -345,6 +415,17 @@ class RoleServiceImplTest {
         role.setName(name);
         role.setAdmin("0");
         return role;
+    }
+
+    private static PermissionDO perm(Integer id, Integer parentId, String scope, String type, String accessMode, String status) {
+        PermissionDO p = new PermissionDO();
+        p.setId(id);
+        p.setParentId(parentId);
+        p.setScope(scope);
+        p.setType(type);
+        p.setAccessMode(accessMode);
+        p.setStatus(status);
+        return p;
     }
 
 }

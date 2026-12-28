@@ -93,7 +93,7 @@ class ApiPathServiceImplTest {
         verify(apiPathMapper).insert(any(ApiPathDO.class));
         verify(apiPathMapper).update(eq(null), any());
         verify(apiPathMapper).deleteStaleRoleApi("joker-box", List.of("/user/newApi", "/user/userInfo"));
-        verify(apiPathMapper).deleteStaleMenuApi("joker-box", List.of("/user/newApi", "/user/userInfo"));
+        verify(apiPathMapper).deleteStalePermissionApi("joker-box", List.of("/user/newApi", "/user/userInfo"));
         verify(apiPathMapper).delete(any());
         verify(cacheService).delete(RoleConstants.API_PATH_AUTH);
     }

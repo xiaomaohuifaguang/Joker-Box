@@ -16,6 +16,9 @@ import com.cat.simple.system.model.dto.ApiPathQueryDTO;
 import com.cat.simple.system.model.dto.ApiPathSaveDTO;
 import com.cat.simple.system.model.dto.ApiPathUpdateDTO;
 import com.cat.simple.system.model.entity.ApiPathDO;
+import com.cat.simple.system.model.vo.ApiPathBindVO;
+import com.cat.simple.system.model.vo.ApiPathGroupVO;
+import com.cat.simple.system.model.vo.ApiPathServerTreeVO;
 import com.cat.simple.system.model.vo.ApiPathVO;
 import com.cat.simple.system.service.ApiPathService;
 import lombok.RequiredArgsConstructor;
@@ -26,7 +29,11 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
 
 /**
  * API 路径管理服务实现
@@ -56,7 +63,7 @@ public class ApiPathServiceImpl implements ApiPathService {
         }
 
         apiPathMapper.deleteStaleRoleApi(trimmedServer, retainedPaths);
-        apiPathMapper.deleteStaleMenuApi(trimmedServer, retainedPaths);
+        apiPathMapper.deleteStalePermissionApi(trimmedServer, retainedPaths);
         apiPathMapper.delete(Wrappers.<ApiPathDO>lambdaQuery()
                 .eq(ApiPathDO::getServer, trimmedServer)
                 .notIn(ApiPathDO::getPath, retainedPaths));
@@ -123,6 +130,56 @@ public class ApiPathServiceImpl implements ApiPathService {
                     .setChildren(children));
         }
         return result;
+    }
+
+    /**
+     * 构建「服务 → 分组 → API」关系树（供同域 RoleServiceImpl / PermissionServiceImpl 复用）
+     */
+    static List<ApiPathServerTreeVO> buildApiPathTree(ApiPathMapper mapper,
+                                                      BiFunction<String, String, List<ApiPathBindVO>> loader) {
+        List<String> servers = mapper.selectServers();
+        List<ApiPathServerTreeVO> result = new ArrayList<>(servers.size());
+        for (String server : servers) {
+            List<String> groups = mapper.selectGroups(server);
+            List<ApiPathGroupVO> groupVos = new ArrayList<>(groups.size());
+            for (String groupName : groups) {
+                groupVos.add(new ApiPathGroupVO(groupName, loader.apply(server, groupName)));
+            }
+            result.add(new ApiPathServerTreeVO(server, groupVos));
+        }
+        return result;
+    }
+
+    /**
+     * 从 API 路径关系树提取待绑定关联（跳过 roleBind == false 的项，兼容仅传选中项与传全量树）
+     */
+    static List<Map<String, String>> extractApiRelations(List<ApiPathServerTreeVO> apiPathTree) {
+        if (CollectionUtils.isEmpty(apiPathTree)) {
+            return Collections.emptyList();
+        }
+        List<Map<String, String>> relations = new ArrayList<>();
+        for (ApiPathServerTreeVO serverNode : apiPathTree) {
+            if (serverNode == null || CollectionUtils.isEmpty(serverNode.getGroups())) {
+                continue;
+            }
+            String server = serverNode.getServer();
+            for (ApiPathGroupVO group : serverNode.getGroups()) {
+                if (group == null || CollectionUtils.isEmpty(group.getApiPaths())) {
+                    continue;
+                }
+                for (ApiPathBindVO apiPath : group.getApiPaths()) {
+                    if (apiPath == null || !StringUtils.hasText(apiPath.getPath())
+                            || Boolean.FALSE.equals(apiPath.getRoleBind())) {
+                        continue;
+                    }
+                    Map<String, String> item = new HashMap<>(4);
+                    item.put("server", server);
+                    item.put("apiPath", apiPath.getPath());
+                    relations.add(item);
+                }
+            }
+        }
+        return relations;
     }
 
     private void upsertSingle(String server, ApiPathSaveDTO dto) {

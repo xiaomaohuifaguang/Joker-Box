@@ -13,7 +13,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 | 目录 | 定位 | 详细文档 |
 |---|---|---|
 | `config/` | 服务级共享配置（MyBatis 扫描、密码编码器兼容、线程池舱壁配置） | [README](./src/main/java/com/cat/simple/config/README.md) |
-| `system/` | RBAC 核心域：用户、角色、菜单、组织机构、API 路径管理 | [README](./src/main/java/com/cat/simple/system/README.md) |
+| `system/` | RBAC 核心域：用户、角色、统一权限资源（目录/菜单/路由/操作）、组织机构、API 路径管理 | [README](./src/main/java/com/cat/simple/system/README.md) |
 | `auth/` | 认证鉴权域：登录/注册/登出、JWT 多端令牌、个人资料与头像、Security SPI | [README](./src/main/java/com/cat/simple/auth/README.md) |
 | `mail/` | 邮件域：FreeMarker 模板渲染、验证码防刷、异步发送与发送记录 | [README](./src/main/java/com/cat/simple/mail/README.md) |
 | `file/` | 文件域：MinIO/S3 流式上传、Range 分片下载、普通文件与头像管理 | [README](./src/main/java/com/cat/simple/file/README.md) |

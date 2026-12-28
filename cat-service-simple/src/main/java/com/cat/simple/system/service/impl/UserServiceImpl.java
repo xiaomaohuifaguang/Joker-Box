@@ -336,8 +336,9 @@ public class UserServiceImpl implements UserService {
         List<Integer> roleIds = roles.stream()
                 .map(RoleDO::getId)
                 .toList();
-        boolean isAdmin = roles.stream().anyMatch(
-                r -> RoleConstants.ROLE_ADMIN_ID.equals(r.getId()) || "1".equals(r.getAdmin()));
+        boolean isAdmin = UserConstants.SUPER_ADMIN_USER_ID.equals(userId)
+                || roles.stream().anyMatch(
+                        r -> RoleConstants.ROLE_ADMIN_ID.equals(r.getId()) || "1".equals(r.getAdmin()));
         List<Integer> orgIds = orgMapper.getOrgIdsByUserId(userId);
 
         return new LoginUser()

@@ -8,20 +8,22 @@ import com.cat.common.model.SelectOption;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.mybatis.util.TransactionUtils;
-import com.cat.simple.system.constant.MenuConstants;
+import com.cat.common.security.model.LoginUser;
+import com.cat.simple.system.constant.PermissionConstants;
 import com.cat.simple.system.constant.RoleConstants;
+import com.cat.simple.system.enums.AccessModeEnum;
+import com.cat.simple.system.enums.PermissionScopeEnum;
+import com.cat.simple.system.enums.PermissionTypeEnum;
 import com.cat.simple.system.mapper.ApiPathMapper;
-import com.cat.simple.system.mapper.MenuMapper;
+import com.cat.simple.system.mapper.PermissionMapper;
 import com.cat.simple.system.mapper.RoleMapper;
 import com.cat.simple.system.model.convert.RoleConvert;
 import com.cat.simple.system.model.dto.RoleQueryDTO;
 import com.cat.simple.system.model.dto.RoleSaveDTO;
 import com.cat.simple.system.model.dto.RoleUpdateDTO;
 import com.cat.simple.system.model.entity.ApiPathDO;
-import com.cat.simple.system.model.entity.MenuDO;
+import com.cat.simple.system.model.entity.PermissionDO;
 import com.cat.simple.system.model.entity.RoleDO;
-import com.cat.simple.system.model.vo.ApiPathBindVO;
-import com.cat.simple.system.model.vo.ApiPathGroupVO;
 import com.cat.simple.system.model.vo.ApiPathServerTreeVO;
 import com.cat.simple.system.model.vo.RoleVO;
 import com.cat.simple.system.service.RoleService;
@@ -41,10 +43,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -56,45 +60,32 @@ public class RoleServiceImpl implements RoleService {
 
     private final RoleMapper roleMapper;
     private final ApiPathMapper apiPathMapper;
-    private final MenuMapper menuMapper;
+    private final PermissionMapper permissionMapper;
     private final CacheService cacheService;
 
     @Override
-    public List<RoleDO> getRoleByPath(String server, String path) {
-        return roleMapper.getRoleByPath(server, path);
+    public boolean allow(LoginUser loginUser, String server, String path) {
+        if (PermissionConstants.isSuperAdmin(loginUser)) {
+            return true;
+        }
+        return checkPermission(loginUser, loginUser == null ? null : loginUser.getRoleIds(), server, path);
     }
 
     @Override
     public boolean allow(List<Integer> roleIds, String server, String path) {
-        if (!CollectionUtils.isEmpty(roleIds)
-                && roleIds.contains(RoleConstants.ROLE_ADMIN_ID)) {
+        if (!CollectionUtils.isEmpty(roleIds) && roleIds.contains(RoleConstants.ROLE_ADMIN_ID)) {
             return true;
         }
-        if (!StringUtils.hasText(server) || !StringUtils.hasText(path)) {
-            return false;
-        }
-        ApiPathPermissionCache permission = getOrLoadPathPermission(server, path);
-        if (permission == null) {
-            return false;
-        }
-        if (permission.isWhiteList()) {
-            return true;
-        }
-        if (CollectionUtils.isEmpty(roleIds) || CollectionUtils.isEmpty(permission.getAllowedRoleIds())) {
-            return false;
-        }
-        for (Integer roleId : roleIds) {
-            if (permission.getAllowedRoleIds().contains(roleId)) {
-                return true;
-            }
-        }
-        return false;
+        return checkPermission(null, roleIds, server, path);
     }
 
     @Override
     public PageResult<RoleVO> queryPage(RoleQueryDTO query) {
         RoleQueryDTO param = query == null ? new RoleQueryDTO() : query;
         IPage<RoleVO> mpPage = roleMapper.selectRolePage(PageUtils.toPage(param), param);
+        if (mpPage != null && !CollectionUtils.isEmpty(mpPage.getRecords())) {
+            mpPage.getRecords().forEach(RoleConvert.INSTANCE::fillProtectionFlags);
+        }
         return PageUtils.toPageResult(mpPage);
     }
 
@@ -102,8 +93,7 @@ public class RoleServiceImpl implements RoleService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(Integer roleId) {
         validateDeletableRole(roleId);
-        RoleDO existing = roleMapper.selectById(roleId);
-        if (existing == null) {
+        if (roleMapper.selectById(roleId) == null) {
             throw new BaseBusinessException("角色不存在");
         }
         if (roleMapper.countActiveUsersByRoleId(roleId) > 0) {
@@ -112,7 +102,7 @@ public class RoleServiceImpl implements RoleService {
         if (roleMapper.countApiByRoleId(roleId) > 0) {
             throw new BaseBusinessException("角色仍有关联API，请先解除关联");
         }
-        roleMapper.deleteRoleMenuRelation(roleId);
+        roleMapper.deleteRolePermissionRelation(roleId);
         roleMapper.deleteById(roleId);
         evictRoleCacheAfterCommit(roleId);
     }
@@ -121,13 +111,12 @@ public class RoleServiceImpl implements RoleService {
     @Transactional(rollbackFor = Exception.class)
     public void destroy(Integer roleId) {
         validateDeletableRole(roleId);
-        RoleDO existing = roleMapper.selectById(roleId);
-        if (existing == null) {
+        if (roleMapper.selectById(roleId) == null) {
             throw new BaseBusinessException("角色不存在");
         }
         roleMapper.deleteUserRoleByRoleId(roleId);
         roleMapper.deleteRoleApiRelation(roleId);
-        roleMapper.deleteRoleMenuRelation(roleId);
+        roleMapper.deleteRolePermissionRelation(roleId);
         roleMapper.deleteById(roleId);
         evictRoleCacheAfterCommit(roleId);
     }
@@ -146,57 +135,36 @@ public class RoleServiceImpl implements RoleService {
         entity.setAdmin("0");
         roleMapper.insert(entity);
 
-        if (withRole != null) {
-            RoleDO sourceRole = roleMapper.selectById(withRole);
-            if (sourceRole != null) {
-                LocalDateTime now = LocalDateTime.now();
-                boolean sourceIsAdmin = RoleConstants.ROLE_ADMIN_ID.equals(sourceRole.getId());
-                List<Integer> menuIds = menuMapper.queryAllByAuth(Collections.singletonList(sourceRole.getId()), sourceIsAdmin)
-                        .stream()
-                        .map(MenuDO::getId)
-                        .distinct()
-                        .toList();
-                if (!menuIds.isEmpty()) {
-                    roleMapper.insertRoleMenuRelation(entity.getId(), menuIds, now);
-                }
-
-                List<ApiPathDO> sourceApis = apiPathMapper.selectAllByRoleId(sourceRole.getId());
-                if (!CollectionUtils.isEmpty(sourceApis)) {
-                    List<Map<String, String>> relations = sourceApis.stream()
-                            .map(api -> {
-                                Map<String, String> item = new HashMap<>(4);
-                                item.put("server", api.getServer());
-                                item.put("apiPath", api.getPath());
-                                return item;
-                            })
-                            .toList();
-                    roleMapper.insertRoleApiRelation(entity.getId(), relations, now);
-                }
-                evictRoleCacheAfterCommit(entity.getId());
-            } else {
-                evictAllRolesCacheAfterCommit();
+        if (withRole != null && roleMapper.selectById(withRole) != null) {
+            LocalDateTime now = LocalDateTime.now();
+            List<Integer> copiedPermIds = resolveCopiedPermissionIds(withRole);
+            if (!copiedPermIds.isEmpty()) {
+                roleMapper.insertRolePermissionRelation(entity.getId(), copiedPermIds, now);
             }
+            List<ApiPathDO> sourceApis = apiPathMapper.selectAllByRoleId(withRole);
+            if (!CollectionUtils.isEmpty(sourceApis)) {
+                List<Map<String, String>> relations = sourceApis.stream()
+                        .map(api -> {
+                            Map<String, String> item = new HashMap<>(4);
+                            item.put("server", api.getServer());
+                            item.put("apiPath", api.getPath());
+                            return item;
+                        })
+                        .toList();
+                roleMapper.insertRoleApiRelation(entity.getId(), relations, now);
+            }
+            evictRoleCacheAfterCommit(entity.getId());
         } else {
-            evictAllRolesCacheAfterCommit();
+            TransactionUtils.afterCommit(() -> cacheService.delete(RoleConstants.ALL_ROLES));
         }
-
         return RoleConvert.INSTANCE.toVO(entity);
     }
 
     @Override
     public List<ApiPathServerTreeVO> apiPathTree(Integer roleId) {
-        List<String> servers = apiPathMapper.selectServers();
-        List<ApiPathServerTreeVO> result = new ArrayList<>(servers.size());
-        for (String server : servers) {
-            List<String> groups = apiPathMapper.selectGroups(server);
-            List<ApiPathGroupVO> groupVos = new ArrayList<>(groups.size());
-            for (String groupName : groups) {
-                List<ApiPathBindVO> apiPaths = apiPathMapper.selectListByRoleId(roleId, server, groupName);
-                groupVos.add(new ApiPathGroupVO(groupName, apiPaths));
-            }
-            result.add(new ApiPathServerTreeVO(server, groupVos));
-        }
-        return result;
+        return ApiPathServiceImpl.buildApiPathTree(
+                apiPathMapper,
+                (server, groupName) -> apiPathMapper.selectListByRoleId(roleId, server, groupName));
     }
 
     @Override
@@ -226,37 +194,34 @@ public class RoleServiceImpl implements RoleService {
                 needUpdate = true;
             }
         }
-        if (StringUtils.hasText(roleDto.getAdmin()) && !Objects.equals(existing.getAdmin(), roleDto.getAdmin())) {
-            existing.setAdmin(roleDto.getAdmin());
-            needUpdate = true;
-        }
-        if (needUpdate) {
-            roleMapper.updateById(existing);
-        }
 
-        // 超级管理员角色固定拥有全量权限，不覆写关联表
+        // permissionReadonly（roleId=1）：仅允许改名，静默忽略 admin / apiPathTree / permissionIds 覆写
         if (RoleConstants.ROLE_ADMIN_ID.equals(existing.getId())) {
             if (needUpdate) {
-                evictAllRolesCacheAfterCommit();
+                roleMapper.updateById(existing);
+                TransactionUtils.afterCommit(() -> cacheService.delete(RoleConstants.ALL_ROLES));
             }
             return;
         }
 
+        if (StringUtils.hasText(roleDto.getAdmin()) && !Objects.equals(existing.getAdmin(), roleDto.getAdmin())) {
+            existing.setAdmin(roleDto.getAdmin());
+        }
+
         LocalDateTime now = LocalDateTime.now();
-        List<Map<String, String>> apiRelations = extractApiRelations(dto.getApiPathTree());
+        List<Map<String, String>> apiRelations = ApiPathServiceImpl.extractApiRelations(dto.getApiPathTree());
         roleMapper.deleteRoleApiRelation(existing.getId());
         if (!apiRelations.isEmpty()) {
             roleMapper.insertRoleApiRelation(existing.getId(), apiRelations, now);
         }
 
-        roleMapper.deleteRoleMenuRelation(existing.getId());
-        if (!CollectionUtils.isEmpty(dto.getMenuChoose())) {
-            roleMapper.insertRoleMenuRelation(existing.getId(), dto.getMenuChoose(), now);
+        List<Integer> completedPermIds = filterAndCompleteRoleAncestors(dto.getPermissionIds());
+        roleMapper.deleteRolePermissionRelation(existing.getId());
+        if (!completedPermIds.isEmpty()) {
+            roleMapper.insertRolePermissionRelation(existing.getId(), completedPermIds, now);
         }
 
-        if (!needUpdate) {
-            roleMapper.updateById(existing);
-        }
+        roleMapper.updateById(existing);
         evictRoleCacheAfterCommit(existing.getId());
     }
 
@@ -278,6 +243,89 @@ public class RoleServiceImpl implements RoleService {
                 .toList();
     }
 
+    /* ========== 内部辅助方法 ========== */
+
+    private boolean checkPermission(LoginUser loginUser, List<Integer> roleIds, String server, String path) {
+        if (!StringUtils.hasText(server) || !StringUtils.hasText(path)) {
+            return false;
+        }
+        ApiPathPermissionCache permission = getOrLoadPathPermission(server, path);
+        if (permission == null) {
+            return false;
+        }
+        if (permission.isPublicAccess()) {
+            return true;
+        }
+        if (loginUser != null && (permission.isLoginAccess() || (permission.isAdminLoginAccess() && loginUser.isAdmin()))) {
+            return true;
+        }
+        if (CollectionUtils.isEmpty(roleIds) || CollectionUtils.isEmpty(permission.getAllowedRoleIds())) {
+            return false;
+        }
+        return roleIds.stream().anyMatch(permission.getAllowedRoleIds()::contains);
+    }
+
+    private List<Integer> resolveCopiedPermissionIds(Integer sourceRoleId) {
+        List<PermissionDO> allPermissions = permissionMapper.selectAllOrdered();
+        if (CollectionUtils.isEmpty(allPermissions)) {
+            return Collections.emptyList();
+        }
+        if (RoleConstants.ROLE_ADMIN_ID.equals(sourceRoleId)) {
+            Set<Integer> effectiveEnabledIds = PermissionServiceImpl.computeEffectiveEnabledIds(allPermissions);
+            return allPermissions.stream()
+                    .filter(p -> effectiveEnabledIds.contains(p.getId()))
+                    .filter(p -> AccessModeEnum.ROLE.getCode().equals(p.getAccessMode()))
+                    .map(PermissionDO::getId)
+                    .distinct()
+                    .toList();
+        }
+        return filterAndCompleteRoleAncestors(permissionMapper.selectPermissionIdsByRoleId(sourceRoleId), allPermissions);
+    }
+
+    /**
+     * 仅保留数据库存在且 access_mode = ROLE 的节点，并自动补齐其沿 parentId 到根的 ROLE 祖先链
+     */
+    private List<Integer> filterAndCompleteRoleAncestors(List<Integer> rawPermissionIds) {
+        if (CollectionUtils.isEmpty(rawPermissionIds)) {
+            return Collections.emptyList();
+        }
+        return filterAndCompleteRoleAncestors(rawPermissionIds, permissionMapper.selectAllOrdered());
+    }
+
+    private List<Integer> filterAndCompleteRoleAncestors(List<Integer> rawPermissionIds, List<PermissionDO> allPermissions) {
+        if (CollectionUtils.isEmpty(rawPermissionIds) || CollectionUtils.isEmpty(allPermissions)) {
+            return Collections.emptyList();
+        }
+        Map<Integer, PermissionDO> nodeMap = allPermissions.stream()
+                .filter(p -> p.getId() != null)
+                .collect(Collectors.toMap(PermissionDO::getId, Function.identity(), (a, b) -> a));
+
+        Set<Integer> result = new LinkedHashSet<>();
+        for (Integer rawId : rawPermissionIds) {
+            if (rawId == null) {
+                continue;
+            }
+            PermissionDO node = nodeMap.get(rawId);
+            if (node == null || !AccessModeEnum.ROLE.getCode().equals(node.getAccessMode())) {
+                continue;
+            }
+            result.add(node.getId());
+            Integer cursor = node.getParentId() == null ? PermissionConstants.ROOT_PARENT_ID : node.getParentId();
+            Set<Integer> visited = new HashSet<>();
+            while (cursor > 0 && visited.add(cursor)) {
+                PermissionDO ancestor = nodeMap.get(cursor);
+                if (ancestor == null) {
+                    break;
+                }
+                if (AccessModeEnum.ROLE.getCode().equals(ancestor.getAccessMode())) {
+                    result.add(ancestor.getId());
+                }
+                cursor = ancestor.getParentId() == null ? PermissionConstants.ROOT_PARENT_ID : ancestor.getParentId();
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
     private void validateDeletableRole(Integer roleId) {
         if (RoleConstants.ROLE_ADMIN_ID.equals(roleId) || RoleConstants.ROLE_DEFAULT_ID.equals(roleId)) {
             throw new BaseBusinessException("该角色为系统默认角色，不允许删除");
@@ -291,35 +339,6 @@ public class RoleServiceImpl implements RoleService {
         if (count != null && count > 0) {
             throw new BaseBusinessException("角色名称已存在");
         }
-    }
-
-    private List<Map<String, String>> extractApiRelations(List<ApiPathServerTreeVO> apiPathTree) {
-        if (CollectionUtils.isEmpty(apiPathTree)) {
-            return Collections.emptyList();
-        }
-        List<Map<String, String>> relations = new ArrayList<>();
-        for (ApiPathServerTreeVO serverNode : apiPathTree) {
-            if (serverNode == null || CollectionUtils.isEmpty(serverNode.getGroups())) {
-                continue;
-            }
-            String server = serverNode.getServer();
-            for (ApiPathGroupVO group : serverNode.getGroups()) {
-                if (group == null || CollectionUtils.isEmpty(group.getApiPaths())) {
-                    continue;
-                }
-                for (ApiPathBindVO apiPath : group.getApiPaths()) {
-                    if (apiPath == null || !StringUtils.hasText(apiPath.getPath())
-                            || Boolean.FALSE.equals(apiPath.getRoleBind())) {
-                        continue;
-                    }
-                    Map<String, String> item = new HashMap<>(4);
-                    item.put("server", server);
-                    item.put("apiPath", apiPath.getPath());
-                    relations.add(item);
-                }
-            }
-        }
-        return relations;
     }
 
     private ApiPathPermissionCache getOrLoadPathPermission(String server, String path) {
@@ -338,14 +357,55 @@ public class RoleServiceImpl implements RoleService {
             return null;
         }
 
-        boolean whiteList = "1".equals(apiPath.getWhiteList());
-        Set<Integer> allowedRoleIds = whiteList
-                ? new HashSet<>()
-                : getRoleByPath(server, path).stream()
-                        .map(RoleDO::getId)
-                        .collect(Collectors.toCollection(HashSet::new));
+        boolean publicAccess = "1".equals(apiPath.getWhiteList());
+        boolean loginAccess = false;
+        boolean adminLoginAccess = false;
+        Set<Integer> allowedRoleIds = new HashSet<>();
 
-        ApiPathPermissionCache loaded = new ApiPathPermissionCache(whiteList, allowedRoleIds);
+        List<Integer> boundPermIds = permissionMapper.selectPermissionIdsByApiPath(server, path);
+        List<Integer> activeRolePermIds = new ArrayList<>();
+        if (!CollectionUtils.isEmpty(boundPermIds)) {
+            List<PermissionDO> allPermissions = PermissionServiceImpl.loadAllCached(cacheService, permissionMapper);
+            Set<Integer> effectiveEnabledIds = PermissionServiceImpl.computeEffectiveEnabledIds(allPermissions);
+            Map<Integer, PermissionDO> nodeMap = allPermissions.stream()
+                    .filter(p -> p.getId() != null)
+                    .collect(Collectors.toMap(PermissionDO::getId, Function.identity(), (a, b) -> a));
+
+            for (Integer permId : boundPermIds) {
+                PermissionDO perm = effectiveEnabledIds.contains(permId) ? nodeMap.get(permId) : null;
+                if (perm == null || PermissionTypeEnum.DIR.getCode().equals(perm.getType())) {
+                    continue;
+                }
+                boolean isAdminScope = PermissionScopeEnum.ADMIN.getCode().equals(perm.getScope());
+                String accessMode = perm.getAccessMode();
+                if (AccessModeEnum.PUBLIC.getCode().equals(accessMode) && !isAdminScope) {
+                    publicAccess = true;
+                } else if (AccessModeEnum.LOGIN.getCode().equals(accessMode)) {
+                    if (isAdminScope) {
+                        adminLoginAccess = true;
+                    } else {
+                        loginAccess = true;
+                    }
+                } else if (AccessModeEnum.ROLE.getCode().equals(accessMode)) {
+                    activeRolePermIds.add(permId);
+                }
+            }
+        }
+
+        if (!publicAccess) {
+            List<Integer> directRoleIds = roleMapper.selectRoleIdsByDirectApiPath(server, path);
+            if (!CollectionUtils.isEmpty(directRoleIds)) {
+                allowedRoleIds.addAll(directRoleIds);
+            }
+            if (!activeRolePermIds.isEmpty()) {
+                List<Integer> permRoleIds = roleMapper.selectRoleIdsByPermissionIds(activeRolePermIds);
+                if (!CollectionUtils.isEmpty(permRoleIds)) {
+                    allowedRoleIds.addAll(permRoleIds);
+                }
+            }
+        }
+
+        ApiPathPermissionCache loaded = new ApiPathPermissionCache(publicAccess, loginAccess, adminLoginAccess, allowedRoleIds);
         cacheService.hSet(hashKey, field, loaded);
         Long ttl = cacheService.getExpire(hashKey);
         if (ttl != null && ttl == -1L) {
@@ -358,23 +418,16 @@ public class RoleServiceImpl implements RoleService {
         List<RoleVO> cached = cacheService.getListOrLoad(
                 RoleConstants.ALL_ROLES,
                 RoleVO.class,
-                () -> {
-                    List<RoleDO> roles = roleMapper.selectList(Wrappers.<RoleDO>lambdaQuery()
-                            .orderByAsc(RoleDO::getId));
-                    return RoleConvert.INSTANCE.toVOList(roles);
-                }
+                () -> RoleConvert.INSTANCE.toVOList(roleMapper.selectList(
+                        Wrappers.<RoleDO>lambdaQuery().orderByAsc(RoleDO::getId)))
         );
         return cached == null ? Collections.emptyList() : cached;
-    }
-
-    private void evictAllRolesCacheAfterCommit() {
-        TransactionUtils.afterCommit(() -> cacheService.delete(RoleConstants.ALL_ROLES));
     }
 
     private void evictRoleCacheAfterCommit(Integer roleId) {
         TransactionUtils.afterCommit(() -> {
             cacheService.delete(RoleConstants.ALL_ROLES);
-            cacheService.hDelete(MenuConstants.ROLE_MENUS.prefix(), String.valueOf(roleId));
+            cacheService.hDelete(PermissionConstants.ROLE_PERMISSIONS.prefix(), String.valueOf(roleId));
             cacheService.delete(RoleConstants.API_PATH_AUTH);
         });
     }
@@ -385,7 +438,9 @@ public class RoleServiceImpl implements RoleService {
     public static class ApiPathPermissionCache implements Serializable {
         @Serial
         private static final long serialVersionUID = 1L;
-        private boolean whiteList;
+        private boolean publicAccess;
+        private boolean loginAccess;
+        private boolean adminLoginAccess;
         private Set<Integer> allowedRoleIds;
     }
 

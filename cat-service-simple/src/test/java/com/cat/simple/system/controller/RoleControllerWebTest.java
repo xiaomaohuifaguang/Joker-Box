@@ -103,7 +103,7 @@ class RoleControllerWebTest {
         mockMvc.perform(post("/role/save")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"role": {"id": 5, "name": "新角色名", "admin": "0"}, "menuChoose": [1, 2]}
+                                {"role": {"id": 5, "name": "新角色名", "admin": "0"}, "permissionIds": [1, 2]}
                                 """)
                         .with(TestSecuritySupport.asAdmin()))
                 .andExpect(status().isOk())

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.system.mapper.PermissionMapper">
+
+    <sql id="PermissionColumns">
+        id,
+        parent_id,
+        scope,
+        type,
+        name,
+        code,
+        path,
+        active_menu,
+        icon,
+        sort,
+        access_mode,
+        status,
+        description,
+        create_by,
+        create_time,
+        update_time
+    </sql>
+
+    <select id="selectPermissionPage" resultType="com.cat.simple.system.model.vo.PermissionVO">
+        SELECT
+            <include refid="PermissionColumns"/>
+        FROM cat_permission
+        <where>
+            <if test="query.scope != null and query.scope != ''">
+                AND scope = #{query.scope}
+            </if>
+            <if test="query.type != null and query.type != ''">
+                AND type = #{query.type}
+            </if>
+            <if test="query.status != null and query.status != ''">
+                AND status = #{query.status}
+            </if>
+            <if test="query.accessMode != null and query.accessMode != ''">
+                AND access_mode = #{query.accessMode}
+            </if>
+            <if test="query.search != null and query.search != ''">
+                AND (
+                    name LIKE CONCAT('%', #{query.search}, '%')
+                    OR path LIKE CONCAT('%', #{query.search}, '%')
+                    OR code LIKE CONCAT('%', #{query.search}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY sort ASC, id ASC
+    </select>
+
+    <select id="selectAllOrdered" resultType="com.cat.simple.system.model.entity.PermissionDO">
+        SELECT
+            <include refid="PermissionColumns"/>
+        FROM cat_permission
+        ORDER BY sort ASC, id ASC
+    </select>
+
+    <select id="selectPermissionIdsByRoleId" resultType="java.lang.Integer">
+        SELECT permission_id
+        FROM cat_role_permission
+        WHERE role_id = #{roleId}
+    </select>
+
+    <select id="selectPermissionIdsByApiPath" resultType="java.lang.Integer">
+        SELECT permission_id
+        FROM cat_permission_api
+        WHERE server = #{server}
+          AND api_path = #{apiPath}
+    </select>
+
+    <delete id="deletePermissionApiByPermissionIds">
+        DELETE FROM cat_permission_api
+        WHERE permission_id IN
+        <foreach collection="permissionIds" item="permissionId" open="(" separator="," close=")">
+            #{permissionId}
+        </foreach>
+    </delete>
+
+    <delete id="deleteRolePermissionByPermissionIds">
+        DELETE FROM cat_role_permission
+        WHERE permission_id IN
+        <foreach collection="permissionIds" item="permissionId" open="(" separator="," close=")">
+            #{permissionId}
+        </foreach>
+    </delete>
+
+    <insert id="insertPermissionApiRelation">
+        INSERT INTO cat_permission_api (permission_id, server, api_path, create_time)
+        SELECT
+            #{permissionId},
+            server,
+            path,
+            #{createTime}
+        FROM cat_api_path
+        WHERE white_list = '0'
+        <foreach collection="relations" item="relation" open=" AND (" separator=" OR " close=")">
+            (server = #{relation.server} AND path = #{relation.apiPath})
+        </foreach>
+    </insert>
+
+</mapper>

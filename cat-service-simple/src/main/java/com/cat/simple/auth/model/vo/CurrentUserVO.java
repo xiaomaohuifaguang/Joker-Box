@@ -41,7 +41,4 @@ public class CurrentUserVO {
     @Schema(description = "手机号")
     private Long phone;
 
-    @Schema(description = "已授权前端路由路径列表")
-    private List<String> authPaths;
-
 }

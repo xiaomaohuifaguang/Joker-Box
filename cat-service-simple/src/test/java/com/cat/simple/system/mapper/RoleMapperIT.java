@@ -5,7 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.simple.support.CatMapperIT;
 import com.cat.simple.system.model.dto.RoleQueryDTO;
 import com.cat.simple.system.model.entity.ApiPathDO;
-import com.cat.simple.system.model.entity.MenuDO;
+import com.cat.simple.system.model.entity.PermissionDO;
 import com.cat.simple.system.model.entity.RoleDO;
 import com.cat.simple.system.model.vo.RoleVO;
 import org.junit.jupiter.api.DisplayName;
@@ -31,7 +31,7 @@ class RoleMapperIT {
     @Autowired
     private ApiPathMapper apiPathMapper;
     @Autowired
-    private MenuMapper menuMapper;
+    private PermissionMapper permissionMapper;
 
     @Test
     @DisplayName("角色分页查询 XML（含关键字筛选）应正常执行")
@@ -46,7 +46,7 @@ class RoleMapperIT {
     }
 
     @Test
-    @DisplayName("角色-API 与角色-菜单关联增查删 XML 应正常执行并自动回滚")
+    @DisplayName("角色-API 与角色-权限关联增查删 XML 应正常执行并自动回滚")
     void roleRelationXmlStatementsShouldWorkAndRollback() {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         RoleDO role = new RoleDO();
@@ -62,27 +62,29 @@ class RoleMapperIT {
         api.setGroupName("IT分组");
         apiPathMapper.insert(api);
 
-        MenuDO menu = new MenuDO();
-        menu.setParentId(-1);
-        menu.setPath("/it/" + suffix);
-        menu.setName("IT菜单");
-        menu.setMenuType(-1);
-        menu.setWhiteList("0");
-        menuMapper.insert(menu);
+        PermissionDO perm = new PermissionDO();
+        perm.setParentId(0);
+        perm.setScope("ADMIN");
+        perm.setType("MENU");
+        perm.setName("IT权限");
+        perm.setPath("/console/it/" + suffix);
+        perm.setSort(0);
+        perm.setAccessMode("ROLE");
+        perm.setStatus("1");
+        permissionMapper.insert(perm);
 
         LocalDateTime now = LocalDateTime.now();
         roleMapper.insertRoleApiRelation(role.getId(),
                 List.of(Map.of("server", api.getServer(), "apiPath", api.getPath())), now);
-        roleMapper.insertRoleMenuRelation(role.getId(), List.of(menu.getId()), now);
+        roleMapper.insertRolePermissionRelation(role.getId(), List.of(perm.getId()), now);
 
         assertThat(roleMapper.countApiByRoleId(role.getId())).isEqualTo(1L);
         assertThat(roleMapper.countActiveUsersByRoleId(role.getId())).isEqualTo(0L);
-        assertThat(roleMapper.getRoleByPath(api.getServer(), api.getPath()))
-                .extracting(RoleDO::getId)
-                .contains(role.getId());
+        assertThat(roleMapper.selectRoleIdsByDirectApiPath(api.getServer(), api.getPath())).contains(role.getId());
+        assertThat(roleMapper.selectRoleIdsByPermissionIds(List.of(perm.getId()))).contains(role.getId());
 
         assertThat(roleMapper.deleteRoleApiRelation(role.getId())).isEqualTo(1);
-        assertThat(roleMapper.deleteRoleMenuRelation(role.getId())).isEqualTo(1);
+        assertThat(roleMapper.deleteRolePermissionRelation(role.getId())).isEqualTo(1);
         assertThat(roleMapper.deleteUserRoleByRoleId(role.getId())).isGreaterThanOrEqualTo(0);
     }
 

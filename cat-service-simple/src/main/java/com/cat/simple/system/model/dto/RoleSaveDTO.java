@@ -9,7 +9,7 @@ import lombok.Data;
 import java.util.List;
 
 /**
- * 保存角色及关联 API / 菜单权限入参
+ * 保存角色及关联 API / 权限节点入参
  */
 @Data
 @Schema(description = "保存角色及权限入参")
@@ -23,7 +23,7 @@ public class RoleSaveDTO {
     @Schema(description = "API 路径关系树")
     private List<ApiPathServerTreeVO> apiPathTree;
 
-    @Schema(description = "关联菜单 ID 集合")
-    private List<Integer> menuChoose;
+    @Schema(description = "关联权限节点 ID 集合（全端合并提交，后端自动补齐 ROLE 祖先链）")
+    private List<Integer> permissionIds;
 
 }

@@ -3,7 +3,7 @@
 <mapper namespace="com.cat.simple.system.mapper.ApiPathMapper">
 
     <select id="selectApiPathPage" resultType="com.cat.simple.system.model.vo.ApiPathVO">
-        SELECT DISTINCT
+        SELECT
             cap.path,
             cap.server,
             cap.white_list,
@@ -12,7 +12,6 @@
             cap.create_time,
             cap.update_time
         FROM cat_api_path cap
-        LEFT JOIN cat_role_api cra ON cap.server = cra.server AND cap.path = cra.api_path
         <where>
             <if test="query.search != null and query.search != ''">
                 AND (
@@ -23,7 +22,27 @@
                 )
             </if>
             <if test="query.roleId != null and query.roleId != 1">
-                AND (cra.role_id = #{query.roleId} OR cap.white_list = '1')
+                AND (
+                    cap.white_list = '1'
+                    OR EXISTS (
+                        SELECT 1
+                        FROM cat_role_api cra
+                        WHERE cra.server = cap.server
+                          AND cra.api_path = cap.path
+                          AND cra.role_id = #{query.roleId}
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM cat_permission_api cpa
+                        INNER JOIN cat_permission cp ON cp.id = cpa.permission_id
+                        INNER JOIN cat_role_permission crp ON crp.permission_id = cp.id
+                        WHERE cpa.server = cap.server
+                          AND cpa.api_path = cap.path
+                          AND crp.role_id = #{query.roleId}
+                          AND cp.status = '1'
+                          AND cp.type != 'DIR'
+                    )
+                )
             </if>
             <if test="query.server != null and query.server != ''">
                 AND cap.server = #{query.server}
@@ -70,7 +89,7 @@
         ORDER BY cpp.path
     </select>
 
-    <select id="selectListByMenuId" resultType="com.cat.simple.system.model.vo.ApiPathBindVO">
+    <select id="selectListByPermissionId" resultType="com.cat.simple.system.model.vo.ApiPathBindVO">
         SELECT
             cpp.path,
             cpp.server,
@@ -83,8 +102,8 @@
         FROM cat_api_path cpp
         LEFT JOIN (
             SELECT api_path
-            FROM cat_menu_api
-            WHERE menu_id = #{menuId}
+            FROM cat_permission_api
+            WHERE permission_id = #{permissionId}
               AND server = #{server}
         ) cmp ON cpp.path = cmp.api_path
         WHERE cpp.server = #{server}
@@ -112,8 +131,8 @@
         </foreach>
     </delete>
 
-    <delete id="deleteStaleMenuApi">
-        DELETE FROM cat_menu_api
+    <delete id="deleteStalePermissionApi">
+        DELETE FROM cat_permission_api
         WHERE server = #{server}
           AND api_path NOT IN
         <foreach collection="paths" item="path" open="(" separator="," close=")">

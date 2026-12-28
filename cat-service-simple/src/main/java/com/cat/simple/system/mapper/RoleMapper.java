@@ -20,7 +20,9 @@ public interface RoleMapper extends BaseMapper<RoleDO> {
 
     List<RoleDO> getRolesByUserId(@Param("userId") Integer userId);
 
-    List<RoleDO> getRoleByPath(@Param("server") String server, @Param("apiPath") String apiPath);
+    List<Integer> selectRoleIdsByDirectApiPath(@Param("server") String server, @Param("apiPath") String apiPath);
+
+    List<Integer> selectRoleIdsByPermissionIds(@Param("permissionIds") List<Integer> permissionIds);
 
     int bindDefaultRole(@Param("userId") Integer userId);
 
@@ -36,10 +38,10 @@ public interface RoleMapper extends BaseMapper<RoleDO> {
                               @Param("relations") List<Map<String, String>> relations,
                               @Param("updateTime") LocalDateTime updateTime);
 
-    int deleteRoleMenuRelation(@Param("roleId") Integer roleId);
+    int deleteRolePermissionRelation(@Param("roleId") Integer roleId);
 
-    int insertRoleMenuRelation(@Param("roleId") Integer roleId,
-                               @Param("menuIds") List<Integer> menuIds,
-                               @Param("updateTime") LocalDateTime updateTime);
+    int insertRolePermissionRelation(@Param("roleId") Integer roleId,
+                                     @Param("permissionIds") List<Integer> permissionIds,
+                                     @Param("createTime") LocalDateTime createTime);
 
 }

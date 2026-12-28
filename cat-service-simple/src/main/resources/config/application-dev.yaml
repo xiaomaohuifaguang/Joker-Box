@@ -143,6 +143,7 @@ cat:
       - /auth/register
       - /auth/mailCode
       - /auth/avatar
+      - /permission/myAccess
   auth:
     jwt-secret: ${CAT_AUTH_JWT_SECRET:am9rZXItYm94LWRldi1qd3Qtc2VjcmV0LWtleS1jaGFuZ2UtaW4tcHJvZHVjdGlvbiE=}
     token-expire-seconds: 604800    # 7 天

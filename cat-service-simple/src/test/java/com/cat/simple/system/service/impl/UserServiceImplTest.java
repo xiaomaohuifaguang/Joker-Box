@@ -417,6 +417,19 @@ class UserServiceImplTest {
             verify(cacheService).delete(UserConstants.LOGIN_USER, 10);
             verify(cacheService, never()).delete(UserConstants.USER_TOKENS, 10);
         }
+
+        @Test
+        @DisplayName("buildLoginUser 对 SUPER_ADMIN_USER_ID 即使未绑定角色也应置 admin=true")
+        void buildLoginUserShouldMarkSuperAdminUserIdAsAdminWithoutRoles() {
+            when(roleMapper.getRolesByUserId(UserConstants.SUPER_ADMIN_USER_ID)).thenReturn(Collections.emptyList());
+            when(orgMapper.getOrgIdsByUserId(UserConstants.SUPER_ADMIN_USER_ID)).thenReturn(Collections.emptyList());
+
+            LoginUser loginUser = userService.buildLoginUser(buildUser(UserConstants.SUPER_ADMIN_USER_ID, "admin", "超管"));
+
+            assertThat(loginUser).isNotNull();
+            assertThat(loginUser.isAdmin()).isTrue();
+            assertThat(loginUser.getRoleIds()).isEmpty();
+        }
     }
 
     private static UserDO buildUser(Integer id, String username, String nickname) {
