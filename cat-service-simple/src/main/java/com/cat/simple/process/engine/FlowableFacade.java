@@ -186,8 +186,15 @@ public class FlowableFacade {
             if (ctx == null) {
                 continue;
             }
-            NextUserTaskInfoVO info = new NextUserTaskInfoVO(ctx.type().getCode(), userTask.getId(), userTask.getName());
-            if (ctx.type().isChoose()) {
+            boolean chooseRequired = ctx.isChoose();
+            NextUserTaskInfoVO info = new NextUserTaskInfoVO()
+                    .setAssigneeStrategy(ctx.assigneeStrategy().getCode())
+                    .setApprovalMode(ctx.approvalMode().getCode())
+                    .setChooseRequired(chooseRequired)
+                    .setChooseMultiple(ctx.isChooseMultiple())
+                    .setNodeId(userTask.getId())
+                    .setNodeName(userTask.getName());
+            if (chooseRequired) {
                 info.setCandidateUsers(candidateResolver.listCandidateUsersWithoutApplicant(ctx));
             }
             infos.add(info);

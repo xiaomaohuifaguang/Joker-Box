@@ -184,7 +184,7 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
             return true;
         }
         ApprovalContext ctx = flowableFacade.getApprovalContext(task);
-        if (ctx == null || ctx.type().isOrSign()) {
+        if (ctx == null || ctx.isOrSign()) {
             return true;
         }
         RuntimeService runtimeService = runtimeServiceProvider == null ? null : runtimeServiceProvider.getIfAvailable();

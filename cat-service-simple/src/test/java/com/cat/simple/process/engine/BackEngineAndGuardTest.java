@@ -11,7 +11,8 @@ import com.cat.simple.process.engine.back.BackReturnStackManager;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
-import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.ApprovalModeEnum;
+import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
@@ -33,8 +34,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -62,7 +61,7 @@ class BackEngineAndGuardTest {
                 historyServiceProvider, runtimeServiceProvider, taskServiceProvider,
                 stackManager, gatewayGuardSupport, handleInfoMapper);
         Task task = mock(Task.class);
-        ApprovalContext ctx = new ApprovalContext(ApprovalTypeEnum.RANDOM, null,
+        ApprovalContext ctx = new ApprovalContext(AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null,
                 java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(),
                 java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.util.List.of(), null, null, null);
         when(flowableFacade.getApprovalContext(task)).thenReturn(ctx);

@@ -10,7 +10,8 @@ import lombok.Getter;
 @AllArgsConstructor
 public enum ExtensionElementEnum {
 
-    APPROVAL_TYPE("approvalType", "审批类型"),
+    ASSIGNEE_STRATEGY("assigneeStrategy", "审批人分配策略"),
+    APPROVAL_MODE("approvalMode", "审批办理模式"),
     AUTO_APPROVE_IF_SELF("autoApproveIfSelf", "是否开启自审批自动通过"),
     CANDIDATE_USERS("candidateUsers", "候选用户"),
     CANDIDATE_ROLES("candidateRoles", "候选角色"),

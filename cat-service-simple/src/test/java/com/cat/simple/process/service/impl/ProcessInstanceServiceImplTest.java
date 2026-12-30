@@ -239,10 +239,21 @@ class ProcessInstanceServiceImplTest {
         when(backEngine.getPendingDirectReturn(task))
                 .thenReturn(new PendingDirectReturnVO("cfo", "CFO终审", true));
         when(flowableFacade.findNextUserTaskInfos("proc_1", "1", "applyNode"))
-                .thenReturn(List.of(new NextUserTaskInfoVO(7, "mgr", "经理审批")));
+                .thenReturn(List.of(new NextUserTaskInfoVO()
+                        .setAssigneeStrategy("prev_choose")
+                        .setApprovalMode("single")
+                        .setChooseRequired(true)
+                        .setChooseMultiple(false)
+                        .setNodeId("mgr")
+                        .setNodeName("经理审批")));
         ProcessInstanceDetailVO guardVo = service.info(53, "task-53");
         assertEquals(1, guardVo.getNextUserTaskInfos().size());
-        assertEquals("mgr", guardVo.getNextUserTaskInfos().get(0).getNodeId());
+        NextUserTaskInfoVO nextInfo = guardVo.getNextUserTaskInfos().get(0);
+        assertEquals("mgr", nextInfo.getNodeId());
+        assertEquals("prev_choose", nextInfo.getAssigneeStrategy());
+        assertEquals("single", nextInfo.getApprovalMode());
+        assertTrue(nextInfo.isChooseRequired());
+        assertFalse(nextInfo.isChooseMultiple());
     }
 
     private void loginAs(int userId, boolean admin) {

@@ -2,7 +2,6 @@ package com.cat.simple.process.engine.approval;
 
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
-import com.cat.simple.process.enums.ApprovalTypeEnum;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.system.model.vo.UserSelectorVO;
@@ -47,15 +46,15 @@ public class CandidateResolver {
     private final UserService userService;
 
     /**
-     * 单实例节点办理人解析入口（{@code APPLICANT_SELF / RANDOM / CHOOSE}）
+     * 单实例节点办理人解析入口（{@code SINGLE} 办理模式）
      */
     public String resolveSingleAssignee(DelegateExecution execution) {
         ApprovalContext ctx = readContext(execution.getProcessDefinitionId(), execution.getCurrentActivityId());
         if (ctx == null) {
-            throw new BaseBusinessException("节点缺少审批类型配置: " + execution.getCurrentActivityId());
+            throw new BaseBusinessException("节点缺少有效审批策略配置: " + execution.getCurrentActivityId());
         }
         List<String> pool = resolve(ctx, execution.getProcessInstanceId());
-        if (ctx.type() == ApprovalTypeEnum.CHOOSE) {
+        if (ctx.isChoose()) {
             List<String> chosen = extractChosenUserIds(execution.getVariable(
                     ProcessConstants.VAR_CHOOSE_PREFIX + execution.getCurrentActivityId()));
             if (chosen.isEmpty()) {
@@ -67,31 +66,31 @@ public class CandidateResolver {
             }
             return selected;
         }
-        if (ctx.type() == ApprovalTypeEnum.RANDOM) {
+        if (ctx.isRandom()) {
             return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
         }
         return pool.get(0);
     }
 
     /**
-     * 认领节点候选人列表解析入口（{@code CLAIM}）
+     * 认领节点候选人列表解析入口（{@code CLAIM} 办理模式）
      */
     public List<String> resolveCandidateUsers(DelegateExecution execution) {
         ApprovalContext ctx = readContext(execution.getProcessDefinitionId(), execution.getCurrentActivityId());
         if (ctx == null) {
-            throw new BaseBusinessException("节点缺少审批类型配置: " + execution.getCurrentActivityId());
+            throw new BaseBusinessException("节点缺少有效审批策略配置: " + execution.getCurrentActivityId());
         }
         return resolve(ctx, execution.getProcessInstanceId());
     }
 
     /**
-     * 多实例节点审批人集合解析入口（{@code COUNTERSIGN / OR_SIGN / RANDOM_* / CHOOSE_*}）
+     * 多实例节点审批人集合解析入口（{@code COUNTERSIGN / OR_SIGN} 办理模式）
      */
     @SuppressWarnings("unchecked")
     public List<String> resolveAssignees(DelegateExecution execution) {
         ApprovalContext ctx = readContext(execution.getProcessDefinitionId(), execution.getCurrentActivityId());
         if (ctx == null) {
-            log.warn("节点 {} 缺少 approvalType 配置，返回空候选人集合", execution.getCurrentActivityId());
+            log.warn("节点 {} 缺少有效审批策略配置，返回空候选人集合", execution.getCurrentActivityId());
             return List.of();
         }
         String activityId = execution.getCurrentActivityId();
@@ -110,7 +109,7 @@ public class CandidateResolver {
 
         List<String> pool = resolve(ctx, execution.getProcessInstanceId());
         List<String> result;
-        if (ctx.type() == ApprovalTypeEnum.CHOOSE_COUNTERSIGN || ctx.type() == ApprovalTypeEnum.CHOOSE_OR_SIGN) {
+        if (ctx.isChoose()) {
             List<String> chosen = extractChosenUserIds(execution.getVariable(
                     ProcessConstants.VAR_CHOOSE_PREFIX + execution.getCurrentActivityId()));
             if (chosen.isEmpty()) {
@@ -125,7 +124,7 @@ public class CandidateResolver {
         } else {
             result = pool;
         }
-        execution.setVariable(cacheKey, result);
+        execution.setVariable(cacheKey, new ArrayList<>(result));
         return result;
     }
 
@@ -186,7 +185,7 @@ public class CandidateResolver {
         if (ctx == null) {
             throw new BaseBusinessException("审批上下文不能为空");
         }
-        if (ctx.type() == ApprovalTypeEnum.APPLICANT_SELF && StringUtils.hasText(flowableProcessInstanceId)) {
+        if (ctx.isApplicantSelf() && StringUtils.hasText(flowableProcessInstanceId)) {
             String applicant = findApplicant(flowableProcessInstanceId);
             if (!StringUtils.hasText(applicant)) {
                 throw new BaseBusinessException("无法解析流程申请人: " + flowableProcessInstanceId);
@@ -204,14 +203,14 @@ public class CandidateResolver {
         if (ids.isEmpty()) {
             throw new BaseBusinessException("候选人解析结果为空，请检查流程节点审批人配置");
         }
-        if (ctx.type() == ApprovalTypeEnum.RANDOM_COUNTERSIGN || ctx.type() == ApprovalTypeEnum.RANDOM_OR_SIGN) {
+        if (ctx.isRandom() && ctx.isMultiInstance()) {
             return sampleRandomly(ids, ctx.randomCount());
         }
         return ids;
     }
 
     /**
-     * 展开节点的全部候选用户（不含申请人动态规则），返回精简去重后的 {@link UserSelectorVO} 列表
+     * 展开节点的全部候选用户（不含申请人动态规则），{@code candidateUsers} 严格按配置 ID 顺序保序去重
      */
     public List<UserSelectorVO> listCandidateUsersWithoutApplicant(ApprovalContext ctx) {
         if (ctx == null) {
@@ -220,9 +219,16 @@ public class CandidateResolver {
         Map<Integer, UserSelectorVO> merged = new LinkedHashMap<>();
         List<Integer> userIds = parseIntegerIds(ctx.candidateUsers());
         if (!userIds.isEmpty()) {
+            Map<Integer, UserSelectorVO> byId = new HashMap<>();
             for (UserSelectorVO u : userService.selectorInitByIds(userIds)) {
                 if (u != null && u.getId() != null) {
-                    merged.putIfAbsent(u.getId(), u);
+                    byId.putIfAbsent(u.getId(), u);
+                }
+            }
+            for (Integer userId : userIds) {
+                UserSelectorVO matched = byId.get(userId);
+                if (matched != null) {
+                    merged.putIfAbsent(userId, matched);
                 }
             }
         }
@@ -246,8 +252,8 @@ public class CandidateResolver {
     }
 
     /**
-     * 统一校验并构造下一跳 {@code CHOOSE / CHOOSE_COUNTERSIGN / CHOOSE_OR_SIGN} 节点的流程变量
-     * （收口 StartProcessCommand 与 PassTaskCommand 的公共逻辑）
+     * 统一校验并构造下一跳 {@code PREV_CHOOSE} 节点的流程变量
+     * （收口 StartProcessHandler 与 PassTaskHandler 的公共逻辑）
      */
     public Map<String, Object> resolveAndValidateChooseVariables(List<UserTask> nextUserTasks,
                                                                  Map<String, List<Integer>> chosenByNode) {
@@ -257,7 +263,7 @@ public class CandidateResolver {
         }
         for (UserTask userTask : nextUserTasks) {
             ApprovalContext ctx = ApprovalContext.from(userTask);
-            if (ctx == null || !ctx.type().isChoose()) {
+            if (ctx == null || !ctx.isChoose()) {
                 continue;
             }
             String nodeLabel = StringUtils.hasText(userTask.getName()) ? userTask.getName() : userTask.getId();
@@ -268,7 +274,7 @@ public class CandidateResolver {
             if (validSelected.isEmpty()) {
                 throw new BaseBusinessException("节点 [" + nodeLabel + "] 需要选择至少一名审批人");
             }
-            if (ctx.type() == ApprovalTypeEnum.CHOOSE && validSelected.size() != 1) {
+            if (!ctx.isChooseMultiple() && validSelected.size() != 1) {
                 throw new BaseBusinessException("节点 [" + nodeLabel + "] 仅允许选择 1 名审批人");
             }
             List<Integer> allowedIds = listCandidateUsersWithoutApplicant(ctx).stream()
@@ -281,6 +287,9 @@ public class CandidateResolver {
                 }
             }
             variables.put(ProcessConstants.VAR_CHOOSE_PREFIX + userTask.getId(), new ArrayList<>(validSelected));
+            if (ctx.isMultiInstance()) {
+                variables.put(ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + userTask.getId(), null);
+            }
         }
         return variables;
     }

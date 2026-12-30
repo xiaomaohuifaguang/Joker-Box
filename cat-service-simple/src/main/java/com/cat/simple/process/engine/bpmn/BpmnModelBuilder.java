@@ -315,7 +315,8 @@ public class BpmnModelBuilder {
     }
 
     private void setUserTaskExtensionElements(UserTask userTask, Map<String, Object> data) {
-        addExtensionIfPresent(userTask, APPROVAL_TYPE.getCode(), asString(data.get(APPROVAL_TYPE.getCode())), APPROVAL_TYPE.getDescription());
+        addExtensionIfPresent(userTask, ASSIGNEE_STRATEGY.getCode(), asString(data.get(ASSIGNEE_STRATEGY.getCode())), ASSIGNEE_STRATEGY.getDescription());
+        addExtensionIfPresent(userTask, APPROVAL_MODE.getCode(), asString(data.get(APPROVAL_MODE.getCode())), APPROVAL_MODE.getDescription());
         addExtensionIfPresent(userTask, AUTO_APPROVE_IF_SELF.getCode(), asString(data.get(AUTO_APPROVE_IF_SELF.getCode())), AUTO_APPROVE_IF_SELF.getDescription());
         addExtensionIfPresent(userTask, CANDIDATE_USERS.getCode(), asString(data.get(CANDIDATE_USERS.getCode())), CANDIDATE_USERS.getDescription());
         addExtensionIfPresent(userTask, CANDIDATE_ROLES.getCode(), asString(data.get(CANDIDATE_ROLES.getCode())), CANDIDATE_ROLES.getDescription());

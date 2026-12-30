@@ -1,6 +1,7 @@
 package com.cat.simple.process.engine.approval;
 
-import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.ApprovalModeEnum;
+import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.BackReturnStrategyEnum;
 import com.cat.simple.process.enums.MultiInstanceBackPolicyEnum;
 import com.cat.simple.process.enums.ParallelBackPolicyEnum;
@@ -18,7 +19,8 @@ import static com.cat.simple.process.enums.ExtensionElementEnum.*;
  * 审批上下文，封装从 {@link UserTask} 扩展元素 {@code <flowable:*>} 解析出的只读配置
  */
 public record ApprovalContext(
-        ApprovalTypeEnum type,
+        AssigneeStrategyEnum assigneeStrategy,
+        ApprovalModeEnum approvalMode,
         String autoApproveIfSelf,
         List<String> candidateUsers,
         List<String> candidateRoles,
@@ -39,9 +41,10 @@ public record ApprovalContext(
 ) {
 
     /**
-     * 兼容历史 12 参构造器（新扩展字段使用默认行为）
+     * 13 参便利构造器（退回增强扩展字段使用默认行为）
      */
-    public ApprovalContext(ApprovalTypeEnum type,
+    public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
+                           ApprovalModeEnum approvalMode,
                            String autoApproveIfSelf,
                            List<String> candidateUsers,
                            List<String> candidateRoles,
@@ -53,13 +56,13 @@ public record ApprovalContext(
                            String backType,
                            String backNodeId,
                            String backAssigneePolicy) {
-        this(type, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
+        this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
                 passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
                 null, null, null, List.of(), null, null);
     }
 
     /**
-     * 从 {@link UserTask} 的扩展元素中解析审批上下文；非审批节点返回 {@code null}
+     * 从 {@link UserTask} 的扩展元素中解析审批上下文；非审批节点或组合非法返回 {@code null}
      */
     public static ApprovalContext from(UserTask userTask) {
         if (userTask == null) {
@@ -69,12 +72,14 @@ public record ApprovalContext(
         if (map == null || map.isEmpty()) {
             return null;
         }
-        ApprovalTypeEnum type = ApprovalTypeEnum.of(readText(map, APPROVAL_TYPE.getCode()));
-        if (type == null) {
+        AssigneeStrategyEnum strategy = AssigneeStrategyEnum.of(readText(map, ASSIGNEE_STRATEGY.getCode()));
+        ApprovalModeEnum mode = ApprovalModeEnum.of(readText(map, APPROVAL_MODE.getCode()));
+        if (strategy == null || mode == null || !strategy.supports(mode)) {
             return null;
         }
         return new ApprovalContext(
-                type,
+                strategy,
+                mode,
                 readText(map, AUTO_APPROVE_IF_SELF.getCode()),
                 splitCsv(readText(map, CANDIDATE_USERS.getCode())),
                 splitCsv(readText(map, CANDIDATE_ROLES.getCode())),
@@ -93,6 +98,42 @@ public record ApprovalContext(
                 readText(map, BACK_MULTI_INSTANCE_POLICY.getCode()),
                 readText(map, BACK_PARALLEL_POLICY.getCode())
         );
+    }
+
+    public boolean isMultiInstance() {
+        return approvalMode != null && approvalMode.isMultiInstance();
+    }
+
+    public boolean isCountersign() {
+        return approvalMode != null && approvalMode.isCountersign();
+    }
+
+    public boolean isOrSign() {
+        return approvalMode != null && approvalMode.isOrSign();
+    }
+
+    public boolean isClaim() {
+        return approvalMode == ApprovalModeEnum.CLAIM;
+    }
+
+    public boolean isChoose() {
+        return assigneeStrategy == AssigneeStrategyEnum.PREV_CHOOSE;
+    }
+
+    public boolean isChooseMultiple() {
+        return isChoose() && isMultiInstance();
+    }
+
+    public boolean isRandom() {
+        return assigneeStrategy == AssigneeStrategyEnum.RANDOM;
+    }
+
+    public boolean isApplicantSelf() {
+        return assigneeStrategy == AssigneeStrategyEnum.APPLICANT_SELF;
+    }
+
+    public boolean supportsPassRate() {
+        return approvalMode != null && approvalMode.supportsPassRate();
     }
 
     /**

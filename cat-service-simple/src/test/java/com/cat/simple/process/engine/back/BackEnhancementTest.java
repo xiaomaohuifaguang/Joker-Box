@@ -14,7 +14,8 @@ import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.guard.TaskExecutionContext;
 import com.cat.simple.process.engine.hook.ProcessHookDispatcher;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
-import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.ApprovalModeEnum;
+import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
@@ -240,7 +241,7 @@ class BackEnhancementTest {
         void validatesChooseOnBackStrategyRequired() {
             Task task = mockTask("t-1", "pi-1", "def-1", "u2", "审批");
             ApprovalContext ctx = new ApprovalContext(
-                    ApprovalTypeEnum.RANDOM, null, List.of("1"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, List.of("1"), List.of(), List.of(), List.of(),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "back"),
                     "prev", null, "auto", "choose_on_back", true, true, List.of(), null, "collapse_all");
             when(flowableFacade.getApprovalContext(task)).thenReturn(ctx);
@@ -299,7 +300,7 @@ class BackEnhancementTest {
             Task b2Task = mockTask("t-b2", "pi-par", "def-par", "b2", "分支B2");
             when(b2Task.getExecutionId()).thenReturn("exec-b2");
             ApprovalContext b2Ctx = new ApprovalContext(
-                    ApprovalTypeEnum.RANDOM, null, List.of("1"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, List.of("1"), List.of(), List.of(), List.of(),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "back"),
                     "choose", null, "auto", "normal", false, true, List.of(), null, "current_branch_only");
             when(flowableFacade.getApprovalContext(b2Task)).thenReturn(b2Ctx);
@@ -442,7 +443,7 @@ class BackEnhancementTest {
             doReturn(parallelModel).when(bpmnModelGetter).getBpmnModel("def-par-join");
             Task afterTask = mockTask("t-after", "pi-pj", "def-par-join", "afterJoin", "汇合后审批");
             ApprovalContext afterCtx = new ApprovalContext(
-                    ApprovalTypeEnum.RANDOM, null, List.of("1"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, List.of("1"), List.of(), List.of(), List.of(),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "back"),
                     "choose", null, "auto", "normal", false, true, List.of(), null, "collapse_all");
             when(flowableFacade.getApprovalContext(afterTask)).thenReturn(afterCtx);
@@ -613,7 +614,7 @@ class BackEnhancementTest {
             when(mockBackEngine.findPendingDirectReturnFrame(task)).thenReturn(frame);
             when(flowableFacade.isMultiInstance(task)).thenReturn(true);
             when(flowableFacade.getApprovalContext(task)).thenReturn(new ApprovalContext(
-                    ApprovalTypeEnum.COUNTERSIGN, null, List.of("10", "20"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null, List.of("10", "20"), List.of(), List.of(), List.of(),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass"), null, null, null));
             // 2人全票会签，当前已完成0人，本次通过后为1人 < 2 → 不应离开节点
             when(runtimeService.getVariable("exec-mi-1", "nrOfCompletedInstances")).thenReturn(0);
@@ -688,15 +689,15 @@ class BackEnhancementTest {
         p.setId("proc_par");
         StartEvent start = new StartEvent();
         start.setId("start");
-        UserTask apply = userTask("applyNode", "申请人", Map.of("approvalType", "0"));
+        UserTask apply = userTask("applyNode", "申请人", Map.of("assigneeStrategy", "applicant_self", "approvalMode", "single"));
         ParallelGateway fork = new ParallelGateway();
         fork.setId("pgFork");
-        UserTask b1 = userTask("b1", "分支B1", Map.of("approvalType", "3"));
-        UserTask b2 = userTask("b2", "分支B2", Map.of("approvalType", "3"));
-        UserTask c1 = userTask("c1", "分支C1", Map.of("approvalType", "3"));
+        UserTask b1 = userTask("b1", "分支B1", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
+        UserTask b2 = userTask("b2", "分支B2", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
+        UserTask c1 = userTask("c1", "分支C1", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
         ParallelGateway join = new ParallelGateway();
         join.setId("pgJoin");
-        UserTask after = userTask("afterJoin", "汇合后审批", Map.of("approvalType", "3"));
+        UserTask after = userTask("afterJoin", "汇合后审批", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
         EndEvent end = new EndEvent();
         end.setId("end");
 
@@ -720,11 +721,11 @@ class BackEnhancementTest {
         p.setId("proc_gw");
         StartEvent start = new StartEvent();
         start.setId("start");
-        UserTask apply = userTask("applyNode", "申请人", Map.of("approvalType", "0"));
+        UserTask apply = userTask("applyNode", "申请人", Map.of("assigneeStrategy", "applicant_self", "approvalMode", "single"));
         ExclusiveGateway gw = new ExclusiveGateway();
         gw.setId("gw1");
-        UserTask mgr = userTask("mgr", "经理", Map.of("approvalType", "3"));
-        UserTask cfo = userTask("cfo", "CFO", Map.of("approvalType", "3"));
+        UserTask mgr = userTask("mgr", "经理", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
+        UserTask cfo = userTask("cfo", "CFO", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
         EndEvent end = new EndEvent();
         end.setId("end");
 
@@ -745,9 +746,9 @@ class BackEnhancementTest {
         BpmnModel model = new BpmnModel();
         Process p = new Process();
         p.setId("proc_irr");
-        UserTask apply = userTask("applyNode", "申请人", Map.of("approvalType", "0"));
-        UserTask pay = userTask("pay", "财务打款", Map.of("approvalType", "3", "backTargetAllowed", "false"));
-        UserTask archive = userTask("archive", "归档", Map.of("approvalType", "3", "backType", "choose", "actionButtons", "pass,back"));
+        UserTask apply = userTask("applyNode", "申请人", Map.of("assigneeStrategy", "applicant_self", "approvalMode", "single"));
+        UserTask pay = userTask("pay", "财务打款", Map.of("assigneeStrategy", "random", "approvalMode", "single", "backTargetAllowed", "false"));
+        UserTask archive = userTask("archive", "归档", Map.of("assigneeStrategy", "random", "approvalMode", "single", "backType", "choose", "actionButtons", "pass,back"));
         List.of(apply, pay, archive).forEach(p::addFlowElement);
         connect(p, "f1", apply, pay);
         connect(p, "f2", pay, archive);
@@ -760,9 +761,9 @@ class BackEnhancementTest {
         Process p = new Process();
         p.setId("proc_cs");
         UserTask cs = userTask("cs1", "会签", Map.of(
-                "approvalType", "1", "passRate", "1.00", "backMultiInstancePolicy", miPolicy));
+                "assigneeStrategy", "specified", "approvalMode", "countersign", "passRate", "1.00", "backMultiInstancePolicy", miPolicy));
         UserTask u2 = userTask("u2", "终审", Map.of(
-                "approvalType", "3", "backType", "specific", "backNodeId", "cs1", "actionButtons", "pass,back"));
+                "assigneeStrategy", "random", "approvalMode", "single", "backType", "specific", "backNodeId", "cs1", "actionButtons", "pass,back"));
         List.of(cs, u2).forEach(p::addFlowElement);
         connect(p, "f1", cs, u2);
         model.addProcess(p);
@@ -775,9 +776,9 @@ class BackEnhancementTest {
         p.setId("proc_cycle");
         StartEvent start = new StartEvent();
         start.setId("start");
-        UserTask a = userTask("nodeA", "节点A", Map.of("approvalType", "0"));
-        UserTask b = userTask("nodeB", "节点B", Map.of("approvalType", "3"));
-        UserTask c = userTask("nodeC", "节点C", Map.of("approvalType", "3"));
+        UserTask a = userTask("nodeA", "节点A", Map.of("assigneeStrategy", "applicant_self", "approvalMode", "single"));
+        UserTask b = userTask("nodeB", "节点B", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
+        UserTask c = userTask("nodeC", "节点C", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
         ExclusiveGateway gw = new ExclusiveGateway();
         gw.setId("gwLoop");
         EndEvent end = new EndEvent();
@@ -799,10 +800,10 @@ class BackEnhancementTest {
         p.setId("proc_4");
         StartEvent start = new StartEvent();
         start.setId("start");
-        UserTask a = userTask("nodeA", "节点A", Map.of("approvalType", "0"));
-        UserTask b = userTask("nodeB", "节点B", Map.of("approvalType", "3", "backType", "prev", "actionButtons", "pass,back"));
-        UserTask c = userTask("nodeC", "节点C", Map.of("approvalType", "3"));
-        UserTask d = userTask("nodeD", "节点D", Map.of("approvalType", "3", "backTargetAllowed", "false"));
+        UserTask a = userTask("nodeA", "节点A", Map.of("assigneeStrategy", "applicant_self", "approvalMode", "single"));
+        UserTask b = userTask("nodeB", "节点B", Map.of("assigneeStrategy", "random", "approvalMode", "single", "backType", "prev", "actionButtons", "pass,back"));
+        UserTask c = userTask("nodeC", "节点C", Map.of("assigneeStrategy", "random", "approvalMode", "single"));
+        UserTask d = userTask("nodeD", "节点D", Map.of("assigneeStrategy", "random", "approvalMode", "single", "backTargetAllowed", "false"));
         EndEvent end = new EndEvent();
         end.setId("end");
         List.of(start, a, b, c, d, end).forEach(p::addFlowElement);

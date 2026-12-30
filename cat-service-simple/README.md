@@ -25,7 +25,7 @@ Joker-Box 核心综合业务服务（`spring.application.name = joker-box`，默
 | `stat/` | 统计中心域：用户概览、近 N 天注册趋势与接口请求 Top N 只读聚合统计 | [README](./src/main/java/com/cat/simple/stat/README.md) |
 | `rapiddev/` | 代码生成域：基于 `information_schema` 与 FreeMarker 生成符合全局规范的前后端双树全套代码与单测骨架 | [README](./src/main/java/com/cat/simple/rapiddev/README.md) |
 | `form/` | 动态表单域：表单设计、多版本发布/停用快照、嵌套联动引擎、19 种字段校验、表单实例与字段/分组模板库 | [README](./src/main/java/com/cat/simple/form/README.md) |
-| `process/` | 流程管理域：基于 Flowable 的画布编译与发布、多版本回滚、10 种审批策略、独立网关条件引擎、任务流转与退回引擎 | [README](./src/main/java/com/cat/simple/process/README.md) |
+| `process/` | 流程管理域：基于 Flowable 的画布编译与发布、多版本回滚、正交审批策略、独立网关条件引擎、任务流转与退回引擎 | [README](./src/main/java/com/cat/simple/process/README.md) |
 | `website/` | 网站收藏域：书签分组聚合、多字段分页检索与增删改查 | [README](./src/main/java/com/cat/simple/website/README.md) |
 | `systemprompt/` | 系统提示域：全站系统公告/提示维护与生效中提示查询 | [README](./src/main/java/com/cat/simple/systemprompt/README.md) |
 

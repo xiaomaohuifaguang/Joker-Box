@@ -7,7 +7,8 @@ import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
-import com.cat.simple.process.enums.ApprovalTypeEnum;
+import com.cat.simple.process.enums.ApprovalModeEnum;
+import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.BackAssigneePolicyEnum;
 import com.cat.simple.process.enums.BackReturnStrategyEnum;
 import com.cat.simple.process.enums.BackTypeEnum;
@@ -206,40 +207,64 @@ public class ProcessDefinitionValidator {
                     "用户任务 [" + nodeName + "] 未填写节点名称"));
         }
 
-        // 1. 审批类型
-        String rawApprovalType = asString(data.get(APPROVAL_TYPE.getCode()));
-        ApprovalTypeEnum approvalType = ApprovalTypeEnum.of(rawApprovalType);
-        if (approvalType == null) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "approvalType",
-                    "节点 [" + nodeName + "] 必须配置合法的审批类型"));
+        // 1. 审批人分配策略、办理模式与合法正交组合校验
+        String rawStrategy = asString(data.get(ASSIGNEE_STRATEGY.getCode()));
+        AssigneeStrategyEnum strategy = AssigneeStrategyEnum.of(rawStrategy);
+        if (strategy == null) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, ASSIGNEE_STRATEGY.getCode(),
+                    "节点 [" + nodeName + "] 必须配置合法的审批人分配策略"));
+        }
+        String rawMode = asString(data.get(APPROVAL_MODE.getCode()));
+        ApprovalModeEnum mode = ApprovalModeEnum.of(rawMode);
+        if (mode == null) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, APPROVAL_MODE.getCode(),
+                    "节点 [" + nodeName + "] 必须配置合法的审批办理模式"));
+        } else if (strategy != null && !strategy.supports(mode)) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, APPROVAL_MODE.getCode(),
+                    "节点 [" + nodeName + "] 审批人分配策略 [" + strategy.getDescription()
+                            + "] 不支持办理模式 [" + mode.getDescription() + "]"));
         }
 
-        // 2. 候选人配置（APPLICANT_SELF 除外）
+        // 2. 候选池配置（预留 candidateGroups 未启用前明确报错，避免静默丢失）
+        List<String> groups = splitCsv(asString(data.get(CANDIDATE_GROUPS.getCode())));
+        if (!groups.isEmpty()) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
+                    "节点 [" + nodeName + "] 暂未启用用户组功能，请改用候选用户、角色或部门"));
+        }
+
         int candidatePoolSize = -1;
-        if (approvalType != null && approvalType != ApprovalTypeEnum.APPLICANT_SELF) {
+        if (strategy != null && strategy.requiresCandidatePool()) {
             List<String> users = splitCsv(asString(data.get(CANDIDATE_USERS.getCode())));
             List<String> roles = splitCsv(asString(data.get(CANDIDATE_ROLES.getCode())));
             List<String> depts = splitCsv(asString(data.get(CANDIDATE_DEPTS.getCode())));
             if (users.isEmpty() && roles.isEmpty() && depts.isEmpty()) {
-                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "candidateUsers",
-                        "节点 [" + nodeName + "] 未配置候选审批人、角色或部门"));
+                if (groups.isEmpty()) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
+                            "节点 [" + nodeName + "] 未配置候选审批人、角色或部门"));
+                }
             } else if (!allPositiveIntegers(users) || !allPositiveIntegers(roles) || !allPositiveIntegers(depts)) {
-                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "candidateUsers",
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
                         "节点 [" + nodeName + "] 候选审批人/角色/部门 ID 必须为正整数"));
             } else {
                 ApprovalContext ctx = new ApprovalContext(
-                        approvalType, null, users, roles, List.of(), depts,
+                        strategy, mode, null, users, roles, List.of(), depts,
                         BigDecimal.ONE, BigDecimal.ONE, List.of(), null, null, null);
                 candidatePoolSize = candidateResolver.listCandidateUsersWithoutApplicant(ctx).size();
                 if (candidatePoolSize == 0) {
-                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "candidateUsers",
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
                             "节点 [" + nodeName + "] 候选配置解析后无有效审批人"));
+                } else if (strategy == AssigneeStrategyEnum.SPECIFIED
+                        && mode == ApprovalModeEnum.SINGLE
+                        && candidatePoolSize > 1) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
+                            "节点 [" + nodeName + "] 单人审批仅允许解析出 1 名办理人，当前候选范围解析出 "
+                                    + candidatePoolSize + " 人，请调整候选范围或切换办理模式"));
                 }
             }
         }
 
-        // 3. 会签通过率 passRate（留空默认 1.00，填写则须 0 < passRate <= 1）
-        if (approvalType != null && approvalType.isCountersign()) {
+        // 3. 会签通过率 passRate（仅并行会签支持，留空默认 1.00，填写则须 0 < passRate <= 1）
+        if (mode != null && mode.supportsPassRate()) {
             String rawPassRate = asString(data.get(PASS_RATE.getCode()));
             if (StringUtils.hasText(rawPassRate)) {
                 try {
@@ -255,8 +280,8 @@ public class ProcessDefinitionValidator {
             }
         }
 
-        // 4. 随机人数 randomCount（仅随机多人 5 / 6）
-        if (approvalType == ApprovalTypeEnum.RANDOM_COUNTERSIGN || approvalType == ApprovalTypeEnum.RANDOM_OR_SIGN) {
+        // 4. 随机人数 randomCount（仅 random + 多人模式）
+        if (strategy == AssigneeStrategyEnum.RANDOM && mode != null && mode.isMultiInstance()) {
             String rawRandomCount = asString(data.get(RANDOM_COUNT.getCode()));
             Integer count = parsePositiveInt(rawRandomCount);
             if (count == null) {
@@ -305,10 +330,12 @@ public class ProcessDefinitionValidator {
         validateFlexibleBooleanField(nodeId, nodeName, BACK_GATEWAY_GUARD.getCode(),
                 "直返网关防绕过开关", data.get(BACK_GATEWAY_GUARD.getCode()), errors);
 
-        String rawMiBackPolicy = asString(data.get(BACK_MULTI_INSTANCE_POLICY.getCode()));
-        if (StringUtils.hasText(rawMiBackPolicy) && MultiInstanceBackPolicyEnum.of(rawMiBackPolicy.trim()) == null) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, BACK_MULTI_INSTANCE_POLICY.getCode(),
-                    "节点 [" + nodeName + "] 会签退回重审粒度配置不合法: " + rawMiBackPolicy));
+        if (mode != null && mode.isCountersign()) {
+            String rawMiBackPolicy = asString(data.get(BACK_MULTI_INSTANCE_POLICY.getCode()));
+            if (StringUtils.hasText(rawMiBackPolicy) && MultiInstanceBackPolicyEnum.of(rawMiBackPolicy.trim()) == null) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, BACK_MULTI_INSTANCE_POLICY.getCode(),
+                        "节点 [" + nodeName + "] 会签退回重审粒度配置不合法: " + rawMiBackPolicy));
+            }
         }
 
         String rawBackPolicy = asString(data.get(BACK_ASSIGNEE_POLICY.getCode()));

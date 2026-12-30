@@ -37,7 +37,8 @@ class BpmnModelBuilderAndValidatorTest {
         DesignerNode gw = node("gw1", "exclusiveGateway", Map.of("label", "金额判断"));
         DesignerNode approve = node("u1", "userTask", Map.of(
                 "label", "经理审批",
-                "approvalType", 1,
+                "assigneeStrategy", "specified",
+                "approvalMode", "countersign",
                 "candidateUsers", "2,3",
                 "passRate", "0.5",
                 "actionButtons", "pass,back,reject",

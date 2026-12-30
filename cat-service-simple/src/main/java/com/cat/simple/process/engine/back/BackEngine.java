@@ -7,7 +7,6 @@ import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
-import com.cat.simple.process.enums.ApprovalTypeEnum;
 import com.cat.simple.process.enums.BackAssigneePolicyEnum;
 import com.cat.simple.process.enums.BackReturnStrategyEnum;
 import com.cat.simple.process.enums.BackTypeEnum;
@@ -184,7 +183,7 @@ public class BackEngine {
 
         if (!targetMultiInstance) {
             ApprovalContext targetCtx = ApprovalContext.from(returnUserTask);
-            if (targetCtx == null || targetCtx.type() != ApprovalTypeEnum.CLAIM) {
+            if (targetCtx == null || !targetCtx.isClaim()) {
                 Task newTask = requireTaskService().createTaskQuery()
                         .processInstanceId(procInstId)
                         .taskDefinitionKey(returnToNodeId)
@@ -574,7 +573,7 @@ public class BackEngine {
         }
 
         ApprovalContext targetCtx = ApprovalContext.from(targetUserTask);
-        if (targetCtx == null || !targetCtx.type().isCountersign()
+        if (targetCtx == null || !targetCtx.isCountersign()
                 || targetCtx.resolvedBackMultiInstancePolicy() != MultiInstanceBackPolicyEnum.SKIP_APPROVED
                 || instance == null || instance.getId() == null || handleInfoMapper == null) {
             return;
@@ -612,7 +611,7 @@ public class BackEngine {
         if (cached instanceof List<?> list && !list.isEmpty()) {
             return list.stream().filter(Objects::nonNull).map(String::valueOf).distinct().toList();
         }
-        if (targetCtx.type() == ApprovalTypeEnum.CHOOSE_COUNTERSIGN) {
+        if (targetCtx.isChoose()) {
             Object chosen = runtimeService.getVariable(procInstId, ProcessConstants.VAR_CHOOSE_PREFIX + targetNodeId);
             if (chosen instanceof List<?> list && !list.isEmpty()) {
                 return list.stream().filter(Objects::nonNull).map(String::valueOf).distinct().toList();
@@ -761,7 +760,7 @@ public class BackEngine {
         }
         // 单实例节点：尊重认领(CLAIM)语义，不强行覆盖 assignee
         ApprovalContext targetCtx = ApprovalContext.from(targetUserTask);
-        if (targetCtx != null && targetCtx.type() == ApprovalTypeEnum.CLAIM) {
+        if (targetCtx != null && targetCtx.isClaim()) {
             return;
         }
         Task newTask = requireTaskService().createTaskQuery()
@@ -810,7 +809,20 @@ public class BackEngine {
         if (CollectionUtils.isEmpty(pool)) {
             return null;
         }
-        if (ctx.type() == ApprovalTypeEnum.RANDOM) {
+        if (ctx.isChoose()) {
+            RuntimeService runtimeService = runtimeServiceProvider.getIfAvailable();
+            Object chosen = runtimeService == null ? null
+                    : runtimeService.getVariable(task.getProcessInstanceId(),
+                            ProcessConstants.VAR_CHOOSE_PREFIX + task.getTaskDefinitionKey());
+            if (chosen instanceof List<?> list) {
+                for (Object item : list) {
+                    if (item != null && pool.contains(String.valueOf(item))) {
+                        return String.valueOf(item);
+                    }
+                }
+            }
+        }
+        if (ctx.isRandom()) {
             return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
         }
         return pool.get(0);

@@ -4,6 +4,7 @@ import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import com.cat.simple.form.service.DynamicFormService;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.delegate.DemoServiceTask;
+import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.gateway.ConditionOperatorRegistry;
 import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
@@ -65,13 +66,15 @@ class ProcessDefinitionValidatorTest {
                 )),
                 node("applyNode", "userTask", Map.of(
                         "label", "申请人",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "actionButtons", "pass"
                 )),
                 node("gwSplit", "exclusiveGateway", Map.of("label", "金额分叉")),
                 node("u1", "userTask", Map.of(
                         "label", "经理审批",
-                        "approvalType", "1",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "countersign",
                         "candidateUsers", "2,3",
                         "passRate", "0.50",
                         "autoApproveIfSelf", "1",
@@ -141,17 +144,18 @@ class ProcessDefinitionValidatorTest {
                 node("start1", "startEvent", Map.of("label", "开始1", "inheritMainForm", true)),
                 node("start2", "startEvent", Map.of("label", "开始2")),
                 node("badType", "unknownNote", Map.of("label", "非法类型")),
-                node("uBad", "userTask", Map.of(
-                        "label", "问题审批",
-                        "approvalType", "5",
-                        "candidateUsers", "",
-                        "passRate", "0",
-                        "randomCount", 0,
-                        "autoApproveIfSelf", "yes",
-                        "actionButtons", "back,invalidBtn",
-                        "backType", "specific",
-                        "backNodeId", "sBad",
-                        "backAssigneePolicy", "unknown_policy"
+                node("uBad", "userTask", Map.ofEntries(
+                        Map.entry("label", "问题审批"),
+                        Map.entry("assigneeStrategy", "random"),
+                        Map.entry("approvalMode", "countersign"),
+                        Map.entry("candidateUsers", ""),
+                        Map.entry("passRate", "0"),
+                        Map.entry("randomCount", 0),
+                        Map.entry("autoApproveIfSelf", "yes"),
+                        Map.entry("actionButtons", "back,invalidBtn"),
+                        Map.entry("backType", "specific"),
+                        Map.entry("backNodeId", "sBad"),
+                        Map.entry("backAssigneePolicy", "unknown_policy")
                 )),
                 node("sBad", "serviceTask", Map.of(
                         "label", "非法服务",
@@ -160,7 +164,8 @@ class ProcessDefinitionValidatorTest {
                 )),
                 node("uDead", "userTask", Map.of(
                         "label", "死循环节点",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "actionButtons", "pass"
                 )),
                 node("gw1", "exclusiveGateway", Map.of("label", "异常网关")),
@@ -267,14 +272,16 @@ class ProcessDefinitionValidatorTest {
                 node("start", "startEvent", Map.of("label", "开始")),
                 node("gw", "inclusiveGateway", Map.of("label", "包容分叉")),
                 node("u1", "userTask", Map.of(
-                        "approvalType", "6",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "or_sign",
                         "candidateUsers", "10,11",
                         "randomCount", 5,
                         "actionButtons", "pass"
                 )),
                 node("u2", "userTask", Map.of(
                         "label", "分支2",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "actionButtons", "pass"
                 )),
                 node("end", "endEvent", Map.of("label", "结束"))
@@ -319,7 +326,8 @@ class ProcessDefinitionValidatorTest {
                 node("start", "startEvent", Map.of("label", "开始")),
                 node("u1", "userTask", Map.of(
                         "label", "前置节点",
-                        "approvalType", "2",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "or_sign",
                         "candidateRoles", "99",
                         "actionButtons", "pass,back",
                         "backType", "specific",
@@ -327,7 +335,8 @@ class ProcessDefinitionValidatorTest {
                 )),
                 node("u2", "userTask", Map.of(
                         "label", "后置节点",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "actionButtons", "pass"
                 )),
                 node("gw", "exclusiveGateway", Map.of("label", "判断")),
@@ -367,35 +376,40 @@ class ProcessDefinitionValidatorTest {
                 node("start", "startEvent", Map.of("label", "开始")),
                 node("applyNode", "userTask", Map.of(
                         "label", "申请人",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "autoApproveIfSelf", "1",
                         "actionButtons", "pass"
                 )),
                 node("pay", "userTask", Map.of(
                         "label", "财务打款",
-                        "approvalType", "3",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "single",
                         "candidateUsers", "2",
                         "backTargetAllowed", false,
                         "actionButtons", "pass"
                 )),
-                node("uBadSpecific", "userTask", Map.of(
-                        "label", "归档审核",
-                        "approvalType", "3",
-                        "candidateUsers", "3",
-                        "actionButtons", "pass,back",
-                        "backType", "specific",
-                        "backNodeId", "applyNode",
-                        "backReturnStrategy", "bad_strategy",
-                        "backParallelPolicy", "bad_parallel",
-                        "backMultiInstancePolicy", "bad_mi"
+                node("uBadSpecific", "userTask", Map.ofEntries(
+                        Map.entry("label", "归档审核"),
+                        Map.entry("assigneeStrategy", "specified"),
+                        Map.entry("approvalMode", "countersign"),
+                        Map.entry("candidateUsers", "3"),
+                        Map.entry("actionButtons", "pass,back"),
+                        Map.entry("backType", "specific"),
+                        Map.entry("backNodeId", "applyNode"),
+                        Map.entry("backReturnStrategy", "bad_strategy"),
+                        Map.entry("backParallelPolicy", "bad_parallel"),
+                        Map.entry("backMultiInstancePolicy", "bad_mi")
                 )),
                 node("uBadChoose", "userTask", Map.of(
                         "label", "终审",
-                        "approvalType", "3",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "single",
                         "candidateUsers", "4",
                         "actionButtons", "pass,back",
                         "backType", "choose",
-                        "backCandidateNodeIds", "pay,missingNode"
+                        "backCandidateNodeIds", "pay,missingNode",
+                        "backMultiInstancePolicy", "bad_mi"
                 )),
                 node("end", "endEvent", Map.of("label", "结束"))
         ));
@@ -416,6 +430,7 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backReturnStrategy"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backParallelPolicy"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSpecific", "backMultiInstancePolicy"));
+        assertFalse(hasIssue(res.getErrors(), "NODE", "uBadChoose", "backMultiInstancePolicy"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "uBadChoose", "backCandidateNodeIds"));
     }
 
@@ -427,12 +442,14 @@ class ProcessDefinitionValidatorTest {
                 node("start", "startEvent", Map.of("label", "开始")),
                 node("applyNode", "userTask", Map.of(
                         "label", "申请人",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "actionButtons", "pass"
                 )),
                 node("cs", "userTask", Map.ofEntries(
                         Map.entry("label", "部门会签"),
-                        Map.entry("approvalType", "1"),
+                        Map.entry("assigneeStrategy", "specified"),
+                        Map.entry("approvalMode", "countersign"),
                         Map.entry("candidateUsers", "2,3"),
                         Map.entry("passRate", "0.50"),
                         Map.entry("backMultiInstancePolicy", "skip_approved"),
@@ -468,14 +485,16 @@ class ProcessDefinitionValidatorTest {
                 node("start", "startEvent", Map.of("label", "开始")),
                 node("applyNode", "userTask", Map.of(
                         "label", "申请人",
-                        "approvalType", "0",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
                         "actionButtons", "pass,back",
                         "backType", "prev"
                 )),
                 node("pgFork", "parallelGateway", Map.of("label", "并行分叉")),
                 node("b1", "userTask", Map.of(
                         "label", "分支B1",
-                        "approvalType", "3",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "single",
                         "candidateUsers", "2",
                         "actionButtons", "pass,back",
                         "backType", "prev",
@@ -483,7 +502,8 @@ class ProcessDefinitionValidatorTest {
                 )),
                 node("b2", "userTask", Map.of(
                         "label", "分支B2",
-                        "approvalType", "3",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "single",
                         "candidateUsers", "2",
                         "actionButtons", "pass,back",
                         "backType", "specific",
@@ -492,14 +512,16 @@ class ProcessDefinitionValidatorTest {
                 )),
                 node("c1", "userTask", Map.of(
                         "label", "分支C1",
-                        "approvalType", "3",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "single",
                         "candidateUsers", "3",
                         "actionButtons", "pass"
                 )),
                 node("pgJoin", "parallelGateway", Map.of("label", "并行汇合")),
                 node("afterJoin", "userTask", Map.of(
                         "label", "汇合后终审",
-                        "approvalType", "3",
+                        "assigneeStrategy", "random",
+                        "approvalMode", "single",
                         "candidateUsers", "4",
                         "actionButtons", "pass,back",
                         "backType", "specific",
@@ -536,12 +558,12 @@ class ProcessDefinitionValidatorTest {
         RawData cycleData = new RawData();
         cycleData.setNodes(List.of(
                 node("start", "startEvent", Map.of("label", "开始")),
-                node("nodeA", "userTask", Map.of("label", "节点A", "approvalType", "0", "actionButtons", "pass")),
+                node("nodeA", "userTask", Map.of("label", "节点A", "assigneeStrategy", "applicant_self", "approvalMode", "single", "actionButtons", "pass")),
                 node("nodeB", "userTask", Map.of(
-                        "label", "节点B", "approvalType", "3", "candidateUsers", "2",
+                        "label", "节点B", "assigneeStrategy", "random", "approvalMode", "single", "candidateUsers", "2",
                         "actionButtons", "pass,back", "backType", "specific", "backNodeId", "nodeC"
                 )),
-                node("nodeC", "userTask", Map.of("label", "节点C", "approvalType", "3", "candidateUsers", "3", "actionButtons", "pass")),
+                node("nodeC", "userTask", Map.of("label", "节点C", "assigneeStrategy", "random", "approvalMode", "single", "candidateUsers", "3", "actionButtons", "pass")),
                 node("gwLoop", "exclusiveGateway", Map.of("label", "循环判断")),
                 node("end", "endEvent", Map.of("label", "结束"))
         ));
@@ -556,6 +578,63 @@ class ProcessDefinitionValidatorTest {
         ProcessValidationResultVO cycRes = validator.validate("p_cyc_chk", "带环强校验", "oa", null, cycleData, null).result();
         assertFalse(cycRes.isValid());
         assertTrue(hasIssue(cycRes.getErrors(), "NODE", "nodeB", "backNodeId"));
+    }
+
+    @Test
+    @DisplayName("正交审批模型强校验：拦截缺字段、非法组合、specified+single 多人与非空 candidateGroups")
+    void validatesOrthogonalApprovalMatrixAndCandidateGroups() {
+        RawData rawData = new RawData();
+        rawData.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("missingBoth", "userTask", Map.of("label", "未配策略模式", "actionButtons", "pass")),
+                node("illegalSelf", "userTask", Map.of(
+                        "label", "申请人会签非法", "assigneeStrategy", "applicant_self",
+                        "approvalMode", "countersign", "actionButtons", "pass")),
+                node("illegalRandomClaim", "userTask", Map.of(
+                        "label", "随机认领非法", "assigneeStrategy", "random",
+                        "approvalMode", "claim", "candidateUsers", "2", "actionButtons", "pass")),
+                node("illegalChooseClaim", "userTask", Map.of(
+                        "label", "自选认领非法", "assigneeStrategy", "prev_choose",
+                        "approvalMode", "claim", "candidateUsers", "2", "actionButtons", "pass")),
+                node("singleMultiUsers", "userTask", Map.of(
+                        "label", "指定单人多候选", "assigneeStrategy", "specified",
+                        "approvalMode", "single", "candidateUsers", "2,3", "actionButtons", "pass")),
+                node("singleOneUser", "userTask", Map.of(
+                        "label", "指定单人单候选", "assigneeStrategy", "specified",
+                        "approvalMode", "single", "candidateUsers", "2", "actionButtons", "pass")),
+                node("withGroup", "userTask", Map.of(
+                        "label", "用户组未启用", "assigneeStrategy", "specified",
+                        "approvalMode", "countersign", "candidateGroups", "7", "actionButtons", "pass")),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        rawData.setEdges(List.of(
+                edge("e0", "start", "missingBoth", null),
+                edge("e1", "missingBoth", "illegalSelf", null),
+                edge("e2", "illegalSelf", "illegalRandomClaim", null),
+                edge("e3", "illegalRandomClaim", "illegalChooseClaim", null),
+                edge("e4", "illegalChooseClaim", "singleMultiUsers", null),
+                edge("e5", "singleMultiUsers", "singleOneUser", null),
+                edge("e6", "singleOneUser", "withGroup", null),
+                edge("e7", "withGroup", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenAnswer(inv -> {
+                    ApprovalContext ctx = inv.getArgument(0);
+                    return ctx.candidateUsers().stream()
+                            .map(id -> new UserSelectorVO().setId(Integer.valueOf(id)))
+                            .toList();
+                });
+
+        ProcessValidationResultVO res = validator.validate("p_matrix", "正交矩阵", "oa", null, rawData, null).result();
+        assertFalse(res.isValid());
+        assertTrue(hasIssue(res.getErrors(), "NODE", "missingBoth", "assigneeStrategy"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "missingBoth", "approvalMode"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "illegalSelf", "approvalMode"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "illegalRandomClaim", "approvalMode"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "illegalChooseClaim", "approvalMode"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "singleMultiUsers", "candidateUsers"));
+        assertFalse(res.getErrors().stream().anyMatch(i -> "singleOneUser".equals(i.getTargetId())));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "withGroup", "candidateUsers"));
     }
 
     private boolean hasIssue(List<ProcessValidationIssueVO> issues, String scope, String targetId, String field) {

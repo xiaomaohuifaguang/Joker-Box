@@ -42,17 +42,18 @@ public class ApprovalUserTaskParseHandler implements BpmnParseHandler {
             return;
         }
         registerCreateListener(userTask);
-        switch (ctx.type()) {
-            case COUNTERSIGN, RANDOM_COUNTERSIGN, CHOOSE_COUNTERSIGN ->
+        switch (ctx.approvalMode()) {
+            case COUNTERSIGN ->
                     setupMultiInstance(userTask, completionByPassRate(ctx.passRate()));
-            case OR_SIGN, RANDOM_OR_SIGN, CHOOSE_OR_SIGN ->
+            case OR_SIGN ->
                     setupMultiInstance(userTask, "${nrOfCompletedInstances >= 1}");
-            case RANDOM, APPLICANT_SELF, CHOOSE ->
+            case SINGLE ->
                     userTask.setAssignee(SINGLE_ASSIGNEE_EXPRESSION);
             case CLAIM ->
                     userTask.setCandidateUsers(List.of(CANDIDATE_USERS_EXPRESSION));
         }
-        log.debug("已解析审批节点 id={}, type={}, passRate={}", userTask.getId(), ctx.type(), ctx.passRate());
+        log.debug("已解析审批节点 id={}, strategy={}, mode={}, passRate={}",
+                userTask.getId(), ctx.assigneeStrategy(), ctx.approvalMode(), ctx.passRate());
     }
 
     private void registerCreateListener(UserTask userTask) {
