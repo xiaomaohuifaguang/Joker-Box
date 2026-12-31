@@ -20,4 +20,7 @@ public class ApprovalTaskCountsVO {
     @Schema(description = "待认领任务数")
     private long toClaim;
 
+    @Schema(description = "我委派的待回复任务数")
+    private long delegated;
+
 }

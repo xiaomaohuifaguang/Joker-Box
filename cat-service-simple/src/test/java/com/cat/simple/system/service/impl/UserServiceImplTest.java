@@ -1,6 +1,8 @@
 package com.cat.simple.system.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
@@ -23,6 +25,8 @@ import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
 import com.cat.simple.system.model.vo.UserVO;
 import com.cat.simple.system.service.OrgService;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -36,6 +40,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -70,6 +75,12 @@ class UserServiceImplTest {
 
     @InjectMocks
     private UserServiceImpl userService;
+
+    @BeforeAll
+    static void initMybatisLambdaCache() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), UserDO.class);
+    }
 
     /* ========== 1. 查询、分页与数据组装 ========== */
 
@@ -110,6 +121,19 @@ class UserServiceImplTest {
             assertThat(result.getRecords().get(0).getUserExtend()).isNotNull();
             assertThat(result.getRecords().get(0).getUserExtend().getMail()).isEqualTo("alice@example.com");
             assertThat(result.getRecords().get(1).getUserExtend()).isNull();
+        }
+
+        @Test
+        @DisplayName("getDisplayNamesByIds：仅查主表返回昵称/账号映射，不查机构表也不碰 OrgService")
+        void getDisplayNamesByIdsSkipsOrgLookup() {
+            when(userMapper.selectList(any())).thenReturn(List.of(
+                    buildUser(10, "alice", "爱丽丝"),
+                    buildUser(11, "bob", "")));
+
+            Map<Integer, String> names = userService.getDisplayNamesByIds(List.of(10, 11, 10));
+            assertThat(names).containsEntry(10, "爱丽丝").containsEntry(11, "bob").hasSize(2);
+            verify(userMapper, never()).selectUserOrgPairs(any());
+            verifyNoInteractions(orgService);
         }
 
         @Test

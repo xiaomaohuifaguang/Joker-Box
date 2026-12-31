@@ -41,6 +41,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -244,6 +245,33 @@ public class UserServiceImpl implements UserService {
         List<UserSelectorVO> result = UserConvert.INSTANCE.toSelectorVOList(users);
         enrichSelectorOrgs(result);
         return result;
+    }
+
+    @Override
+    public Map<Integer, String> getDisplayNamesByIds(Collection<Integer> ids) {
+        if (CollectionUtils.isEmpty(ids)) {
+            return Collections.emptyMap();
+        }
+        List<Integer> uniqueIds = ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (uniqueIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<UserDO> users = userMapper.selectList(Wrappers.<UserDO>lambdaQuery()
+                .select(UserDO::getId, UserDO::getUsername, UserDO::getNickname)
+                .in(UserDO::getId, uniqueIds));
+        if (CollectionUtils.isEmpty(users)) {
+            return Collections.emptyMap();
+        }
+        Map<Integer, String> map = new HashMap<>(users.size());
+        for (UserDO user : users) {
+            if (user != null && user.getId() != null) {
+                String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
+                if (StringUtils.hasText(displayName)) {
+                    map.put(user.getId(), displayName);
+                }
+            }
+        }
+        return map;
     }
 
     @Override

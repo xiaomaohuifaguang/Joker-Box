@@ -14,6 +14,7 @@ import com.cat.simple.process.service.ProcessDefinitionService;
 import com.cat.simple.process.service.ProcessInstanceService;
 import com.cat.simple.process.service.ProcessTaskService;
 import com.cat.simple.support.CatWebMvcTest;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -135,10 +136,11 @@ class ProcessControllersWebTest {
     }
 
     @Test
-    @DisplayName("任务操作各独立 DTO（/processTask/claim|pass|reject|back）缺 taskId 统一触发 400 校验")
+    @DisplayName("任务操作各独立 DTO（claim|pass|reject|back|transfer|delegate|resolveDelegate）缺必填项统一触发 400")
     void taskActionDtosValidateTaskId() throws Exception {
         for (String path : List.of("/processTask/claim", "/processTask/pass",
-                "/processTask/reject", "/processTask/back")) {
+                "/processTask/reject", "/processTask/back",
+                "/processTask/transfer", "/processTask/delegate", "/processTask/resolveDelegate")) {
             mockMvc.perform(post(path)
                             .with(authentication(authUser()))
                             .contentType(MediaType.APPLICATION_JSON)
@@ -146,7 +148,52 @@ class ProcessControllersWebTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value(400));
         }
+        // transfer / delegate 仅传 taskId 缺 targetUserId 同样返回 400
+        for (String path : List.of("/processTask/transfer", "/processTask/delegate")) {
+            mockMvc.perform(post(path)
+                            .with(authentication(authUser()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"taskId\":\"t-1\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        mockMvc.perform(get("/processTask/actionCandidates").with(authentication(authUser())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
         verifyNoInteractions(processTaskService);
+    }
+
+    @Test
+    @DisplayName("GET /processTask/actionCandidates 与 POST /processTask/transfer|delegate|resolveDelegate 正常路由")
+    void transferAndDelegateEndpointsRouteCorrectly() throws Exception {
+        when(processTaskService.getActionCandidates("t-1", "transfer"))
+                .thenReturn(List.of(new UserSelectorVO().setId(15).setUsername("u15").setNickname("王五")));
+
+        mockMvc.perform(get("/processTask/actionCandidates")
+                        .with(authentication(authUser()))
+                        .param("taskId", "t-1")
+                        .param("action", "transfer"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(15))
+                .andExpect(jsonPath("$.data[0].nickname").value("王五"));
+
+        mockMvc.perform(post("/processTask/transfer")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\",\"targetUserId\":15,\"remark\":\"请接手\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/processTask/delegate")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\",\"targetUserId\":15}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/processTask/resolveDelegate")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\",\"remark\":\"已核查\"}"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -180,7 +227,7 @@ class ProcessControllersWebTest {
         when(processTaskService.queryApplicationTaskPage(any())).thenReturn(
                 PageResult.of(List.of(new ProcessTaskVO().setTaskId("t-1").setInstanceId(10)), 1L, 1L, 10L));
         when(processTaskService.queryApprovalTaskPage(any())).thenReturn(PageResult.of(List.of(), 0L, 1L, 10L));
-        when(processTaskService.getApprovalCounts("oa")).thenReturn(new ApprovalTaskCountsVO(4, 5));
+        when(processTaskService.getApprovalCounts("oa")).thenReturn(new ApprovalTaskCountsVO(4, 5, 6));
 
         mockMvc.perform(post("/processInstance/application/page")
                         .with(authentication(authUser()))
@@ -225,7 +272,8 @@ class ProcessControllersWebTest {
                         .param("processCategory", "oa"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.todo").value(4))
-                .andExpect(jsonPath("$.data.toClaim").value(5));
+                .andExpect(jsonPath("$.data.toClaim").value(5))
+                .andExpect(jsonPath("$.data.delegated").value(6));
     }
 
     @Test

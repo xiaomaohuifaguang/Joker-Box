@@ -97,7 +97,7 @@ public class CandidateResolver {
         String overrideKey = ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + activityId;
         Object override = execution.getVariable(overrideKey);
         if (override instanceof List<?> overrideList && !overrideList.isEmpty()) {
-            execution.removeVariable(overrideKey);
+            // 顺序多实例每进入下一顺位均会重新求值集合表达式，故保留至 isCountersignCompleted 完成或下次退回再清理
             return overrideList.stream().map(String::valueOf).toList();
         }
 
@@ -143,8 +143,11 @@ public class CandidateResolver {
         String preKey = ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + execution.getCurrentActivityId();
         int preApproved = Math.max(0, toInt(execution.getVariable(preKey)));
         boolean done = isPassRateMet(completed, total, preApproved, BigDecimal.valueOf(passRate));
-        if (done && preApproved > 0) {
-            execution.removeVariable(preKey);
+        if (done) {
+            if (preApproved > 0) {
+                execution.removeVariable(preKey);
+            }
+            execution.removeVariable(ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + execution.getCurrentActivityId());
         }
         return done;
     }
@@ -210,14 +213,23 @@ public class CandidateResolver {
     }
 
     /**
-     * 展开节点的全部候选用户（不含申请人动态规则），{@code candidateUsers} 严格按配置 ID 顺序保序去重
+     * 展开节点的全部候选用户（不含申请人动态规则），固定按「指定用户(保序) → 指定角色(保序/组内ID升序) → 指定部门(保序/组内ID升序)」去重
      */
     public List<UserSelectorVO> listCandidateUsersWithoutApplicant(ApprovalContext ctx) {
         if (ctx == null) {
             return List.of();
         }
+        return resolveCandidatePool(ctx.candidateUsers(), ctx.candidateRoles(), ctx.candidateDepts());
+    }
+
+    /**
+     * 统一候选池展开管道（供审批人解析、转办/委派独立候选池共用；后续用户组直接追加于此即可全链路生效）
+     */
+    public List<UserSelectorVO> resolveCandidatePool(List<String> rawUsers,
+                                                     List<String> rawRoles,
+                                                     List<String> rawDepts) {
         Map<Integer, UserSelectorVO> merged = new LinkedHashMap<>();
-        List<Integer> userIds = parseIntegerIds(ctx.candidateUsers());
+        List<Integer> userIds = parseIntegerIds(rawUsers);
         if (!userIds.isEmpty()) {
             Map<Integer, UserSelectorVO> byId = new HashMap<>();
             for (UserSelectorVO u : userService.selectorInitByIds(userIds)) {
@@ -232,7 +244,7 @@ public class CandidateResolver {
                 }
             }
         }
-        List<Integer> roleIds = parseIntegerIds(ctx.candidateRoles());
+        List<Integer> roleIds = parseIntegerIds(rawRoles).stream().distinct().toList();
         if (!roleIds.isEmpty()) {
             for (UserSelectorVO u : userService.listUsersByRoleIds(roleIds)) {
                 if (u != null && u.getId() != null) {
@@ -240,7 +252,7 @@ public class CandidateResolver {
                 }
             }
         }
-        List<Integer> deptIds = parseIntegerIds(ctx.candidateDepts());
+        List<Integer> deptIds = parseIntegerIds(rawDepts).stream().distinct().toList();
         if (!deptIds.isEmpty()) {
             for (UserSelectorVO u : userService.listUsersByOrgIds(deptIds)) {
                 if (u != null && u.getId() != null) {

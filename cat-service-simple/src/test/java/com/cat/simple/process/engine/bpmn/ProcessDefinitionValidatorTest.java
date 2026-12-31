@@ -637,6 +637,84 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(res.getErrors(), "NODE", "withGroup", "candidateUsers"));
     }
 
+    @Test
+    @DisplayName("二阶段A强校验：顺序会签角色/部门警告、applyNode 禁配转办委派、转办/委派 4 档范围与独立候选池校验")
+    void validatesSequentialCountersignAndTransferDelegateScopes() {
+        RawData rawData = new RawData();
+        rawData.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
+                        "actionButtons", "pass,transfer,delegate",
+                        "transferScope", "candidate_pool",
+                        "delegateScope", "bad_scope"
+                )),
+                node("seqWarn", "userTask", Map.of(
+                        "label", "顺序会签含角色",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "sequential_countersign",
+                        "candidateUsers", "2",
+                        "candidateRoles", "5",
+                        "backMultiInstancePolicy", "skip_approved",
+                        "actionButtons", "pass,transfer,delegate",
+                        "transferScope", "specified",
+                        "transferUsers", "3",
+                        "delegateScope", "same_org"
+                )),
+                node("badScopes", "userTask", Map.ofEntries(
+                        Map.entry("label", "异常转办委派范围"),
+                        Map.entry("assigneeStrategy", "random"),
+                        Map.entry("approvalMode", "sequential_countersign"),
+                        Map.entry("candidateUsers", "2,3"),
+                        Map.entry("randomCount", 0),
+                        Map.entry("actionButtons", "pass,transfer,delegate"),
+                        Map.entry("transferScope", "specified"),
+                        Map.entry("transferGroups", "8"),
+                        Map.entry("delegateScope", "specified"),
+                        Map.entry("delegateUsers", "")
+                )),
+                node("uncheckedButtons", "userTask", Map.of(
+                        "label", "未开按钮忽略脏范围",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "single",
+                        "candidateUsers", "2",
+                        "actionButtons", "pass",
+                        "transferScope", "bad_unused",
+                        "delegateScope", "bad_unused"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        rawData.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "seqWarn", null),
+                edge("e2", "seqWarn", "badScopes", null),
+                edge("e3", "badScopes", "uncheckedButtons", null),
+                edge("e4", "uncheckedButtons", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(2)));
+        when(candidateResolver.resolveCandidatePool(eq(List.of("3")), any(), any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(3)));
+
+        ProcessValidationResultVO res = validator.validate("p_2a", "二阶段A校验", "oa", null, rawData, null).result();
+        assertFalse(res.isValid());
+        // applyNode 禁止转办/委派 + applicant_self 禁 candidate_pool + 非法 delegateScope
+        assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "actionButtons"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "transferScope"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "delegateScope"));
+        // seqWarn 合规，仅产生顺序会签角色/部门 warning
+        assertFalse(res.getErrors().stream().anyMatch(i -> "seqWarn".equals(i.getTargetId())));
+        assertTrue(hasIssue(res.getWarnings(), "NODE", "seqWarn", "candidateUsers"));
+        // badScopes：random+sequential_countersign 缺合法 randomCount、transferGroups 禁用、delegate 指定池空
+        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "randomCount"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "transferUsers"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "delegateUsers"));
+        // 未勾选 transfer/delegate 时跳过范围校验
+        assertFalse(res.getErrors().stream().anyMatch(i -> "uncheckedButtons".equals(i.getTargetId())));
+    }
+
     private boolean hasIssue(List<ProcessValidationIssueVO> issues, String scope, String targetId, String field) {
         return issues.stream().anyMatch(i ->
                 scope.equals(i.getScope())

@@ -20,6 +20,12 @@ public class ProcessTaskRow {
 
     private LocalDateTime taskCreateTime;
 
+    private String delegationState;
+
+    private String owner;
+
+    private String assignee;
+
     private Integer instanceId;
 
     private String processInstanceId;

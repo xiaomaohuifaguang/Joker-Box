@@ -182,26 +182,43 @@ public class ProcessFormServiceImpl implements ProcessFormService {
 
     @Override
     public TaskFormVO renderTaskForm(Integer processInstanceId, String nodeId) {
+        if (!StringUtils.hasText(nodeId)) {
+            return renderTaskForm(processInstanceId, null, null, null);
+        }
+        ProcessInstanceDO instance = processInstanceMapper.selectById(processInstanceId);
+        if (instance == null) {
+            return null;
+        }
+        return renderTaskForm(processInstanceId, instance.getProcessDefinitionId(),
+                instance.getProcessDefinitionVersion(), nodeId);
+    }
+
+    @Override
+    public TaskFormVO renderTaskForm(Integer processInstanceId,
+                                     Integer processDefinitionId,
+                                     String processVersion,
+                                     String nodeId) {
         ProcessInstanceFormDO mainInstanceForm = findMainInstanceForm(processInstanceId);
         if (mainInstanceForm == null || !StringUtils.hasText(mainInstanceForm.getFormInstanceId())) {
             return null;
         }
+        List<ProcessNodeFieldPermissionDO> permissions = Collections.emptyList();
         if (StringUtils.hasText(nodeId)) {
-            ProcessInstanceDO instance = processInstanceMapper.selectById(processInstanceId);
-            if (instance == null) {
+            if (processDefinitionId == null || !StringUtils.hasText(processVersion)) {
                 return null;
             }
-            NodeFormContext ctx = resolveNodeFormContext(
-                    instance.getProcessDefinitionId(), instance.getProcessDefinitionVersion(), nodeId);
-            if (ctx == null || !ctx.inheritMainForm()) {
+            ProcessDefinitionFormDO nodeBinding = findNodeBinding(processDefinitionId, processVersion, nodeId);
+            if (nodeBinding == null || !ProcessConstants.INHERIT_MAIN_FORM_YES.equals(nodeBinding.getInheritMainForm())) {
                 return null;
             }
-            DynamicFormVO form = dynamicFormService.infoInstance(mainInstanceForm.getFormInstanceId());
-            applyFieldPermissions(form, ctx.permissions());
-            return new TaskFormVO().setGlobalForm(form);
+            permissions = processNodeFieldPermissionMapper.selectList(
+                    Wrappers.<ProcessNodeFieldPermissionDO>lambdaQuery()
+                            .eq(ProcessNodeFieldPermissionDO::getProcessDefinitionId, processDefinitionId)
+                            .eq(ProcessNodeFieldPermissionDO::getVersion, processVersion)
+                            .eq(ProcessNodeFieldPermissionDO::getNodeId, nodeId));
         }
         DynamicFormVO form = dynamicFormService.infoInstance(mainInstanceForm.getFormInstanceId());
-        applyFieldPermissions(form, Collections.emptyList());
+        applyFieldPermissions(form, permissions);
         return new TaskFormVO().setGlobalForm(form);
     }
 
@@ -282,17 +299,21 @@ public class ProcessFormServiceImpl implements ProcessFormService {
                 .last("LIMIT 1"));
     }
 
-    private NodeFormContext resolveNodeFormContext(Integer processDefinitionId, String version, String nodeId) {
-        if (!StringUtils.hasText(version) || !StringUtils.hasText(nodeId)) {
-            return null;
-        }
-        ProcessDefinitionFormDO nodeBinding = processDefinitionFormMapper.selectOne(
+    private ProcessDefinitionFormDO findNodeBinding(Integer processDefinitionId, String version, String nodeId) {
+        return processDefinitionFormMapper.selectOne(
                 Wrappers.<ProcessDefinitionFormDO>lambdaQuery()
                         .eq(ProcessDefinitionFormDO::getProcessDefinitionId, processDefinitionId)
                         .eq(ProcessDefinitionFormDO::getVersion, version)
                         .eq(ProcessDefinitionFormDO::getBindType, ProcessConstants.BIND_TYPE_NODE)
                         .eq(ProcessDefinitionFormDO::getNodeId, nodeId)
                         .last("LIMIT 1"));
+    }
+
+    private NodeFormContext resolveNodeFormContext(Integer processDefinitionId, String version, String nodeId) {
+        if (!StringUtils.hasText(version) || !StringUtils.hasText(nodeId)) {
+            return null;
+        }
+        ProcessDefinitionFormDO nodeBinding = findNodeBinding(processDefinitionId, version, nodeId);
         if (nodeBinding == null || !ProcessConstants.INHERIT_MAIN_FORM_YES.equals(nodeBinding.getInheritMainForm())) {
             return null;
         }

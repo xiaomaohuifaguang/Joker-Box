@@ -30,7 +30,9 @@ import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessTrackVO;
 import com.cat.simple.process.service.ProcessFormService;
 import com.cat.simple.system.service.PermissionService;
+import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
+import org.flowable.task.api.DelegationState;
 import org.flowable.task.api.Task;
 import org.flowable.task.api.TaskQuery;
 import org.junit.jupiter.api.AfterEach;
@@ -67,6 +69,7 @@ class ProcessInstanceServiceImplTest {
     @Mock private ProcessUserNameHelper userNameHelper;
     @Mock private PermissionService permissionService;
     @Mock private ObjectProvider<TaskService> taskServiceProvider;
+    @Mock private ObjectProvider<RuntimeService> runtimeServiceProvider;
 
     private ProcessInstanceServiceImpl service;
 
@@ -75,7 +78,7 @@ class ProcessInstanceServiceImplTest {
         service = new ProcessInstanceServiceImpl(
                 actionDispatcher, guard, processInstanceMapper, processTaskMapper, processDefinitionMapper,
                 processHandleInfoMapper, flowableFacade, backEngine, processFormService,
-                userNameHelper, permissionService, taskServiceProvider);
+                userNameHelper, permissionService, taskServiceProvider, runtimeServiceProvider);
         loginAs(10, false);
     }
 
@@ -181,21 +184,22 @@ class ProcessInstanceServiceImplTest {
                 .setCreateBy("20");
         when(processInstanceMapper.selectInstanceById(50)).thenReturn(row);
 
+        Task otherTask = mock(Task.class);
+        when(otherTask.getAssignee()).thenReturn("20");
         TaskService taskService = mock(TaskService.class);
         TaskQuery taskQuery = mock(TaskQuery.class);
         when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
         when(taskService.createTaskQuery()).thenReturn(taskQuery);
         when(taskQuery.processInstanceId("fi-50")).thenReturn(taskQuery);
-        when(taskQuery.taskCandidateOrAssigned("10")).thenReturn(taskQuery);
-        when(taskQuery.count()).thenReturn(0L);
-        when(processHandleInfoMapper.selectCount(any())).thenReturn(0L);
+        when(taskQuery.list()).thenReturn(List.of(otherTask));
+        when(processHandleInfoMapper.selectByProcessInstanceId(50)).thenReturn(List.of());
 
         BaseBusinessException ex = assertThrows(BaseBusinessException.class, () -> service.info(50, null));
         assertEquals(403, ex.getCode());
     }
 
     @Test
-    @DisplayName("info：发起人可正常查看实例与轨迹，批量回填处理人昵称")
+    @DisplayName("info：发起人可正常查看实例与轨迹，单次批量回填处理人昵称且已完结实例不查 ACT_RU_TASK")
     void infoAllowsOwnerAndPopulatesTrackNames() {
         ProcessInstanceRow row = new ProcessInstanceRow()
                 .setId(51)
@@ -205,7 +209,8 @@ class ProcessInstanceServiceImplTest {
                 .setProcessStatus(ProcessStatusEnum.COMPLETED.getStatus())
                 .setCreateBy("10");
         when(processInstanceMapper.selectInstanceById(51)).thenReturn(row);
-        when(flowableFacade.getProcessTrack("fi-51")).thenReturn(new ProcessTrackVO());
+        when(flowableFacade.listHistoricActivities("fi-51")).thenReturn(List.of());
+        when(flowableFacade.buildProcessTrack(List.of())).thenReturn(new ProcessTrackVO());
         when(processHandleInfoMapper.selectByProcessInstanceId(51)).thenReturn(List.of(
                 new ProcessHandleInfoDO().setId(1).setProcessInstanceId(51)
                         .setTaskDefinitionKey("start1").setHandleUser("10").setHandleType("apply").setRound(1)
@@ -216,15 +221,18 @@ class ProcessInstanceServiceImplTest {
         assertEquals("张三", vo.getCreateByName());
         assertNotNull(vo.getProcessTrack());
         assertEquals("张三", vo.getProcessTrack().getProcessHandleInfoList().get(0).getHandleUserName());
+        verify(userNameHelper, times(1)).resolveUserNames(any());
+        verifyNoInteractions(taskServiceProvider);
     }
 
     @Test
-    @DisplayName("info：传 taskId 时组装流程轨迹、审批记录并设置 currentNodeId")
+    @DisplayName("info：传 taskId 时单次拉取活跃任务与实例变量，消除 round N+1 并单次批量回填昵称")
     void infoWithTaskIdPopulatesProcessTrackAndCurrentNodeId() {
         ProcessInstanceRow row = new ProcessInstanceRow()
                 .setId(52)
                 .setProcessDefinitionId(1)
                 .setProcessDefinitionVersion("1")
+                .setProcessKey("proc_1")
                 .setProcessInstanceId("fi-52")
                 .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus())
                 .setCreateBy("10");
@@ -234,25 +242,25 @@ class ProcessInstanceServiceImplTest {
         when(task.getId()).thenReturn("task-52");
         when(task.getName()).thenReturn("部门审批");
         when(task.getProcessInstanceId()).thenReturn("fi-52");
+        when(task.getProcessDefinitionId()).thenReturn("proc_1:1:def-52");
         when(task.getTaskDefinitionKey()).thenReturn("deptApprove");
         when(task.getAssignee()).thenReturn("10");
 
         TaskService taskService = mock(TaskService.class);
-        TaskQuery queryById = mock(TaskQuery.class);
-        TaskQuery queryCandidate = mock(TaskQuery.class);
         TaskQuery queryActiveList = mock(TaskQuery.class);
         when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
-        when(taskService.createTaskQuery()).thenReturn(queryById, queryCandidate, queryActiveList);
-        when(queryById.taskId("task-52")).thenReturn(queryById);
-        when(queryById.singleResult()).thenReturn(task);
-        when(queryCandidate.taskId("task-52")).thenReturn(queryCandidate);
-        when(queryCandidate.taskCandidateUser("10")).thenReturn(queryCandidate);
-        when(queryCandidate.singleResult()).thenReturn(null);
+        when(taskService.createTaskQuery()).thenReturn(queryActiveList);
         when(queryActiveList.processInstanceId("fi-52")).thenReturn(queryActiveList);
         when(queryActiveList.list()).thenReturn(List.of(task));
 
-        when(guard.resolveTaskRound(task)).thenReturn(1);
-        when(flowableFacade.getProcessTrack("fi-52")).thenReturn(new ProcessTrackVO());
+        RuntimeService runtimeService = mock(RuntimeService.class);
+        Map<String, Object> processVars = Map.of("nodeRound_deptApprove", 2);
+        when(runtimeServiceProvider.getIfAvailable()).thenReturn(runtimeService);
+        when(runtimeService.getVariables("fi-52")).thenReturn(processVars);
+
+        when(guard.resolveTaskRound(task, processVars)).thenReturn(2);
+        when(flowableFacade.listHistoricActivities("fi-52")).thenReturn(List.of());
+        when(flowableFacade.buildProcessTrack(List.of())).thenReturn(new ProcessTrackVO());
         when(processHandleInfoMapper.selectByProcessInstanceId(52)).thenReturn(List.of(
                 new ProcessHandleInfoDO().setId(1).setProcessInstanceId(52)
                         .setTaskDefinitionKey("start1").setHandleUser("10").setHandleType("apply").setRound(1)
@@ -264,6 +272,12 @@ class ProcessInstanceServiceImplTest {
         assertEquals("deptApprove", vo.getProcessTrack().getCurrentNodeId());
         assertEquals(2, vo.getProcessTrack().getProcessHandleInfoList().size());
         assertEquals("to_do", vo.getProcessTrack().getProcessHandleInfoList().get(1).getHandleType());
+        assertEquals(2, vo.getProcessTrack().getProcessHandleInfoList().get(1).getRound());
+        // 仅 1 次 ACT_RU_TASK 查询、1 次批量昵称解析、不查 cat_process_definition
+        verify(taskService, times(1)).createTaskQuery();
+        verify(userNameHelper, times(1)).resolveUserNames(any());
+        verify(flowableFacade).findNextUserTaskInfos("proc_1:1:def-52", "deptApprove");
+        verifyNoInteractions(processDefinitionMapper);
     }
 
     @Test
@@ -273,51 +287,45 @@ class ProcessInstanceServiceImplTest {
                 .setId(53)
                 .setProcessDefinitionId(1)
                 .setProcessDefinitionVersion("1")
+                .setProcessKey("proc_1")
                 .setProcessInstanceId("fi-53")
                 .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus())
                 .setCreateBy("10");
         when(processInstanceMapper.selectInstanceById(53)).thenReturn(row);
-        when(processDefinitionMapper.selectById(1))
-                .thenReturn(new ProcessDefinitionDO().setId(1).setProcessKey("proc_1"));
 
         Task task = mock(Task.class);
         when(task.getId()).thenReturn("task-53");
         when(task.getName()).thenReturn("申请人修改");
         when(task.getProcessInstanceId()).thenReturn("fi-53");
+        when(task.getProcessDefinitionId()).thenReturn("proc_1:1:def-53");
         when(task.getTaskDefinitionKey()).thenReturn("applyNode");
         when(task.getAssignee()).thenReturn("10");
 
         TaskService taskService = mock(TaskService.class);
-        TaskQuery queryById = mock(TaskQuery.class);
-        TaskQuery queryCandidate = mock(TaskQuery.class);
         TaskQuery queryActiveList = mock(TaskQuery.class);
         when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
-        when(taskService.createTaskQuery()).thenReturn(queryById, queryCandidate, queryActiveList,
-                queryById, queryCandidate, queryActiveList);
-        when(queryById.taskId("task-53")).thenReturn(queryById);
-        when(queryById.singleResult()).thenReturn(task);
-        when(queryCandidate.taskId("task-53")).thenReturn(queryCandidate);
-        when(queryCandidate.taskCandidateUser("10")).thenReturn(queryCandidate);
-        when(queryCandidate.singleResult()).thenReturn(null);
+        when(taskService.createTaskQuery()).thenReturn(queryActiveList);
         when(queryActiveList.processInstanceId("fi-53")).thenReturn(queryActiveList);
         when(queryActiveList.list()).thenReturn(List.of(task));
+
         when(guard.resolveTaskRound(task)).thenReturn(2);
-        when(flowableFacade.getProcessTrack("fi-53")).thenReturn(new ProcessTrackVO());
+        when(flowableFacade.listHistoricActivities("fi-53")).thenReturn(List.of());
+        when(flowableFacade.buildProcessTrack(List.of())).thenReturn(new ProcessTrackVO());
         when(processHandleInfoMapper.selectByProcessInstanceId(53)).thenReturn(List.of());
         when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三"));
 
         // 1. gatewayGuardEnabled = false → 隐藏 nextUserTaskInfos
-        when(backEngine.getPendingDirectReturn(task))
+        when(backEngine.getPendingDirectReturn(eq(task), any()))
                 .thenReturn(new PendingDirectReturnVO("cfo", "CFO终审", false));
         ProcessInstanceDetailVO noGuardVo = service.info(53, "task-53");
         assertNotNull(noGuardVo.getPendingDirectReturn());
         assertEquals("cfo", noGuardVo.getPendingDirectReturn().getReturnToNodeId());
         assertTrue(noGuardVo.getNextUserTaskInfos().isEmpty());
 
-        // 2. gatewayGuardEnabled = true → 照常透出 nextUserTaskInfos
-        when(backEngine.getPendingDirectReturn(task))
+        // 2. gatewayGuardEnabled = true → 照常透出 nextUserTaskInfos（直接按 procDefId 走内存 BpmnModel 缓存）
+        when(backEngine.getPendingDirectReturn(eq(task), any()))
                 .thenReturn(new PendingDirectReturnVO("cfo", "CFO终审", true));
-        when(flowableFacade.findNextUserTaskInfos("proc_1", "1", "applyNode"))
+        when(flowableFacade.findNextUserTaskInfos("proc_1:1:def-53", "applyNode"))
                 .thenReturn(List.of(new NextUserTaskInfoVO()
                         .setAssigneeStrategy("prev_choose")
                         .setApprovalMode("single")
@@ -333,6 +341,63 @@ class ProcessInstanceServiceImplTest {
         assertEquals("single", nextInfo.getApprovalMode());
         assertTrue(nextInfo.isChooseRequired());
         assertFalse(nextInfo.isChooseMultiple());
+    }
+
+    @Test
+    @DisplayName("info：PENDING 委派态对受托人收口按钮为 resolve_delegate 并隐藏下一跳选人；对原委派人只读透出受托人信息")
+    void infoHandlesPendingDelegationForDelegateeAndOwner() {
+        ProcessInstanceRow row = new ProcessInstanceRow()
+                .setId(54)
+                .setProcessDefinitionId(1)
+                .setProcessDefinitionVersion("1")
+                .setProcessKey("proc_1")
+                .setProcessInstanceId("fi-54")
+                .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus())
+                .setCreateBy("10");
+        when(processInstanceMapper.selectInstanceById(54)).thenReturn(row);
+
+        Task task = mock(Task.class);
+        when(task.getId()).thenReturn("task-54");
+        when(task.getName()).thenReturn("经理审批");
+        when(task.getProcessInstanceId()).thenReturn("fi-54");
+        when(task.getTaskDefinitionKey()).thenReturn("mgr");
+        when(task.getDelegationState()).thenReturn(DelegationState.PENDING);
+        when(task.getOwner()).thenReturn("10");
+        when(task.getAssignee()).thenReturn("15");
+
+        TaskService taskService = mock(TaskService.class);
+        TaskQuery queryActiveList = mock(TaskQuery.class);
+        TaskQuery queryCandidate = mock(TaskQuery.class);
+        when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
+        when(taskService.createTaskQuery()).thenReturn(queryActiveList, queryCandidate);
+        when(queryActiveList.processInstanceId("fi-54")).thenReturn(queryActiveList);
+        when(queryActiveList.list()).thenReturn(List.of(task));
+        when(queryCandidate.taskId("task-54")).thenReturn(queryCandidate);
+        when(queryCandidate.taskCandidateUser("10")).thenReturn(queryCandidate);
+        when(queryCandidate.singleResult()).thenReturn(null);
+
+        when(guard.resolveTaskRound(task)).thenReturn(1);
+        when(flowableFacade.listHistoricActivities("fi-54")).thenReturn(List.of());
+        when(flowableFacade.buildProcessTrack(List.of())).thenReturn(new ProcessTrackVO());
+        when(processHandleInfoMapper.selectByProcessInstanceId(54)).thenReturn(List.of());
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三", "15", "王五"));
+
+        // 1. 原委派人(10)点入只读详情：无按钮，但透出 delegationState=PENDING、ownerName、assigneeName
+        ProcessInstanceDetailVO ownerView = service.info(54, "task-54");
+        assertEquals("PENDING", ownerView.getDelegationState());
+        assertEquals("张三", ownerView.getOwnerName());
+        assertEquals("王五", ownerView.getAssigneeName());
+        assertNull(ownerView.getButtonActions());
+        assertTrue(ownerView.getNextUserTaskInfos().isEmpty());
+
+        // 2. 受托人(15)点入办理页：直接从 activeTasks 命中权限且跳过 candidate 查询，buttonActions 收口为 ["resolve_delegate"]
+        loginAs(15, false);
+        when(taskService.createTaskQuery()).thenReturn(queryActiveList);
+        ProcessInstanceDetailVO delegateeView = service.info(54, "task-54");
+        assertEquals("PENDING", delegateeView.getDelegationState());
+        assertEquals(List.of("resolve_delegate"), delegateeView.getButtonActions());
+        assertTrue(delegateeView.getNextUserTaskInfos().isEmpty());
+        assertNull(delegateeView.getBackConfig());
     }
 
     private void loginAs(int userId, boolean admin) {

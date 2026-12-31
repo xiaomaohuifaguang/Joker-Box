@@ -38,6 +38,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -129,7 +130,8 @@ public class BackEngine {
                 : null;
 
         String requestedTargetNodeId = request == null ? null : request.getTargetNodeId();
-        UserTask targetUserTask = resolveTargetUserTask(task, currentCtx, config, backType, model, branchScope, requestedTargetNodeId);
+        UserTask targetUserTask = resolveTargetUserTask(task, currentCtx, config, backType, model, branchScope,
+                requestedTargetNodeId, queryFinishedUserTasksDesc(task.getProcessInstanceId()));
         String targetNodeId = targetUserTask.getId();
         assertTargetNodeNotActive(task.getProcessInstanceId(), targetNodeId);
 
@@ -165,9 +167,11 @@ public class BackEngine {
             throw new BaseBusinessException("直返目标节点不存在或非用户任务: " + returnToNodeId);
         }
 
-        // 清理当前节点可能残留的 skip_approved 折算变量
+        // 清理当前节点可能残留的 skip_approved 折算与覆写变量
         requireRuntimeService().removeVariable(
                 procInstId, ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + currentTask.getTaskDefinitionKey());
+        requireRuntimeService().removeVariable(
+                procInstId, ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + currentTask.getTaskDefinitionKey());
 
         boolean targetMultiInstance = flowableFacade.isMultiInstance(currentTask.getProcessDefinitionId(), returnToNodeId);
         if (targetMultiInstance) {
@@ -215,6 +219,15 @@ public class BackEngine {
      * 统一构建当前任务的驳回配置（与 {@link #back} 共用同一套校验与过滤口径）
      */
     public BackConfigVO buildBackConfig(Task task) {
+        return buildBackConfig(task, null, null);
+    }
+
+    /**
+     * 统一构建当前任务的驳回配置，可复用调用方已加载的活跃任务与历史活动集合，避免重复查询 Flowable 表
+     */
+    public BackConfigVO buildBackConfig(Task task,
+                                        List<Task> activeTasks,
+                                        List<HistoricActivityInstance> allHistoricActivities) {
         ApprovalContext ctx = flowableFacade.getApprovalContext(task);
         BackConfigVO config = flowableFacade.toBackConfig(ctx);
         if (!config.isAllowBack() || ctx == null) {
@@ -226,7 +239,7 @@ public class BackEngine {
         }
 
         ParallelBackPolicyEnum parallelPolicy = ctx.resolvedBackParallelPolicy();
-        if (parallelPolicy == ParallelBackPolicyEnum.FORBID_IN_PARALLEL && hasParallelActiveBranches(task)) {
+        if (parallelPolicy == ParallelBackPolicyEnum.FORBID_IN_PARALLEL && hasParallelActiveBranches(task, activeTasks)) {
             return config.setBackBlockedReason("当前流程存在并行进行中的分支，配置禁止退回")
                     .setAvailableBackTargets(List.of());
         }
@@ -235,20 +248,24 @@ public class BackEngine {
         BpmnModelGetter.ParallelBranchScope branchScope = parallelPolicy == ParallelBackPolicyEnum.CURRENT_BRANCH_ONLY
                 ? bpmnModelGetter.findParallelBranchScope(model, task.getTaskDefinitionKey())
                 : null;
+        List<HistoricActivityInstance> finishedHistory = allHistoricActivities != null
+                ? extractFinishedUserTasksDesc(allHistoricActivities)
+                : queryFinishedUserTasksDesc(task.getProcessInstanceId());
 
         if (backType == BackTypeEnum.CHOOSE) {
-            List<BackTargetNodeVO> targets = collectAvailableChooseTargets(task, ctx, model, branchScope);
+            IrreversibleScan scan = scanReachableHistoryBeforeIrreversible(task, model, finishedHistory);
+            List<BackTargetNodeVO> targets = collectAvailableChooseTargets(task, ctx, scan, branchScope, activeTasks);
             config.setAvailableBackTargets(targets);
             if (targets.isEmpty()) {
-                config.setBackBlockedReason(resolveNoTargetReason(task, model));
+                config.setBackBlockedReason(resolveNoTargetReason(scan));
             }
             return config;
         }
 
         // PREV / SPECIFIC：预解析目标并给出预计目标名称或具体受阻原因
         try {
-            UserTask target = resolveTargetUserTask(task, ctx, config, backType, model, branchScope, null);
-            assertTargetNodeNotActive(task.getProcessInstanceId(), target.getId());
+            UserTask target = resolveTargetUserTask(task, ctx, config, backType, model, branchScope, null, finishedHistory);
+            assertTargetNodeNotActive(task.getProcessInstanceId(), target.getId(), activeTasks);
             config.setResolvedBackTarget(new BackTargetNodeVO(target.getId(), target.getName()));
         } catch (BaseBusinessException ex) {
             config.setBackBlockedReason(ex.getMessage());
@@ -275,7 +292,9 @@ public class BackEngine {
         BpmnModelGetter.ParallelBranchScope branchScope = parallelPolicy == ParallelBackPolicyEnum.CURRENT_BRANCH_ONLY
                 ? bpmnModelGetter.findParallelBranchScope(model, task.getTaskDefinitionKey())
                 : null;
-        return collectAvailableChooseTargets(task, ctx, model, branchScope);
+        List<HistoricActivityInstance> finishedHistory = queryFinishedUserTasksDesc(task.getProcessInstanceId());
+        IrreversibleScan scan = scanReachableHistoryBeforeIrreversible(task, model, finishedHistory);
+        return collectAvailableChooseTargets(task, ctx, scan, branchScope, null);
     }
 
     /**
@@ -293,7 +312,28 @@ public class BackEngine {
      * 获取当前待办任务的前端待直返提示视图（无待直返时返回 {@code null}）
      */
     public PendingDirectReturnVO getPendingDirectReturn(Task task) {
-        BackReturnFrame frame = findPendingDirectReturnFrame(task);
+        return toPendingDirectReturnVO(findPendingDirectReturnFrame(task));
+    }
+
+    /**
+     * 基于已批量读取的流程变量获取待直返提示视图（无 {@code backReturnStack} 时直接零开销返回 {@code null}）
+     */
+    public PendingDirectReturnVO getPendingDirectReturn(Task task, Map<String, Object> processVariables) {
+        if (task == null || stackManager == null) {
+            return null;
+        }
+        if (processVariables == null) {
+            return getPendingDirectReturn(task);
+        }
+        if (processVariables.get(ProcessConstants.VAR_BACK_RETURN_STACK) == null) {
+            return null;
+        }
+        String branchScopeId = resolveCurrentBranchScopeId(task);
+        return toPendingDirectReturnVO(
+                stackManager.peekMatching(processVariables, task.getTaskDefinitionKey(), branchScopeId));
+    }
+
+    private PendingDirectReturnVO toPendingDirectReturnVO(BackReturnFrame frame) {
         if (frame == null) {
             return null;
         }
@@ -333,8 +373,8 @@ public class BackEngine {
                                            BackTypeEnum backType,
                                            BpmnModel model,
                                            BpmnModelGetter.ParallelBranchScope branchScope,
-                                           String requestedTargetNodeId) {
-        List<HistoricActivityInstance> finishedHistory = queryFinishedUserTasksDesc(task.getProcessInstanceId());
+                                           String requestedTargetNodeId,
+                                           List<HistoricActivityInstance> finishedHistory) {
         IrreversibleScan scan = scanReachableHistoryBeforeIrreversible(task, model, finishedHistory);
 
         String targetNodeId = switch (backType) {
@@ -422,14 +462,13 @@ public class BackEngine {
 
     private List<BackTargetNodeVO> collectAvailableChooseTargets(Task task,
                                                                  ApprovalContext ctx,
-                                                                 BpmnModel model,
-                                                                 BpmnModelGetter.ParallelBranchScope branchScope) {
-        List<HistoricActivityInstance> finishedHistory = queryFinishedUserTasksDesc(task.getProcessInstanceId());
-        IrreversibleScan scan = scanReachableHistoryBeforeIrreversible(task, model, finishedHistory);
-
-        Set<String> activeKeys = requireTaskService().createTaskQuery()
-                .processInstanceId(task.getProcessInstanceId())
-                .list().stream()
+                                                                 IrreversibleScan scan,
+                                                                 BpmnModelGetter.ParallelBranchScope branchScope,
+                                                                 List<Task> activeTasks) {
+        List<Task> effectiveActive = activeTasks != null
+                ? activeTasks
+                : requireTaskService().createTaskQuery().processInstanceId(task.getProcessInstanceId()).list();
+        Set<String> activeKeys = effectiveActive.stream()
                 .map(Task::getTaskDefinitionKey)
                 .filter(StringUtils::hasText)
                 .collect(Collectors.toSet());
@@ -452,9 +491,7 @@ public class BackEngine {
         return result;
     }
 
-    private String resolveNoTargetReason(Task task, BpmnModel model) {
-        List<HistoricActivityInstance> finishedHistory = queryFinishedUserTasksDesc(task.getProcessInstanceId());
-        IrreversibleScan scan = scanReachableHistoryBeforeIrreversible(task, model, finishedHistory);
+    private String resolveNoTargetReason(IrreversibleScan scan) {
         if (StringUtils.hasText(scan.blockingIrreversibleNodeName())) {
             return "路径中已流经不可逆节点 [" + scan.blockingIrreversibleNodeName() + "]，当前无可退回目标";
         }
@@ -540,7 +577,25 @@ public class BackEngine {
                 .list();
     }
 
+    private List<HistoricActivityInstance> extractFinishedUserTasksDesc(List<HistoricActivityInstance> allActivities) {
+        return allActivities.stream()
+                .filter(a -> a != null && "userTask".equals(a.getActivityType()) && a.getEndTime() != null)
+                .sorted(Comparator.comparing(HistoricActivityInstance::getEndTime, Comparator.reverseOrder()))
+                .toList();
+    }
+
     private void assertTargetNodeNotActive(String flowableInstanceId, String targetNodeId) {
+        assertTargetNodeNotActive(flowableInstanceId, targetNodeId, null);
+    }
+
+    private void assertTargetNodeNotActive(String flowableInstanceId, String targetNodeId, List<Task> activeTasks) {
+        if (activeTasks != null) {
+            boolean active = activeTasks.stream().anyMatch(t -> targetNodeId.equals(t.getTaskDefinitionKey()));
+            if (active) {
+                throw new BaseBusinessException("目标节点已有进行中的任务，无法驳回");
+            }
+            return;
+        }
         long activeCount = requireTaskService().createTaskQuery()
                 .processInstanceId(flowableInstanceId)
                 .taskDefinitionKey(targetNodeId)
@@ -683,9 +738,15 @@ public class BackEngine {
     /* ========== 执行迁移与办理人分配 ========== */
 
     private boolean hasParallelActiveBranches(Task currentTask) {
-        List<Task> activeTasks = requireTaskService().createTaskQuery()
-                .processInstanceId(currentTask.getProcessInstanceId())
-                .list();
+        return hasParallelActiveBranches(currentTask, null);
+    }
+
+    private boolean hasParallelActiveBranches(Task currentTask, List<Task> preloadedActiveTasks) {
+        List<Task> activeTasks = preloadedActiveTasks != null
+                ? preloadedActiveTasks
+                : requireTaskService().createTaskQuery()
+                        .processInstanceId(currentTask.getProcessInstanceId())
+                        .list();
         if (activeTasks.size() <= 1) {
             return false;
         }

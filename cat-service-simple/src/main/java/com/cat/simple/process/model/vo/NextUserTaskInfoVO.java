@@ -24,7 +24,7 @@ public class NextUserTaskInfoVO {
     @Schema(description = "审批人分配策略编码（applicant_self / specified / random / prev_choose）")
     private String assigneeStrategy;
 
-    @Schema(description = "审批办理模式编码（single / claim / countersign / or_sign）")
+    @Schema(description = "审批办理模式编码（single / claim / countersign / sequential_countersign / or_sign）")
     private String approvalMode;
 
     @Schema(description = "是否需要上一节点办理人选择审批人")

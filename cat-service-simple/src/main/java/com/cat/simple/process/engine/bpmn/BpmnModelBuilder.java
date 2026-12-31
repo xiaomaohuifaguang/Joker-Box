@@ -341,6 +341,16 @@ public class BpmnModelBuilder {
         addExtensionIfPresent(userTask, BACK_CANDIDATE_NODE_IDS.getCode(), asCsvString(data.get(BACK_CANDIDATE_NODE_IDS.getCode())), BACK_CANDIDATE_NODE_IDS.getDescription());
         addExtensionIfPresent(userTask, BACK_MULTI_INSTANCE_POLICY.getCode(), asString(data.get(BACK_MULTI_INSTANCE_POLICY.getCode())), BACK_MULTI_INSTANCE_POLICY.getDescription());
         addExtensionIfPresent(userTask, BACK_PARALLEL_POLICY.getCode(), asString(data.get(BACK_PARALLEL_POLICY.getCode())), BACK_PARALLEL_POLICY.getDescription());
+        addExtensionIfPresent(userTask, TRANSFER_SCOPE.getCode(), asString(data.get(TRANSFER_SCOPE.getCode())), TRANSFER_SCOPE.getDescription());
+        addExtensionIfPresent(userTask, TRANSFER_USERS.getCode(), asCsvString(data.get(TRANSFER_USERS.getCode())), TRANSFER_USERS.getDescription());
+        addExtensionIfPresent(userTask, TRANSFER_ROLES.getCode(), asCsvString(data.get(TRANSFER_ROLES.getCode())), TRANSFER_ROLES.getDescription());
+        addExtensionIfPresent(userTask, TRANSFER_GROUPS.getCode(), asCsvString(data.get(TRANSFER_GROUPS.getCode())), TRANSFER_GROUPS.getDescription());
+        addExtensionIfPresent(userTask, TRANSFER_DEPTS.getCode(), asCsvString(data.get(TRANSFER_DEPTS.getCode())), TRANSFER_DEPTS.getDescription());
+        addExtensionIfPresent(userTask, DELEGATE_SCOPE.getCode(), asString(data.get(DELEGATE_SCOPE.getCode())), DELEGATE_SCOPE.getDescription());
+        addExtensionIfPresent(userTask, DELEGATE_USERS.getCode(), asCsvString(data.get(DELEGATE_USERS.getCode())), DELEGATE_USERS.getDescription());
+        addExtensionIfPresent(userTask, DELEGATE_ROLES.getCode(), asCsvString(data.get(DELEGATE_ROLES.getCode())), DELEGATE_ROLES.getDescription());
+        addExtensionIfPresent(userTask, DELEGATE_GROUPS.getCode(), asCsvString(data.get(DELEGATE_GROUPS.getCode())), DELEGATE_GROUPS.getDescription());
+        addExtensionIfPresent(userTask, DELEGATE_DEPTS.getCode(), asCsvString(data.get(DELEGATE_DEPTS.getCode())), DELEGATE_DEPTS.getDescription());
     }
 
     private void setServiceTaskExtensionElements(ServiceTask serviceTask, Map<String, Object> data) {

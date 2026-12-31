@@ -1,23 +1,20 @@
 package com.cat.simple.process.service.impl;
 
-import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * 流程域批量用户昵称解析辅助组件（经由 {@link UserService} 批量回填，零跨表 JOIN、零 N+1）
+ * 流程域批量用户昵称解析辅助组件（经由 {@link UserService#getDisplayNamesByIds} 轻量回填，零跨表 JOIN、零机构查询、零 N+1）
  */
 @Component
 @RequiredArgsConstructor
@@ -46,17 +43,12 @@ class ProcessUserNameHelper {
         if (intIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<UserSelectorVO> users = userService.selectorInitByIds(new ArrayList<>(intIds));
-        if (CollectionUtils.isEmpty(users)) {
+        Map<Integer, String> names = userService.getDisplayNamesByIds(intIds);
+        if (CollectionUtils.isEmpty(names)) {
             return Collections.emptyMap();
         }
-        Map<String, String> map = new HashMap<>(users.size());
-        for (UserSelectorVO user : users) {
-            if (user != null && user.getId() != null) {
-                String displayName = StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername();
-                map.put(String.valueOf(user.getId()), displayName);
-            }
-        }
+        Map<String, String> map = new HashMap<>(names.size());
+        names.forEach((id, name) -> map.put(String.valueOf(id), name));
         return map;
     }
 

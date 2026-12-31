@@ -24,7 +24,9 @@ import com.cat.simple.process.model.vo.BackConfigVO;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
+import org.flowable.task.api.DelegationState;
 import org.flowable.task.api.Task;
+import org.flowable.task.api.TaskQuery;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -84,6 +86,40 @@ class BackEngineAndGuardTest {
         BaseBusinessException forbidden = assertThrows(BaseBusinessException.class,
                 () -> guard.assertOwnedDraft(1, "99"));
         assertEquals(403, forbidden.getCode());
+    }
+
+    @Test
+    @DisplayName("ProcessGuard：PENDING 委派任务被普通办理入口拦截，仅允许 resolvePendingDelegatedTaskContext 放行")
+    void guardEnforcesPendingDelegationBoundaries() {
+        ProcessGuard guard = new ProcessGuard(processInstanceMapper, processDefinitionMapper,
+                taskServiceProvider, runtimeServiceProvider);
+        TaskService taskService = mock(TaskService.class);
+        TaskQuery query = mock(TaskQuery.class);
+        when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
+        when(taskService.createTaskQuery()).thenReturn(query);
+        when(query.taskId("t-pending")).thenReturn(query);
+        when(query.taskAssignee("15")).thenReturn(query);
+
+        Task pendingTask = mock(Task.class);
+        when(pendingTask.getDelegationState()).thenReturn(DelegationState.PENDING);
+        when(pendingTask.getProcessInstanceId()).thenReturn("fi-1");
+        when(query.singleResult()).thenReturn(pendingTask);
+
+        BaseBusinessException blocked = assertThrows(BaseBusinessException.class,
+                () -> guard.resolveAssigneeTaskContext("t-pending", "15"));
+        assertTrue(blocked.getMessage().contains("回复委派"));
+
+        when(processInstanceMapper.selectOne(any())).thenReturn(
+                new ProcessInstanceDO().setId(1).setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus()));
+        assertEquals(pendingTask, guard.resolvePendingDelegatedTaskContext("t-pending", "15").task());
+
+        // 非 PENDING 任务调用 resolvePendingDelegatedTaskContext 应被拒绝
+        Task normalTask = mock(Task.class);
+        when(normalTask.getDelegationState()).thenReturn(null);
+        when(query.singleResult()).thenReturn(normalTask);
+        BaseBusinessException notPending = assertThrows(BaseBusinessException.class,
+                () -> guard.resolvePendingDelegatedTaskContext("t-pending", "15"));
+        assertTrue(notPending.getMessage().contains("非待回复委派状态"));
     }
 
     @Test

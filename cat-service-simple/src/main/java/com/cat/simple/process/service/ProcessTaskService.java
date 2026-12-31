@@ -5,12 +5,16 @@ import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
+import com.cat.simple.process.model.dto.ProcessTaskResolveDelegateDTO;
+import com.cat.simple.process.model.dto.ProcessTaskTransferDTO;
 import com.cat.simple.process.model.vo.ApprovalTaskCountsVO;
 import com.cat.simple.process.model.vo.BackConfigVO;
 import com.cat.simple.process.model.vo.BackTargetNodeVO;
 import com.cat.simple.process.model.vo.ProcessTaskVO;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 
 import java.util.List;
 
@@ -25,14 +29,19 @@ public interface ProcessTaskService {
     PageResult<ProcessTaskVO> queryApplicationTaskPage(ProcessQueryBaseDTO query);
 
     /**
-     * 审批中心·待审批 / 待认领任务分页
+     * 审批中心·待审批 / 待认领 / 我委派的任务分页
      */
     PageResult<ProcessTaskVO> queryApprovalTaskPage(ApprovalTaskQueryDTO query);
 
     /**
-     * 审批中心·Tab 角标计数（待审批 / 待认领）
+     * 审批中心·Tab 角标计数（待审批 / 待认领 / 我委派的）
      */
     ApprovalTaskCountsVO getApprovalCounts(String processCategory);
+
+    /**
+     * 弹窗按需加载转办/委派候选人列表（仅 {@code candidate_pool / specified} 范围）
+     */
+    List<UserSelectorVO> getActionCandidates(String taskId, String action);
 
     /**
      * 认领待认领任务
@@ -53,6 +62,21 @@ public interface ProcessTaskService {
      * 驳回/退回当前任务到目标节点
      */
     void back(ProcessTaskBackDTO dto);
+
+    /**
+     * 转办任务给目标审批人
+     */
+    void transfer(ProcessTaskTransferDTO dto);
+
+    /**
+     * 委派任务给目标受托人
+     */
+    void delegate(ProcessTaskDelegateDTO dto);
+
+    /**
+     * 受托人回复委派，将任务归还原委派人
+     */
+    void resolveDelegate(ProcessTaskResolveDelegateDTO dto);
 
     /**
      * 查询当前任务可驳回的历史目标节点列表

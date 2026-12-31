@@ -3,12 +3,15 @@ package com.cat.simple.form.service.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.form.constant.FormConstants;
 import com.cat.simple.form.enums.DynamicFormFieldType;
 import com.cat.simple.form.enums.DynamicFormLinkageActionType;
+import com.cat.simple.form.field.FormFieldRegistry;
+import com.cat.simple.form.field.custom.UserSelectorFieldHandler;
 import com.cat.simple.form.mapper.DynamicFormFieldGroupMapper;
 import com.cat.simple.form.mapper.DynamicFormFieldInstanceMapper;
 import com.cat.simple.form.mapper.DynamicFormFieldMapper;
@@ -39,6 +42,7 @@ import com.cat.simple.form.model.vo.DynamicFormInstanceVO;
 import com.cat.simple.form.model.vo.DynamicFormPublishedVersionVO;
 import com.cat.simple.form.model.vo.DynamicFormVO;
 import com.cat.simple.system.model.vo.UserSelectorVO;
+import com.cat.simple.system.service.OrgService;
 import com.cat.simple.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
@@ -61,9 +65,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -240,11 +248,7 @@ class DynamicFormServiceImplTest {
         Page<DynamicFormDO> page = new Page<>(1, 10, 1);
         page.setRecords(List.of(f1));
         when(dynamicFormMapper.selectFormPage(any(), any())).thenReturn(page);
-        UserSelectorVO alice = new UserSelectorVO();
-        alice.setId(10);
-        alice.setUsername("alice");
-        alice.setNickname("爱丽丝");
-        when(userService.selectorInitByIds(List.of(10))).thenReturn(List.of(alice));
+        when(userService.getDisplayNamesByIds(List.of(10))).thenReturn(Map.of(10, "爱丽丝"));
 
         PageResult<DynamicFormVO> result = dynamicFormService.queryPage(new DynamicFormQueryDTO());
         assertThat(result.getRecords()).hasSize(1);
@@ -390,6 +394,55 @@ class DynamicFormServiceImplTest {
                 new FormDataSubmitDTO().setFormId("other-form").setFormInstanceId("inst-demo").setData(Map.of())))
                 .isInstanceOf(BaseBusinessException.class)
                 .hasMessageContaining("表单实例与当前表单不匹配");
+    }
+
+    @Test
+    @DisplayName("infoInstance：已发布表单结构走 CacheService 缓存且多个选人字段合并为单次批量回填")
+    void infoInstanceUsesPublishedSchemaCacheAndBatchesUserSelectorFields() {
+        CacheService mockCache = mock(CacheService.class);
+        OrgService mockOrg = mock(OrgService.class);
+        UserSelectorFieldHandler userHandler = new UserSelectorFieldHandler(userService, mockOrg);
+        FormFieldRegistry registry = new FormFieldRegistry(List.of(userHandler));
+        DynamicFormServiceImpl svcWithCache = new DynamicFormServiceImpl(
+                dynamicFormMapper, dynamicFormFieldGroupMapper, dynamicFormFieldMapper,
+                dynamicFormLinkageRuleMapper, dynamicFormLinkageNodeMapper,
+                dynamicFormPublishHistoryMapper, dynamicFormInstanceMapper,
+                dynamicFormFieldInstanceMapper, userService, mockOrg, registry, mockCache);
+
+        DynamicFormDO form = new DynamicFormDO()
+                .setId("f-batch").setName("批量测试单").setVersion("3").setStatus(FormConstants.STATUS_PUBLISHED);
+        DynamicFormInstanceDO inst = new DynamicFormInstanceDO()
+                .setId("inst-batch").setFormId("f-batch").setVersion("3")
+                .setFormData(new HashMap<>(Map.of("applicant", List.of(10), "reviewer", List.of(20))));
+        when(dynamicFormInstanceMapper.selectById("inst-batch")).thenReturn(inst);
+        when(dynamicFormMapper.selectById("f-batch")).thenReturn(form);
+
+        DynamicFormServiceImpl.PublishedFormSchema cachedSchema = new DynamicFormServiceImpl.PublishedFormSchema();
+        cachedSchema.setGroups(List.of());
+        cachedSchema.setFields(List.of(
+                new DynamicFormFieldVO().setFieldId("applicant").setTitle("经办人")
+                        .setType(DynamicFormFieldType.CUSTOM).setCustomType(UserSelectorFieldHandler.CUSTOM_TYPE),
+                new DynamicFormFieldVO().setFieldId("reviewer").setTitle("复核人")
+                        .setType(DynamicFormFieldType.CUSTOM).setCustomType(UserSelectorFieldHandler.CUSTOM_TYPE)));
+        cachedSchema.setLinkageRules(List.of());
+        when(mockCache.getOrLoad(
+                eq(FormConstants.PUBLISHED_FORM_SCHEMA.key("f-batch", "3")),
+                eq(DynamicFormServiceImpl.PublishedFormSchema.class),
+                eq(FormConstants.PUBLISHED_FORM_SCHEMA.ttl()),
+                any()))
+                .thenReturn(cachedSchema);
+
+        when(userService.selectorInitByIds(anyList())).thenReturn(List.of(
+                new UserSelectorVO().setId(10).setUsername("u10").setNickname("张三"),
+                new UserSelectorVO().setId(20).setUsername("u20").setNickname("李四")));
+
+        DynamicFormVO vo = svcWithCache.infoInstance("inst-batch");
+        assertThat(vo.getFields()).hasSize(2);
+        assertThat(vo.getFields().get(0).getDisplaySummary()).isEqualTo("张三");
+        assertThat(vo.getFields().get(1).getDisplaySummary()).isEqualTo("李四");
+        // 命中缓存：零字段/分组/联动 SQL；2 个选人字段合并为 1 次 selectorInitByIds
+        verifyNoInteractions(dynamicFormFieldGroupMapper, dynamicFormFieldMapper, dynamicFormLinkageRuleMapper);
+        verify(userService, times(1)).selectorInitByIds(anyList());
     }
 
     private static void loginAs(int userId, boolean admin) {

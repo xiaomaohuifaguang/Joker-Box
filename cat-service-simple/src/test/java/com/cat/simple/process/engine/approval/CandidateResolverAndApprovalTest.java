@@ -1,13 +1,17 @@
 package com.cat.simple.process.engine.approval;
 
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.common.security.model.LoginUser;
+import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.enums.ApprovalModeEnum;
 import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.vo.NextUserTaskInfoVO;
+import com.cat.simple.system.constant.OrgConstants;
 import com.cat.simple.system.model.vo.UserSelectorVO;
+import com.cat.simple.system.service.OrgService;
 import com.cat.simple.system.service.UserService;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.ExtensionElement;
@@ -15,7 +19,11 @@ import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.UserTask;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
+import org.flowable.engine.TaskService;
 import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.task.api.DelegationState;
+import org.flowable.task.api.Task;
+import org.flowable.task.api.TaskQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,6 +32,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -79,11 +88,19 @@ class CandidateResolverAndApprovalTest {
         parseHandler.parse(null, specifiedSingle);
         assertEquals(ApprovalUserTaskParseHandler.SINGLE_ASSIGNEE_EXPRESSION, specifiedSingle.getAssignee());
 
+        UserTask seqCountersign = userTaskWith("t_seq", "specified", "sequential_countersign", "0.5");
+        parseHandler.parse(null, seqCountersign);
+        assertNotNull(seqCountersign.getLoopCharacteristics());
+        assertTrue(seqCountersign.getLoopCharacteristics().isSequential());
+        // 顺序会签忽略 passRate，固定全员 100% 通过
+        assertTrue(seqCountersign.getLoopCharacteristics().getCompletionCondition().contains("1)"));
+
         // 非法正交组合解析为 null，parse 不挂载任务监听器
         UserTask illegal = userTaskWith("t6", "applicant_self", "countersign", null);
         assertNull(ApprovalContext.from(illegal));
         parseHandler.parse(null, illegal);
         assertTrue(illegal.getTaskListeners().isEmpty());
+        assertNull(ApprovalContext.from(userTaskWith("t7", "applicant_self", "sequential_countersign", null)));
     }
 
     @Test
@@ -205,7 +222,90 @@ class CandidateResolverAndApprovalTest {
         assertEquals(List.of("30", "10"), resolved);
         verify(execChooseMulti).setVariable(
                 ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + "u_choose_multi",
-                new java.util.ArrayList<>(List.of("30", "10")));
+                new ArrayList<>(List.of("30", "10")));
+
+        // 顺序会签 skip_approved：miOverrideAssignees_ 在 resolveAssignees 时保留，待 isCountersignCompleted 完成时才清理
+        DelegateExecution execOverride = mock(DelegateExecution.class);
+        when(execOverride.getProcessDefinitionId()).thenReturn("def-1");
+        when(execOverride.getCurrentActivityId()).thenReturn("u_choose_multi");
+        when(execOverride.getVariable(ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + "u_choose_multi"))
+                .thenReturn(List.of("20", "30"));
+        assertEquals(List.of("20", "30"), candidateResolver.resolveAssignees(execOverride));
+        verify(execOverride, never()).removeVariable(ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + "u_choose_multi");
+
+        when(execOverride.getVariable("nrOfCompletedInstances")).thenReturn(2);
+        when(execOverride.getVariable("nrOfInstances")).thenReturn(2);
+        when(execOverride.getVariable(ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + "u_choose_multi")).thenReturn(1);
+        assertTrue(candidateResolver.isCountersignCompleted(execOverride, 1.0));
+        verify(execOverride).removeVariable(ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + "u_choose_multi");
+        verify(execOverride).removeVariable(ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + "u_choose_multi");
+    }
+
+    @Test
+    @DisplayName("TaskAssigneeScopeResolver：覆盖 4 档范围校验、多部门并集与弹窗候选人剔重")
+    @SuppressWarnings("unchecked")
+    void taskAssigneeScopeResolverValidatesFourScopesAndFiltersCandidates() {
+        FlowableFacade facade = mock(FlowableFacade.class);
+        OrgService orgService = mock(OrgService.class);
+        ObjectProvider<TaskService> taskServiceProvider = mock(ObjectProvider.class);
+        TaskService taskService = mock(TaskService.class);
+        when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
+
+        TaskAssigneeScopeResolver scopeResolver = new TaskAssigneeScopeResolver(
+                candidateResolver, facade, userService, orgService, taskServiceProvider);
+
+        Task task = mock(Task.class);
+        when(task.getProcessInstanceId()).thenReturn("pi-1");
+        when(task.getTaskDefinitionKey()).thenReturn("u1");
+        when(facade.isMultiInstance(task)).thenReturn(true);
+
+        Task sibling = mock(Task.class);
+        when(sibling.getAssignee()).thenReturn("20");
+        when(sibling.getDelegationState()).thenReturn(DelegationState.PENDING);
+        when(sibling.getOwner()).thenReturn("30");
+        TaskQuery siblingQuery = mock(TaskQuery.class);
+        when(taskService.createTaskQuery()).thenReturn(siblingQuery);
+        when(siblingQuery.processInstanceId("pi-1")).thenReturn(siblingQuery);
+        when(siblingQuery.taskDefinitionKey("u1")).thenReturn(siblingQuery);
+        when(siblingQuery.list()).thenReturn(List.of(sibling));
+
+        UserTask ut = userTaskWith("u1", "specified", "sequential_countersign", null);
+        addExt(ut, "candidateUsers", "10,20,30,40");
+        addExt(ut, "actionButtons", "pass,transfer,delegate");
+        addExt(ut, "transferScope", "specified");
+        addExt(ut, "transferUsers", "10,20,30,40,50");
+        addExt(ut, "delegateScope", "same_org");
+        ApprovalContext ctx = ApprovalContext.from(ut);
+
+        when(userService.selectorInitByIds(List.of(10, 20, 30, 40, 50))).thenReturn(List.of(
+                selector(10, "u10"), selector(20, "u20"), selector(30, "u30"),
+                selector(40, "u40"), selector(50, "u50")));
+
+        // 弹窗懒加载应自动剔除当前办理人 10、同会签活跃受托人 20、同会签 PENDING 原委派人 30
+        List<UserSelectorVO> candidates = scopeResolver.listActionCandidates(task, ctx, "transfer", "10");
+        assertEquals(List.of(40, 50), candidates.stream().map(UserSelectorVO::getId).toList());
+
+        // 同会签已有活跃待办人 20 禁止转办
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.validateAndResolveTarget(task, ctx, "transfer", 20, "10"));
+        // 不能转办给自己
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.validateAndResolveTarget(task, ctx, "transfer", 10, "10"));
+
+        // same_org 多部门并集含子部门校验
+        UserSelectorVO userInSubOrg = selector(60, "u60").setOrgIds(List.of(102));
+        UserSelectorVO userOutside = selector(61, "u61").setOrgIds(List.of(999));
+        when(userService.selectorInitByIds(List.of(60))).thenReturn(List.of(userInSubOrg));
+        when(userService.selectorInitByIds(List.of(61))).thenReturn(List.of(userOutside));
+        when(orgService.listSubTreeOrgIds(List.of(10, 20))).thenReturn(List.of(10, 101, 102, 20));
+
+        LoginUser multiOrgUser = new LoginUser().setUserId(10).setOrgIds(List.of(OrgConstants.ROOT_PARENT_ID, 10, 20));
+        UserSelectorVO resolved = SecurityUtils.runWithLoginUser(multiOrgUser,
+                () -> scopeResolver.validateAndResolveTarget(task, ctx, "delegate", 60, "10"));
+        assertEquals(60, resolved.getId());
+
+        assertThrows(BaseBusinessException.class, () -> SecurityUtils.runWithLoginUser(multiOrgUser,
+                () -> scopeResolver.validateAndResolveTarget(task, ctx, "delegate", 61, "10")));
     }
 
     @Test

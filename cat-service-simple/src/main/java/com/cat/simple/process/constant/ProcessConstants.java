@@ -54,12 +54,17 @@ public final class ProcessConstants {
             "exclusiveGateway", "parallelGateway", "inclusiveGateway"
     );
 
-    /** 用户任务合法操作按钮编码 */
+    /** 用户任务合法操作按钮编码（画布可配置项） */
     public static final String ACTION_BUTTON_PASS = "pass";
     public static final String ACTION_BUTTON_BACK = "back";
     public static final String ACTION_BUTTON_REJECT = "reject";
+    public static final String ACTION_BUTTON_TRANSFER = "transfer";
+    public static final String ACTION_BUTTON_DELEGATE = "delegate";
+    /** 运行态受托人回复委派虚拟按钮（非画布配置项，PENDING 委派态自动下发） */
+    public static final String ACTION_BUTTON_RESOLVE_DELEGATE = "resolve_delegate";
     public static final Set<String> VALID_ACTION_BUTTONS = Set.of(
-            ACTION_BUTTON_PASS, ACTION_BUTTON_BACK, ACTION_BUTTON_REJECT
+            ACTION_BUTTON_PASS, ACTION_BUTTON_BACK, ACTION_BUTTON_REJECT,
+            ACTION_BUTTON_TRANSFER, ACTION_BUTTON_DELEGATE
     );
 
     /** 校验问题归属层级 */

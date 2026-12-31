@@ -44,9 +44,11 @@ public class ApprovalUserTaskParseHandler implements BpmnParseHandler {
         registerCreateListener(userTask);
         switch (ctx.approvalMode()) {
             case COUNTERSIGN ->
-                    setupMultiInstance(userTask, completionByPassRate(ctx.passRate()));
+                    setupMultiInstance(userTask, false, completionByPassRate(ctx.passRate()));
+            case SEQUENTIAL_COUNTERSIGN ->
+                    setupMultiInstance(userTask, true, completionByPassRate(BigDecimal.ONE));
             case OR_SIGN ->
-                    setupMultiInstance(userTask, "${nrOfCompletedInstances >= 1}");
+                    setupMultiInstance(userTask, false, "${nrOfCompletedInstances >= 1}");
             case SINGLE ->
                     userTask.setAssignee(SINGLE_ASSIGNEE_EXPRESSION);
             case CLAIM ->
@@ -70,12 +72,12 @@ public class ApprovalUserTaskParseHandler implements BpmnParseHandler {
         userTask.getTaskListeners().add(listener);
     }
 
-    private void setupMultiInstance(UserTask userTask, String completionCondition) {
+    private void setupMultiInstance(UserTask userTask, boolean sequential, String completionCondition) {
         if (userTask.getLoopCharacteristics() != null) {
             return;
         }
         MultiInstanceLoopCharacteristics mi = new MultiInstanceLoopCharacteristics();
-        mi.setSequential(false);
+        mi.setSequential(sequential);
         mi.setInputDataItem(COLLECTION_EXPRESSION);
         mi.setElementVariable(ASSIGNEE_VARIABLE);
         mi.setCompletionCondition(completionCondition);

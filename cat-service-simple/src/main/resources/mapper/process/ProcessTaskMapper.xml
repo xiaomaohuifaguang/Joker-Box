@@ -7,6 +7,9 @@
         task.NAME_ AS task_name,
         task.TASK_DEF_KEY_ AS task_definition_key,
         task.CREATE_TIME_ AS task_create_time,
+        task.DELEGATION_ AS delegation_state,
+        task.OWNER_ AS owner,
+        task.ASSIGNEE_ AS assignee,
         cpi.id AS instance_id,
         cpi.process_instance_id,
         cpi.process_definition_id,
@@ -88,6 +91,20 @@
         ORDER BY task.CREATE_TIME_ DESC
     </select>
 
+    <!-- 审批中心·我委派的待回复任务分页 -->
+    <select id="selectApprovalDelegatedTaskPage" resultType="com.cat.simple.process.model.entity.ProcessTaskRow">
+        SELECT <include refid="baseTaskColumns"/>
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.OWNER_ = #{userId}
+          AND task.DELEGATION_ = 'PENDING'
+          AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+        <include refid="commonTaskFilters"/>
+        ORDER BY task.CREATE_TIME_ DESC
+    </select>
+
     <!-- 申请中心·待重提任务角标计数 -->
     <select id="countApplyPendingTasks" resultType="long">
         SELECT COUNT(1)
@@ -128,6 +145,19 @@
               WHERE il.TYPE_ = 'candidate'
                 AND il.USER_ID_ = #{userId}
           )
+    </select>
+
+    <!-- 审批中心·我委派的待回复任务角标计数 -->
+    <select id="countApprovalDelegatedTasks" resultType="long">
+        SELECT COUNT(1)
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.OWNER_ = #{userId}
+          AND task.DELEGATION_ = 'PENDING'
+          AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+          AND cpd.process_category = #{processCategory}
     </select>
 
 </mapper>

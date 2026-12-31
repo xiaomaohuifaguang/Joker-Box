@@ -28,7 +28,17 @@ public enum ExtensionElementEnum {
     BACK_TARGET_ALLOWED("backTargetAllowed", "是否允许作为退回目标"),
     BACK_CANDIDATE_NODE_IDS("backCandidateNodeIds", "自选驳回目标白名单"),
     BACK_MULTI_INSTANCE_POLICY("backMultiInstancePolicy", "会签退回重审粒度"),
-    BACK_PARALLEL_POLICY("backParallelPolicy", "并行分支退回粒度");
+    BACK_PARALLEL_POLICY("backParallelPolicy", "并行分支退回粒度"),
+    TRANSFER_SCOPE("transferScope", "转办选人范围"),
+    TRANSFER_USERS("transferUsers", "转办指定用户"),
+    TRANSFER_ROLES("transferRoles", "转办指定角色"),
+    TRANSFER_GROUPS("transferGroups", "转办指定用户组"),
+    TRANSFER_DEPTS("transferDepts", "转办指定部门"),
+    DELEGATE_SCOPE("delegateScope", "委派选人范围"),
+    DELEGATE_USERS("delegateUsers", "委派指定用户"),
+    DELEGATE_ROLES("delegateRoles", "委派指定角色"),
+    DELEGATE_GROUPS("delegateGroups", "委派指定用户组"),
+    DELEGATE_DEPTS("delegateDepts", "委派指定部门");
 
     private final String code;
     private final String description;

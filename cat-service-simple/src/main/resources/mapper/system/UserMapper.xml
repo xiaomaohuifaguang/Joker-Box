@@ -36,7 +36,7 @@
     </select>
 
     <select id="selectUsersByRoleIds" resultType="com.cat.simple.system.model.vo.UserSelectorVO">
-        SELECT DISTINCT
+        SELECT
             cu.id,
             cu.username,
             cu.nickname
@@ -47,11 +47,16 @@
         <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
             #{roleId}
         </foreach>
-        ORDER BY cu.id ASC
+        GROUP BY cu.id, cu.username, cu.nickname
+        ORDER BY MIN(FIELD(cur.role_id,
+        <foreach collection="roleIds" item="roleId" separator=",">
+            #{roleId}
+        </foreach>
+        )) ASC, cu.id ASC
     </select>
 
     <select id="selectUsersByOrgIds" resultType="com.cat.simple.system.model.vo.UserSelectorVO">
-        SELECT DISTINCT
+        SELECT
             cu.id,
             cu.username,
             cu.nickname
@@ -62,7 +67,12 @@
         <foreach collection="orgIds" item="orgId" open="(" separator="," close=")">
             #{orgId}
         </foreach>
-        ORDER BY cu.id ASC
+        GROUP BY cu.id, cu.username, cu.nickname
+        ORDER BY MIN(FIELD(cou.org_id,
+        <foreach collection="orgIds" item="orgId" separator=",">
+            #{orgId}
+        </foreach>
+        )) ASC, cu.id ASC
     </select>
 
     <select id="selectUsersByScope" resultType="com.cat.simple.system.model.vo.UserSelectorVO">

@@ -5,6 +5,7 @@ import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.BackReturnStrategyEnum;
 import com.cat.simple.process.enums.MultiInstanceBackPolicyEnum;
 import com.cat.simple.process.enums.ParallelBackPolicyEnum;
+import com.cat.simple.process.enums.TaskAssigneeScopeEnum;
 import org.flowable.bpmn.model.ExtensionElement;
 import org.flowable.bpmn.model.UserTask;
 
@@ -37,11 +38,71 @@ public record ApprovalContext(
         Boolean backTargetAllowed,
         List<String> backCandidateNodeIds,
         String backMultiInstancePolicy,
-        String backParallelPolicy
+        String backParallelPolicy,
+        ActionScopeConfig transferConfig,
+        ActionScopeConfig delegateConfig
 ) {
 
+    public ApprovalContext {
+        transferConfig = transferConfig == null ? ActionScopeConfig.DEFAULT : transferConfig;
+        delegateConfig = delegateConfig == null ? ActionScopeConfig.DEFAULT : delegateConfig;
+    }
+
     /**
-     * 13 参便利构造器（退回增强扩展字段使用默认行为）
+     * 转办/委派选人范围与独立候选池配置
+     */
+    public record ActionScopeConfig(
+            String scope,
+            List<String> users,
+            List<String> roles,
+            List<String> groups,
+            List<String> depts
+    ) {
+        public ActionScopeConfig {
+            users = users == null ? List.of() : users;
+            roles = roles == null ? List.of() : roles;
+            groups = groups == null ? List.of() : groups;
+            depts = depts == null ? List.of() : depts;
+        }
+
+        public static final ActionScopeConfig DEFAULT =
+                new ActionScopeConfig(null, List.of(), List.of(), List.of(), List.of());
+
+        public TaskAssigneeScopeEnum resolvedScope() {
+            return TaskAssigneeScopeEnum.orDefault(scope);
+        }
+    }
+
+    /**
+     * 19 参便利构造器（不含转办/委派范围扩展字段）
+     */
+    public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
+                           ApprovalModeEnum approvalMode,
+                           String autoApproveIfSelf,
+                           List<String> candidateUsers,
+                           List<String> candidateRoles,
+                           List<String> candidateGroups,
+                           List<String> candidateDepts,
+                           BigDecimal passRate,
+                           BigDecimal randomCount,
+                           List<String> actionButtons,
+                           String backType,
+                           String backNodeId,
+                           String backAssigneePolicy,
+                           String backReturnStrategy,
+                           Boolean backGatewayGuard,
+                           Boolean backTargetAllowed,
+                           List<String> backCandidateNodeIds,
+                           String backMultiInstancePolicy,
+                           String backParallelPolicy) {
+        this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
+                passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
+                backReturnStrategy, backGatewayGuard, backTargetAllowed, backCandidateNodeIds,
+                backMultiInstancePolicy, backParallelPolicy, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT);
+    }
+
+    /**
+     * 13 参便利构造器（退回增强与转办/委派扩展字段使用默认行为）
      */
     public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
                            ApprovalModeEnum approvalMode,
@@ -58,7 +119,7 @@ public record ApprovalContext(
                            String backAssigneePolicy) {
         this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
                 passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
-                null, null, null, List.of(), null, null);
+                null, null, null, List.of(), null, null, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT);
     }
 
     /**
@@ -96,7 +157,21 @@ public record ApprovalContext(
                 parseFlexibleBoolean(readText(map, BACK_TARGET_ALLOWED.getCode())),
                 splitCsv(readText(map, BACK_CANDIDATE_NODE_IDS.getCode())),
                 readText(map, BACK_MULTI_INSTANCE_POLICY.getCode()),
-                readText(map, BACK_PARALLEL_POLICY.getCode())
+                readText(map, BACK_PARALLEL_POLICY.getCode()),
+                new ActionScopeConfig(
+                        readText(map, TRANSFER_SCOPE.getCode()),
+                        splitCsv(readText(map, TRANSFER_USERS.getCode())),
+                        splitCsv(readText(map, TRANSFER_ROLES.getCode())),
+                        splitCsv(readText(map, TRANSFER_GROUPS.getCode())),
+                        splitCsv(readText(map, TRANSFER_DEPTS.getCode()))
+                ),
+                new ActionScopeConfig(
+                        readText(map, DELEGATE_SCOPE.getCode()),
+                        splitCsv(readText(map, DELEGATE_USERS.getCode())),
+                        splitCsv(readText(map, DELEGATE_ROLES.getCode())),
+                        splitCsv(readText(map, DELEGATE_GROUPS.getCode())),
+                        splitCsv(readText(map, DELEGATE_DEPTS.getCode()))
+                )
         );
     }
 

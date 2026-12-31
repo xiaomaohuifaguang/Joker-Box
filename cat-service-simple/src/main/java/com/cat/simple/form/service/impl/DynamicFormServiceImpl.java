@@ -3,10 +3,12 @@ package com.cat.simple.form.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
+import com.cat.common.mybatis.util.TransactionUtils;
 import com.cat.common.security.model.LoginUser;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.form.constant.FormConstants;
@@ -16,6 +18,7 @@ import com.cat.simple.form.field.AbstractFormFieldHandler;
 import com.cat.simple.form.field.FormFieldRegistry;
 import com.cat.simple.form.field.custom.OrgSelectorFieldHandler;
 import com.cat.simple.form.field.custom.OrgUserSelectorFieldHandler;
+import com.cat.simple.form.field.custom.UserSelectorFieldHandler;
 import com.cat.simple.form.field.model.CustomActionContext;
 import com.cat.simple.form.field.model.FieldDefaultValueContext;
 import com.cat.simple.form.field.model.FieldTypeDescriptor;
@@ -57,9 +60,9 @@ import com.cat.simple.form.service.DynamicFormService;
 import com.cat.simple.form.support.FormDataValidator;
 import com.cat.simple.form.support.FormSchemaValidator;
 import com.cat.simple.system.model.vo.OrgTreeVO;
-import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.service.OrgService;
 import com.cat.simple.system.service.UserService;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -98,6 +101,7 @@ public class DynamicFormServiceImpl implements DynamicFormService {
     private final UserService userService;
     private final OrgService orgService;
     private final FormFieldRegistry formFieldRegistry;
+    private final CacheService cacheService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -241,6 +245,11 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                 .setVersion(newVersion)
                 .setCreateBy(operatorId)
                 .setCreateTime(now));
+        if (cacheService != null) {
+            // 遵守 getOrLoad 新增清缓存红线，防发布前空值短缓存残留
+            TransactionUtils.afterCommit(() ->
+                    cacheService.delete(FormConstants.PUBLISHED_FORM_SCHEMA, formId, newVersion));
+        }
         return newVersion;
     }
 
@@ -784,14 +793,17 @@ public class DynamicFormServiceImpl implements DynamicFormService {
 
     private DynamicFormVO assembleFormVO(DynamicFormDO form, String version,
                                          Map<String, Object> instanceValues, boolean resolveDefault) {
-        List<DynamicFormFieldGroupDO> groupDOs = dynamicFormFieldGroupMapper.selectList(
-                new LambdaQueryWrapper<DynamicFormFieldGroupDO>()
-                        .eq(DynamicFormFieldGroupDO::getFormId, form.getId())
-                        .eq(DynamicFormFieldGroupDO::getVersion, version)
-                        .orderByAsc(DynamicFormFieldGroupDO::getSort));
-        List<DynamicFormFieldVO> fieldVOs = loadFieldDOs(form.getId(), version).stream()
-                .map(DynamicFormConvert.INSTANCE::toFieldVO)
-                .toList();
+        PublishedFormSchema schema = resolveSchemaSnapshot(form.getId(), version);
+        List<DynamicFormFieldGroupVO> groupVOs = schema.getGroups() == null
+                ? List.of()
+                : schema.getGroups();
+        List<DynamicFormFieldVO> fieldVOs = schema.getFields() == null
+                ? List.of()
+                : schema.getFields();
+        List<DynamicFormLinkageRuleVO> linkageRules = schema.getLinkageRules() == null
+                ? List.of()
+                : schema.getLinkageRules();
+
         if (instanceValues != null) {
             for (DynamicFormFieldVO fieldVO : fieldVOs) {
                 fieldVO.setValue(instanceValues.get(fieldVO.getFieldId()));
@@ -808,15 +820,63 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                 .filter(f -> f.getGroupId() == null)
                 .toList();
 
-        List<DynamicFormFieldGroupVO> groupVOs = groupDOs.stream()
-                .map(g -> DynamicFormConvert.INSTANCE.toGroupVO(g)
-                        .setFields(groupFieldMap.getOrDefault(g.getId(), List.of())))
-                .toList();
+        for (DynamicFormFieldGroupVO groupVO : groupVOs) {
+            groupVO.setFields(groupFieldMap.getOrDefault(groupVO.getId(), List.of()));
+        }
 
         return DynamicFormConvert.INSTANCE.toFormVO(form)
                 .setGroups(groupVOs)
                 .setFields(ungrouped)
-                .setLinkageRules(loadLinkageRules(form.getId(), version));
+                .setLinkageRules(linkageRules);
+    }
+
+    private PublishedFormSchema resolveSchemaSnapshot(String formId, String version) {
+        if (cacheService != null && StringUtils.hasText(version) && !FormConstants.VERSION_DRAFT.equals(version)) {
+            PublishedFormSchema cached = cacheService.getOrLoad(
+                    FormConstants.PUBLISHED_FORM_SCHEMA.key(formId, version),
+                    PublishedFormSchema.class,
+                    FormConstants.PUBLISHED_FORM_SCHEMA.ttl(),
+                    () -> {
+                        PublishedFormSchema loaded = loadSchemaSnapshot(formId, version);
+                        boolean empty = CollectionUtils.isEmpty(loaded.getGroups())
+                                && CollectionUtils.isEmpty(loaded.getFields())
+                                && CollectionUtils.isEmpty(loaded.getLinkageRules());
+                        return empty ? null : loaded;
+                    });
+            return cached != null ? cached : new PublishedFormSchema();
+        }
+        return loadSchemaSnapshot(formId, version);
+    }
+
+    private PublishedFormSchema loadSchemaSnapshot(String formId, String version) {
+        List<DynamicFormFieldGroupVO> groupVOs = dynamicFormFieldGroupMapper.selectList(
+                new LambdaQueryWrapper<DynamicFormFieldGroupDO>()
+                        .eq(DynamicFormFieldGroupDO::getFormId, formId)
+                        .eq(DynamicFormFieldGroupDO::getVersion, version)
+                        .orderByAsc(DynamicFormFieldGroupDO::getSort))
+                .stream()
+                .map(DynamicFormConvert.INSTANCE::toGroupVO)
+                .toList();
+        List<DynamicFormFieldVO> fieldVOs = loadFieldDOs(formId, version).stream()
+                .map(DynamicFormConvert.INSTANCE::toFieldVO)
+                .toList();
+        List<DynamicFormLinkageRuleVO> linkageRules = loadLinkageRules(formId, version);
+
+        PublishedFormSchema schema = new PublishedFormSchema();
+        schema.setGroups(groupVOs);
+        schema.setFields(fieldVOs);
+        schema.setLinkageRules(linkageRules);
+        return schema;
+    }
+
+    /**
+     * 已发布版本不可变表单结构快照（供 Redis JSON 缓存，不含动态主表头与实例填报值）
+     */
+    @Data
+    public static class PublishedFormSchema {
+        private List<DynamicFormFieldGroupVO> groups;
+        private List<DynamicFormFieldVO> fields;
+        private List<DynamicFormLinkageRuleVO> linkageRules;
     }
 
     private void resolveDynamicDefaultsAndEnrich(List<DynamicFormFieldVO> fieldVOs) {
@@ -846,6 +906,8 @@ public class DynamicFormServiceImpl implements DynamicFormService {
             return;
         }
         FormFieldRegistry registry = effectiveRegistry();
+        // 对依赖外部 DB/Redis 且 batchEnrichDisplay 不依赖单字段 props 的选人/选部门组件按处理器分组合并，消除多字段 N+1
+        Map<AbstractFormFieldHandler<?, ?>, List<DynamicFormFieldVO>> batchGroups = new LinkedHashMap<>();
         for (DynamicFormFieldVO fieldVO : fieldVOs) {
             Object raw = fromDefaultValue ? fieldVO.getDefaultValue() : fieldVO.getValue();
             if (raw == null) {
@@ -856,10 +918,32 @@ public class DynamicFormServiceImpl implements DynamicFormService {
                 fieldVO.setDisplaySummary(extractFallbackSummary(raw));
                 continue;
             }
+            if (handler instanceof UserSelectorFieldHandler
+                    || handler instanceof OrgSelectorFieldHandler
+                    || handler instanceof OrgUserSelectorFieldHandler) {
+                batchGroups.computeIfAbsent(handler, k -> new ArrayList<>()).add(fieldVO);
+                continue;
+            }
             List<Object> enriched = handler.batchEnrichDisplay(fieldVO, Collections.singletonList(raw));
             Object displayVal = CollectionUtils.isEmpty(enriched) ? null : enriched.getFirst();
             fieldVO.setDisplayValue(displayVal);
             fieldVO.setDisplaySummary(handler.formatSummary(fieldVO, raw, displayVal));
+        }
+
+        for (Map.Entry<AbstractFormFieldHandler<?, ?>, List<DynamicFormFieldVO>> entry : batchGroups.entrySet()) {
+            AbstractFormFieldHandler<?, ?> handler = entry.getKey();
+            List<DynamicFormFieldVO> groupFields = entry.getValue();
+            List<Object> rawList = new ArrayList<>(groupFields.size());
+            for (DynamicFormFieldVO f : groupFields) {
+                rawList.add(fromDefaultValue ? f.getDefaultValue() : f.getValue());
+            }
+            List<Object> enriched = handler.batchEnrichDisplay(groupFields.getFirst(), rawList);
+            for (int i = 0; i < groupFields.size(); i++) {
+                DynamicFormFieldVO f = groupFields.get(i);
+                Object displayVal = (enriched != null && i < enriched.size()) ? enriched.get(i) : null;
+                f.setDisplayValue(displayVal);
+                f.setDisplaySummary(handler.formatSummary(f, rawList.get(i), displayVal));
+            }
         }
     }
 
@@ -1040,19 +1124,16 @@ public class DynamicFormServiceImpl implements DynamicFormService {
         if (userIds.isEmpty()) {
             return;
         }
-        List<UserSelectorVO> users = userService.selectorInitByIds(userIds);
-        if (CollectionUtils.isEmpty(users)) {
+        Map<Integer, String> nameMap = userService.getDisplayNamesByIds(userIds);
+        if (CollectionUtils.isEmpty(nameMap)) {
             return;
         }
-        Map<String, String> nicknameMap = users.stream()
-                .filter(u -> u.getId() != null)
-                .collect(Collectors.toMap(
-                        u -> String.valueOf(u.getId()),
-                        u -> StringUtils.hasText(u.getNickname()) ? u.getNickname() : u.getUsername(),
-                        (a, b) -> a));
         for (DynamicFormVO vo : records) {
             if (StringUtils.hasText(vo.getCreateBy())) {
-                vo.setCreateByName(nicknameMap.get(vo.getCreateBy()));
+                Integer uid = tryParseUserId(vo.getCreateBy());
+                if (uid != null) {
+                    vo.setCreateByName(nameMap.get(uid));
+                }
             }
         }
     }

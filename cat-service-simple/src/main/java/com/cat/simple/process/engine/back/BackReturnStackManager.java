@@ -13,6 +13,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -36,21 +37,8 @@ public class BackReturnStackManager {
         if (runtimeService == null || !StringUtils.hasText(flowableInstanceId)) {
             return new ArrayList<>();
         }
-        Object raw = runtimeService.getVariable(flowableInstanceId, ProcessConstants.VAR_BACK_RETURN_STACK);
-        if (raw == null) {
-            return new ArrayList<>();
-        }
-        String json = String.valueOf(raw);
-        if (!StringUtils.hasText(json)) {
-            return new ArrayList<>();
-        }
-        try {
-            List<BackReturnFrame> list = ProcessJsonCodec.MAPPER.readValue(json, STACK_TYPE);
-            return list == null ? new ArrayList<>() : new ArrayList<>(list);
-        } catch (JsonProcessingException e) {
-            log.warn("解析流程直返栈变量失败，已忽略: procInstId={}, err={}", flowableInstanceId, e.getMessage());
-            return new ArrayList<>();
-        }
+        return parseStack(runtimeService.getVariable(flowableInstanceId, ProcessConstants.VAR_BACK_RETURN_STACK),
+                flowableInstanceId);
     }
 
     /**
@@ -75,17 +63,23 @@ public class BackReturnStackManager {
         if (!StringUtils.hasText(currentNodeId)) {
             return null;
         }
-        List<BackReturnFrame> stack = load(flowableInstanceId);
-        for (int i = stack.size() - 1; i >= 0; i--) {
-            BackReturnFrame frame = stack.get(i);
-            if (!currentNodeId.equals(frame.targetNodeId())) {
-                continue;
-            }
-            if (isBranchMatch(frame.branchScopeId(), branchScopeId)) {
-                return frame;
-            }
+        return matchFrame(load(flowableInstanceId), currentNodeId, branchScopeId);
+    }
+
+    /**
+     * 基于已批量读取的流程变量匹配直返栈顶帧（0 SQL）
+     */
+    public BackReturnFrame peekMatching(Map<String, Object> processVariables,
+                                        String currentNodeId,
+                                        String branchScopeId) {
+        if (processVariables == null || !StringUtils.hasText(currentNodeId)) {
+            return null;
         }
-        return null;
+        Object raw = processVariables.get(ProcessConstants.VAR_BACK_RETURN_STACK);
+        if (raw == null) {
+            return null;
+        }
+        return matchFrame(parseStack(raw, null), currentNodeId, branchScopeId);
     }
 
     /**
@@ -149,6 +143,36 @@ public class BackReturnStackManager {
         } catch (JsonProcessingException e) {
             log.error("序列化流程直返栈失败: procInstId={}", flowableInstanceId, e);
         }
+    }
+
+    private List<BackReturnFrame> parseStack(Object raw, String flowableInstanceId) {
+        if (raw == null) {
+            return new ArrayList<>();
+        }
+        String json = String.valueOf(raw);
+        if (!StringUtils.hasText(json)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<BackReturnFrame> list = ProcessJsonCodec.MAPPER.readValue(json, STACK_TYPE);
+            return list == null ? new ArrayList<>() : new ArrayList<>(list);
+        } catch (JsonProcessingException e) {
+            log.warn("解析流程直返栈变量失败，已忽略: procInstId={}, err={}", flowableInstanceId, e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    private BackReturnFrame matchFrame(List<BackReturnFrame> stack, String currentNodeId, String branchScopeId) {
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            BackReturnFrame frame = stack.get(i);
+            if (!currentNodeId.equals(frame.targetNodeId())) {
+                continue;
+            }
+            if (isBranchMatch(frame.branchScopeId(), branchScopeId)) {
+                return frame;
+            }
+        }
+        return null;
     }
 
     private boolean isBranchMatch(String frameBranch, String currentBranch) {

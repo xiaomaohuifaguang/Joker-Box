@@ -9,10 +9,14 @@ import com.cat.simple.process.engine.ProcessCodeGenerator;
 import com.cat.simple.process.engine.action.handler.AutoPassTaskHandler;
 import com.cat.simple.process.engine.action.handler.BackTaskHandler;
 import com.cat.simple.process.engine.action.handler.ClaimTaskHandler;
+import com.cat.simple.process.engine.action.handler.DelegateTaskHandler;
 import com.cat.simple.process.engine.action.handler.PassTaskHandler;
 import com.cat.simple.process.engine.action.handler.RejectTaskHandler;
+import com.cat.simple.process.engine.action.handler.ResolveDelegateTaskHandler;
 import com.cat.simple.process.engine.action.handler.StartProcessHandler;
+import com.cat.simple.process.engine.action.handler.TransferTaskHandler;
 import com.cat.simple.process.engine.approval.CandidateResolver;
+import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.back.BackResult;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
@@ -29,11 +33,16 @@ import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
+import com.cat.simple.process.model.dto.ProcessTaskResolveDelegateDTO;
+import com.cat.simple.process.model.dto.ProcessTaskTransferDTO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.service.ProcessFormService;
+import com.cat.simple.system.model.vo.UserSelectorVO;
+import com.cat.simple.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.engine.RuntimeService;
@@ -77,15 +86,20 @@ class ProcessActionDispatcherAndHandlersTest {
     @Mock private FlowableFacade flowableFacade;
     @Mock private BpmnModelGetter bpmnModelGetter;
     @Mock private CandidateResolver candidateResolver;
+    @Mock private TaskAssigneeScopeResolver scopeResolver;
     @Mock private BackEngine backEngine;
     @Mock private ProcessCodeGenerator codeGenerator;
     @Mock private ProcessFormService processFormService;
+    @Mock private UserService userService;
 
     private StartProcessHandler startHandler;
     private ClaimTaskHandler claimHandler;
     private PassTaskHandler passHandler;
     private RejectTaskHandler rejectHandler;
     private BackTaskHandler backHandler;
+    private TransferTaskHandler transferHandler;
+    private DelegateTaskHandler delegateHandler;
+    private ResolveDelegateTaskHandler resolveDelegateHandler;
     private AutoPassTaskHandler autoPassHandler;
     private ProcessActionDispatcher dispatcher;
 
@@ -110,10 +124,17 @@ class ProcessActionDispatcherAndHandlersTest {
                 processFormService, flowableFacade, candidateResolver);
         rejectHandler = new RejectTaskHandler(guard, recorder, hookDispatcher, runtimeServiceProvider);
         backHandler = new BackTaskHandler(guard, recorder, hookDispatcher, backEngine);
+        transferHandler = new TransferTaskHandler(
+                guard, recorder, hookDispatcher, taskServiceProvider, flowableFacade, scopeResolver);
+        delegateHandler = new DelegateTaskHandler(
+                guard, recorder, hookDispatcher, taskServiceProvider, flowableFacade, scopeResolver);
+        resolveDelegateHandler = new ResolveDelegateTaskHandler(
+                guard, recorder, hookDispatcher, taskServiceProvider, processFormService, userService);
         autoPassHandler = new AutoPassTaskHandler(taskServiceProvider, guard, recorder, hookDispatcher);
 
         dispatcher = new ProcessActionDispatcher(List.of(
-                startHandler, claimHandler, passHandler, rejectHandler, backHandler));
+                startHandler, claimHandler, passHandler, rejectHandler, backHandler,
+                transferHandler, delegateHandler, resolveDelegateHandler));
     }
 
     @Test
@@ -281,6 +302,48 @@ class ProcessActionDispatcherAndHandlersTest {
         verify(taskService).complete("t-1");
         verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"),
                 eq(HandleTypeEnum.AUTO_PASS), anyString(), isNull());
+
+        // transfer（若残留前序已回复委派的 owner，应一并清空）
+        when(task.getOwner()).thenReturn("99");
+        when(scopeResolver.validateAndResolveTarget(eq(task), any(), eq(ProcessConstants.ACTION_BUTTON_TRANSFER), eq(12), eq("10")))
+                .thenReturn(new UserSelectorVO().setId(12).setNickname("李四"));
+        ProcessTaskTransferDTO transferDTO = new ProcessTaskTransferDTO().setTargetUserId(12);
+        transferDTO.setTaskId("t-1");
+        transferDTO.setRemark("休假转办");
+        dispatcher.dispatch(transferDTO, "10");
+        verify(taskService).setOwner("t-1", null);
+        verify(taskService).setAssignee("t-1", "12");
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"),
+                eq(HandleTypeEnum.TRANSFER), eq("休假转办"),
+                eq(Map.of("fromUserId", "10", "toUserId", "12", "toUserName", "李四")));
+
+        // delegate（显式覆盖 owner 为当前委派人，防 Flowable 沿用旧 owner）
+        when(scopeResolver.validateAndResolveTarget(eq(task), any(), eq(ProcessConstants.ACTION_BUTTON_DELEGATE), eq(15), eq("10")))
+                .thenReturn(new UserSelectorVO().setId(15).setNickname("王五"));
+        ProcessTaskDelegateDTO delegateDTO = new ProcessTaskDelegateDTO().setTargetUserId(15);
+        delegateDTO.setTaskId("t-1");
+        delegateDTO.setRemark("协助复核");
+        dispatcher.dispatch(delegateDTO, "10");
+        verify(taskService).setOwner("t-1", "10");
+        verify(taskService).delegateTask("t-1", "15");
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"),
+                eq(HandleTypeEnum.DELEGATE), eq("协助复核"),
+                eq(Map.of("fromUserId", "10", "toUserId", "15", "toUserName", "王五")));
+
+        // resolveDelegate（保存节点表单并归还原委派人）
+        when(task.getOwner()).thenReturn("10");
+        when(guard.resolvePendingDelegatedTaskContext("t-1", "15")).thenReturn(ctx);
+        when(userService.getDisplayNamesByIds(List.of(10))).thenReturn(Map.of(10, "张三"));
+        ProcessTaskResolveDelegateDTO resolveDTO = new ProcessTaskResolveDelegateDTO()
+                .setGlobalFormData(Map.of("auditNote", "OK"));
+        resolveDTO.setTaskId("t-1");
+        resolveDTO.setRemark("核对无误");
+        dispatcher.dispatch(resolveDTO, "15");
+        verify(processFormService).saveGlobalFormData(8, 1, "1", "u2", Map.of("auditNote", "OK"), "15");
+        verify(taskService).resolveTask("t-1");
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("15"),
+                eq(HandleTypeEnum.RESOLVE_DELEGATE), eq("核对无误"),
+                eq(Map.of("returnToUserId", "10", "returnToUserName", "张三")));
     }
 
 }

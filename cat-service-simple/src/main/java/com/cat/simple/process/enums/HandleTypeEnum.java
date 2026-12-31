@@ -20,6 +20,7 @@ public enum HandleTypeEnum {
     CLAIM("claim", "认领"),
     TRANSFER("transfer", "转办"),
     DELEGATE("delegate", "委派"),
+    RESOLVE_DELEGATE("resolve_delegate", "回复委派"),
     ADD_SIGN("add_sign", "加签"),
     COPY("copy", "抄送");
 

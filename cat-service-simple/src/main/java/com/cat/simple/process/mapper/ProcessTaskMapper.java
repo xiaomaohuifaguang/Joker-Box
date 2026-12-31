@@ -32,6 +32,13 @@ public interface ProcessTaskMapper {
                                                         @Param("userId") String userId);
 
     /**
+     * 审批中心·我委派的待回复任务分页（{@code OWNER_ = userId AND DELEGATION_ = 'PENDING'}）
+     */
+    IPage<ProcessTaskRow> selectApprovalDelegatedTaskPage(IPage<?> page,
+                                                          @Param("param") ProcessQueryBaseDTO param,
+                                                          @Param("userId") String userId);
+
+    /**
      * 统计指定分类下当前用户的申请中心待重提任务数
      */
     long countApplyPendingTasks(@Param("processCategory") String processCategory,
@@ -48,5 +55,11 @@ public interface ProcessTaskMapper {
      */
     long countApprovalToClaimTasks(@Param("processCategory") String processCategory,
                                    @Param("userId") String userId);
+
+    /**
+     * 统计指定分类下当前用户委派出去的待回复任务数
+     */
+    long countApprovalDelegatedTasks(@Param("processCategory") String processCategory,
+                                     @Param("userId") String userId);
 
 }

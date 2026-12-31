@@ -6,6 +6,7 @@
         cpi.id,
         cpi.process_definition_id,
         cpi.process_definition_version,
+        cpd.process_key,
         cpd.process_name AS process_definition_name,
         cpd.process_category,
         cpi.title,

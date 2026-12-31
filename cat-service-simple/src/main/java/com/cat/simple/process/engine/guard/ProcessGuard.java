@@ -15,10 +15,14 @@ import org.flowable.engine.TaskService;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
 import org.flowable.engine.runtime.Execution;
 import org.flowable.engine.runtime.ProcessInstance;
+import org.flowable.task.api.DelegationState;
 import org.flowable.task.api.Task;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
+
+import java.util.Map;
 
 /**
  * 流程状态与权限守卫：集中断言实例状态、任务归属、定义发布态与节点审批轮次
@@ -33,9 +37,28 @@ public class ProcessGuard {
     private final ObjectProvider<RuntimeService> runtimeServiceProvider;
 
     /**
-     * 按任务 ID 校验当前用户办理人权限并反向绑定活跃业务流程实例（从源头杜绝跨实例越权）
+     * 按任务 ID 校验当前用户办理人权限并反向绑定活跃业务流程实例（从源头杜绝跨实例越权，同时拦截 PENDING 委派任务）
      */
     public TaskExecutionContext resolveAssigneeTaskContext(String taskId, String userId) {
+        Task task = requireAssignedTask(taskId, userId);
+        if (task.getDelegationState() == DelegationState.PENDING) {
+            throw new BaseBusinessException("当前任务为被委派任务，请先回复委派");
+        }
+        return bindActiveInstanceAndRound(task);
+    }
+
+    /**
+     * 按任务 ID 校验当前用户为 {@code PENDING} 委派任务的受托人并绑定活跃流程实例
+     */
+    public TaskExecutionContext resolvePendingDelegatedTaskContext(String taskId, String userId) {
+        Task task = requireAssignedTask(taskId, userId);
+        if (task.getDelegationState() != DelegationState.PENDING) {
+            throw new BaseBusinessException("当前任务非待回复委派状态，无法执行回复委派");
+        }
+        return bindActiveInstanceAndRound(task);
+    }
+
+    private Task requireAssignedTask(String taskId, String userId) {
         Task task = requireTaskService().createTaskQuery()
                 .taskId(taskId)
                 .taskAssignee(userId)
@@ -43,7 +66,7 @@ public class ProcessGuard {
         if (task == null) {
             throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "当前用户无该任务的办理权限或任务不存在");
         }
-        return bindActiveInstanceAndRound(task);
+        return task;
     }
 
     /**
@@ -147,6 +170,22 @@ public class ProcessGuard {
         return processInstanceMapper.selectOne(Wrappers.<ProcessInstanceDO>lambdaQuery()
                 .eq(ProcessInstanceDO::getProcessInstanceId, flowableProcessInstanceId)
                 .last("LIMIT 1"));
+    }
+
+    /**
+     * 基于已批量读取的流程实例变量解析任务所属审批轮次（0 SQL，消除详情页多活跃任务 N+1）
+     */
+    public Integer resolveTaskRound(Task task, Map<String, Object> processVariables) {
+        if (task == null || CollectionUtils.isEmpty(processVariables)) {
+            return 1;
+        }
+        Object byExec = processVariables.get(
+                ProcessConstants.VAR_ROUND_PREFIX + task.getExecutionId() + "_" + task.getTaskDefinitionKey());
+        if (byExec instanceof Integer round) {
+            return round;
+        }
+        Object byNode = processVariables.get(ProcessConstants.VAR_ROUND_PREFIX + task.getTaskDefinitionKey());
+        return byNode instanceof Integer round ? round : 1;
     }
 
     /**

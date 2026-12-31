@@ -104,4 +104,26 @@ class ProcessFormServiceImplTest {
         assertEquals(88, values.get("amount"));
     }
 
+    @Test
+    @DisplayName("renderTaskForm（4参重载）：直接复用定义版本，不重查实例表且不查多余全局绑定")
+    void renderTaskFormFourArgSkipsInstanceAndGlobalBindingQueries() {
+        when(processInstanceFormMapper.selectOne(any())).thenReturn(
+                new ProcessInstanceFormDO().setFormInstanceId("fi-99"));
+        when(processDefinitionFormMapper.selectOne(any())).thenReturn(
+                new ProcessDefinitionFormDO()
+                        .setBindType(ProcessConstants.BIND_TYPE_NODE)
+                        .setInheritMainForm(ProcessConstants.INHERIT_MAIN_FORM_YES));
+        when(processNodeFieldPermissionMapper.selectList(any())).thenReturn(List.of(
+                new ProcessNodeFieldPermissionDO().setFieldKey("reason").setPermission(ProcessConstants.PERM_REQUIRED)));
+        when(dynamicFormService.infoInstance("fi-99")).thenReturn(new DynamicFormVO()
+                .setId("form-1")
+                .setFields(List.of(new DynamicFormFieldVO().setFieldId("reason"))));
+
+        TaskFormVO vo = service.renderTaskForm(99, 1, "2", "mgr");
+        assertNotNull(vo);
+        assertEquals(ProcessConstants.PERM_REQUIRED, vo.getGlobalForm().getFields().get(0).getPermission());
+        verifyNoInteractions(processInstanceMapper);
+        verify(processDefinitionFormMapper, times(1)).selectOne(any());
+    }
+
 }

@@ -20,6 +20,12 @@
 - **路由前缀**：`/dynamicForm`、`/dynamicFormFieldTemplate`、`/dynamicFormFieldGroupTemplate`（Knife4j 分组：`11-动态表单`）。
 - **XML 位置**：`src/main/resources/mapper/form/*.xml`。
 
+## 缓存 Key 清单（自动拼接 `joker-box:` 前缀）
+
+| 常量 | Key 模板 | 结构 | TTL | 清理时机 |
+|---|---|---|---|---|
+| `FormConstants.PUBLISHED_FORM_SCHEMA` | `form:schema:{formId}:{version}` | String (JSON，已发布不可变版本分组/字段/联动树快照) | 1 小时 | `deploy` 事务提交后清理（防发布前空值短缓存残留） |
+
 ## 核心架构与业务约束
 
 - **零 Fastjson2**：全部 JSON/动态列使用 `mapper/handler/` 下 6 个 Jackson TypeHandler，兼容历史字符串原样落库与双引号脏数据。

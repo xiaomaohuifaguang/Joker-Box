@@ -147,6 +147,14 @@ public class FlowableFacade {
     }
 
     /**
+     * 按 Flowable 流程定义 ID 直接命中内存 {@link BpmnModel} 缓存查找下一跳用户任务信息（0 SQL）
+     */
+    public List<NextUserTaskInfoVO> findNextUserTaskInfos(String flowableProcessDefinitionId, String currentNodeId) {
+        return toNextUserTaskInfos(findNextUserTasks(
+                bpmnModelGetter.getBpmnModel(flowableProcessDefinitionId), currentNodeId));
+    }
+
+    /**
      * 查找流程发起后的下一跳用户任务（若首节点为自动通过的 {@code applyNode}，则继续向下穿透一级）
      */
     public List<UserTask> findStartNextUserTasks(String processKey, String version) {
@@ -162,7 +170,10 @@ public class FlowableFacade {
      * 沿出线跳过网关、服务任务等非人工节点，收集可达的下一跳 {@link UserTask}
      */
     public List<UserTask> findNextUserTasks(String processKey, String version, String currentNodeId) {
-        BpmnModel bpmnModel = bpmnModelGetter.getBpmnModel(processKey, version);
+        return findNextUserTasks(bpmnModelGetter.getBpmnModel(processKey, version), currentNodeId);
+    }
+
+    private List<UserTask> findNextUserTasks(BpmnModel bpmnModel, String currentNodeId) {
         Process mainProcess = bpmnModel.getMainProcess();
         FlowElement current = mainProcess.getFlowElement(currentNodeId);
         if (!(current instanceof FlowNode currentNode)) {
@@ -203,19 +214,34 @@ public class FlowableFacade {
     }
 
     /**
-     * 组装流程运行轨迹（已完成节点、活动节点、已走过连线）
+     * 查询流程实例全部历史活动（按开始时间正序，供运行轨迹与退回引擎共用，避免重复扫 {@code ACT_HI_ACTINST}）
      */
-    public ProcessTrackVO getProcessTrack(String flowableProcessInstanceId) {
-        ProcessTrackVO track = new ProcessTrackVO();
+    public List<HistoricActivityInstance> listHistoricActivities(String flowableProcessInstanceId) {
         if (!StringUtils.hasText(flowableProcessInstanceId)) {
-            return track;
+            return List.of();
         }
-        List<HistoricActivityInstance> activities = requireHistoryService()
+        return requireHistoryService()
                 .createHistoricActivityInstanceQuery()
                 .processInstanceId(flowableProcessInstanceId)
                 .orderByHistoricActivityInstanceStartTime().asc()
                 .list();
+    }
 
+    /**
+     * 组装流程运行轨迹（已完成节点、活动节点、已走过连线）
+     */
+    public ProcessTrackVO getProcessTrack(String flowableProcessInstanceId) {
+        return buildProcessTrack(listHistoricActivities(flowableProcessInstanceId));
+    }
+
+    /**
+     * 基于已加载的历史活动列表组装流程运行轨迹（0 SQL）
+     */
+    public ProcessTrackVO buildProcessTrack(List<HistoricActivityInstance> activities) {
+        ProcessTrackVO track = new ProcessTrackVO();
+        if (CollectionUtils.isEmpty(activities)) {
+            return track;
+        }
         Set<String> done = new LinkedHashSet<>();
         Set<String> active = new LinkedHashSet<>();
         Set<String> edges = new LinkedHashSet<>();

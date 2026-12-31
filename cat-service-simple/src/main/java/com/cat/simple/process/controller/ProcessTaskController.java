@@ -6,12 +6,16 @@ import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
+import com.cat.simple.process.model.dto.ProcessTaskResolveDelegateDTO;
+import com.cat.simple.process.model.dto.ProcessTaskTransferDTO;
 import com.cat.simple.process.model.vo.ApprovalTaskCountsVO;
 import com.cat.simple.process.model.vo.BackConfigVO;
 import com.cat.simple.process.model.vo.BackTargetNodeVO;
 import com.cat.simple.process.model.vo.ProcessTaskVO;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.process.service.ProcessTaskService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -46,18 +50,26 @@ public class ProcessTaskController {
     }
 
     @PostMapping("/approval/page")
-    @Operation(summary = "审批中心·待审批/待认领任务分页（todo / to_claim）")
+    @Operation(summary = "审批中心·待审批/待认领/我委派的任务分页（todo / to_claim / delegated）")
     public HttpResult<PageResult<ProcessTaskVO>> approvalPage(
             @Valid @RequestBody ApprovalTaskQueryDTO query) {
         return HttpResult.back(processTaskService.queryApprovalTaskPage(query));
     }
 
     @GetMapping("/approval/counts")
-    @Operation(summary = "审批中心·Tab 角标计数（待审批 / 待认领）")
+    @Operation(summary = "审批中心·Tab 角标计数（待审批 / 待认领 / 我委派的）")
     public HttpResult<ApprovalTaskCountsVO> approvalCounts(
             @Parameter(description = "流程分类编码（default / oa，必填）", required = true)
             @RequestParam String processCategory) {
         return HttpResult.back(processTaskService.getApprovalCounts(processCategory));
+    }
+
+    @GetMapping("/actionCandidates")
+    @Operation(summary = "弹窗懒加载转办/委派候选人列表（仅 candidate_pool / specified 范围）")
+    public HttpResult<List<UserSelectorVO>> actionCandidates(
+            @Parameter(description = "Flowable 任务 ID", required = true) @RequestParam String taskId,
+            @Parameter(description = "操作类型（transfer / delegate）", required = true) @RequestParam String action) {
+        return HttpResult.back(processTaskService.getActionCandidates(taskId, action));
     }
 
     @PostMapping("/claim")
@@ -85,6 +97,27 @@ public class ProcessTaskController {
     @Operation(summary = "驳回/退回任务")
     public HttpResult<Void> back(@Valid @RequestBody ProcessTaskBackDTO dto) {
         processTaskService.back(dto);
+        return HttpResult.back();
+    }
+
+    @PostMapping("/transfer")
+    @Operation(summary = "转办任务给目标审批人")
+    public HttpResult<Void> transfer(@Valid @RequestBody ProcessTaskTransferDTO dto) {
+        processTaskService.transfer(dto);
+        return HttpResult.back();
+    }
+
+    @PostMapping("/delegate")
+    @Operation(summary = "委派任务给目标受托人")
+    public HttpResult<Void> delegate(@Valid @RequestBody ProcessTaskDelegateDTO dto) {
+        processTaskService.delegate(dto);
+        return HttpResult.back();
+    }
+
+    @PostMapping("/resolveDelegate")
+    @Operation(summary = "受托人回复委派并归还原委派人")
+    public HttpResult<Void> resolveDelegate(@Valid @RequestBody ProcessTaskResolveDelegateDTO dto) {
+        processTaskService.resolveDelegate(dto);
         return HttpResult.back();
     }
 

@@ -15,6 +15,7 @@ import com.cat.simple.process.enums.BackTypeEnum;
 import com.cat.simple.process.enums.MultiInstanceBackPolicyEnum;
 import com.cat.simple.process.enums.ParallelBackPolicyEnum;
 import com.cat.simple.process.enums.ProcessCategoryEnum;
+import com.cat.simple.process.enums.TaskAssigneeScopeEnum;
 import com.cat.simple.process.model.designer.DesignerEdge;
 import com.cat.simple.process.model.designer.DesignerNode;
 import com.cat.simple.process.model.designer.RawData;
@@ -259,6 +260,11 @@ public class ProcessDefinitionValidator {
                     errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
                             "节点 [" + nodeName + "] 单人审批仅允许解析出 1 名办理人，当前候选范围解析出 "
                                     + candidatePoolSize + " 人，请调整候选范围或切换办理模式"));
+                } else if (strategy == AssigneeStrategyEnum.SPECIFIED
+                        && mode == ApprovalModeEnum.SEQUENTIAL_COUNTERSIGN
+                        && (!roles.isEmpty() || !depts.isEmpty())) {
+                    warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
+                            "节点 [" + nodeName + "] 顺序会签配置了角色或部门，组内多人将按用户 ID 顺序依次审批；如需严格指定先后顺序，建议直接指定用户或改用上一节点指定"));
                 }
             }
         }
@@ -310,7 +316,7 @@ public class ProcessDefinitionValidator {
                     "申请人节点 [" + nodeName + "] 仅在发起时自动通过，禁止开启自审自动通过"));
         }
 
-        // 6. 操作按钮 actionButtons（必填且须含 pass，仅允许 pass / back / reject）
+        // 6. 操作按钮 actionButtons（必填且须含 pass，仅允许 pass / back / reject / transfer / delegate）
         List<String> buttons = splitCsv(asString(data.get(ACTION_BUTTONS.getCode())));
         List<String> invalidButtons = buttons.stream()
                 .filter(b -> !ProcessConstants.VALID_ACTION_BUTTONS.contains(b))
@@ -322,6 +328,24 @@ public class ProcessDefinitionValidator {
         if (!buttons.contains(ProcessConstants.ACTION_BUTTON_PASS)) {
             errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "actionButtons",
                     "节点 [" + nodeName + "] 操作按钮必须包含通过(pass)"));
+        }
+        if (ProcessConstants.SPECIAL_NODE_APPLY.equals(nodeId)
+                && (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)
+                || buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE))) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "actionButtons",
+                    "申请人节点 [" + nodeName + "] 禁止配置转办或委派按钮"));
+        }
+
+        // 6.1 转办 / 委派选人范围与独立候选池校验（仅开启对应按钮时校验）
+        if (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)) {
+            validateActionScope(nodeId, nodeName, strategy, data, "转办",
+                    TRANSFER_SCOPE.getCode(), TRANSFER_USERS.getCode(), TRANSFER_ROLES.getCode(),
+                    TRANSFER_GROUPS.getCode(), TRANSFER_DEPTS.getCode(), errors);
+        }
+        if (buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE)) {
+            validateActionScope(nodeId, nodeName, strategy, data, "委派",
+                    DELEGATE_SCOPE.getCode(), DELEGATE_USERS.getCode(), DELEGATE_ROLES.getCode(),
+                    DELEGATE_GROUPS.getCode(), DELEGATE_DEPTS.getCode(), errors);
         }
 
         // 7. 驳回与增强配置校验
@@ -421,6 +445,58 @@ public class ProcessDefinitionValidator {
                             strictUpstreamAll, strictUpstreamWithoutIrreversible, currentBranchScope, currentBranchOnly, errors);
                 }
             }
+        }
+    }
+
+    private void validateActionScope(String nodeId,
+                                     String nodeName,
+                                     AssigneeStrategyEnum strategy,
+                                     Map<String, Object> data,
+                                     String actionLabel,
+                                     String scopeField,
+                                     String usersField,
+                                     String rolesField,
+                                     String groupsField,
+                                     String deptsField,
+                                     List<ProcessValidationIssueVO> errors) {
+        String rawScope = asString(data.get(scopeField));
+        TaskAssigneeScopeEnum scope = TaskAssigneeScopeEnum.ALL;
+        if (StringUtils.hasText(rawScope)) {
+            TaskAssigneeScopeEnum parsed = TaskAssigneeScopeEnum.of(rawScope);
+            if (parsed == null) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, scopeField,
+                        "节点 [" + nodeName + "] " + actionLabel + "选人范围不合法: " + rawScope));
+                return;
+            }
+            scope = parsed;
+        }
+        if (scope == TaskAssigneeScopeEnum.CANDIDATE_POOL && strategy == AssigneeStrategyEnum.APPLICANT_SELF) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, scopeField,
+                    "节点 [" + nodeName + "] 分配策略为申请人本人时，" + actionLabel + "范围不能选择当前节点候选范围"));
+            return;
+        }
+        if (scope != TaskAssigneeScopeEnum.SPECIFIED) {
+            return;
+        }
+        List<String> groups = parseIdList(data.get(groupsField));
+        if (!groups.isEmpty()) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
+                    "节点 [" + nodeName + "] " + actionLabel + "暂未启用用户组功能，请改用指定用户、角色或部门"));
+        }
+        List<String> users = parseIdList(data.get(usersField));
+        List<String> roles = parseIdList(data.get(rolesField));
+        List<String> depts = parseIdList(data.get(deptsField));
+        if (users.isEmpty() && roles.isEmpty() && depts.isEmpty()) {
+            if (groups.isEmpty()) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
+                        "节点 [" + nodeName + "] " + actionLabel + "范围为指定范围时，必须配置用户、角色或部门"));
+            }
+        } else if (!allPositiveIntegers(users) || !allPositiveIntegers(roles) || !allPositiveIntegers(depts)) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
+                    "节点 [" + nodeName + "] " + actionLabel + "指定用户/角色/部门 ID 必须为正整数"));
+        } else if (candidateResolver.resolveCandidatePool(users, roles, depts).isEmpty()) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
+                    "节点 [" + nodeName + "] " + actionLabel + "指定范围解析后无有效用户"));
         }
     }
 

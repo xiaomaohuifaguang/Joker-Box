@@ -59,9 +59,11 @@ class ProcessMapperIT {
         assertNotNull(applyTasks);
         assertNotNull(processTaskMapper.selectApprovalTodoTaskPage(new Page<>(1, 5), query, "1"));
         assertNotNull(processTaskMapper.selectApprovalToClaimTaskPage(new Page<>(1, 5), query, "1"));
+        assertNotNull(processTaskMapper.selectApprovalDelegatedTaskPage(new Page<>(1, 5), query, "1"));
         processTaskMapper.countApplyPendingTasks("default", "1");
         processTaskMapper.countApprovalTodoTasks("default", "1");
         processTaskMapper.countApprovalToClaimTasks("default", "1");
+        processTaskMapper.countApprovalDelegatedTasks("default", "1");
 
         assertNotNull(processHandleInfoMapper.selectByProcessInstanceId(-1));
         assertNotNull(userMapper.selectUsersByRoleIds(List.of(1)));

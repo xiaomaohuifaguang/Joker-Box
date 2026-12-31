@@ -11,7 +11,9 @@ import com.cat.simple.system.model.vo.UserExtendVO;
 import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.model.vo.UserVO;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 用户管理服务接口
@@ -77,6 +79,11 @@ public interface UserService {
      * 人员选择器按 ID 集合回显（ids 为空时直接返回空列表，附带所属机构 ID 与名称路径）
      */
     List<UserSelectorVO> selectorInitByIds(List<Integer> ids);
+
+    /**
+     * 轻量批量查询用户展示名（userId -> nickname 优先、无昵称兜底 username；仅查主表，不查机构与 Redis）
+     */
+    Map<Integer, String> getDisplayNamesByIds(Collection<Integer> ids);
 
     /**
      * 按部门/角色/当前用户部门/关键字范围筛选人员（返回活跃用户，默认最多 50 条、上限 200 条）

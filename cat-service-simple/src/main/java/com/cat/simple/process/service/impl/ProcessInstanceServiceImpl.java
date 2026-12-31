@@ -7,6 +7,7 @@ import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.security.util.SecurityUtils;
+import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.approval.ApprovalContext;
@@ -41,7 +42,10 @@ import com.cat.simple.process.service.ProcessInstanceService;
 import com.cat.simple.system.service.PermissionService;
 import lombok.RequiredArgsConstructor;
 import org.flowable.bpmn.model.StartEvent;
+import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
+import org.flowable.engine.history.HistoricActivityInstance;
+import org.flowable.task.api.DelegationState;
 import org.flowable.task.api.Task;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -51,6 +55,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +80,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     private final ProcessUserNameHelper userNameHelper;
     private final PermissionService permissionService;
     private final ObjectProvider<TaskService> taskServiceProvider;
+    private final ObjectProvider<RuntimeService> runtimeServiceProvider;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -219,28 +225,32 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
             throw new BaseBusinessException("流程实例不存在: " + id);
         }
         String currentUserId = String.valueOf(SecurityUtils.getUserId());
-        assertCanViewInstance(row, currentUserId);
+        boolean isDraft = ProcessStatusEnum.DRAFT.getStatus().equals(row.getProcessStatus());
+        boolean isActive = ProcessStatusEnum.ACTIVE.getStatus().equals(row.getProcessStatus());
+
+        // 运行中实例单次查出全部活跃任务，供权限校验、taskId 定位、退回配置与轨迹渲染共用（已完结/草稿跳过）
+        List<Task> activeTasks = loadActiveTasks(row.getProcessInstanceId(), isActive);
+        List<ProcessHandleInfoDO> historyEntities = assertCanViewInstanceAndLoadHistory(row, currentUserId, activeTasks);
 
         ProcessInstanceDetailVO vo = ProcessConvert.INSTANCE.toInstanceDetailVO(row);
         vo.setProcessCategoryName(ProcessCategoryEnum.nameOf(row.getProcessCategory()));
-        Map<String, String> creatorNameMap = userNameHelper.resolveUserNames(
-                row.getCreateBy() == null ? List.of() : List.of(row.getCreateBy()));
-        vo.setCreateByName(creatorNameMap.getOrDefault(row.getCreateBy(), row.getCreateBy()));
-
-        ProcessDefinitionDO definition = processDefinitionMapper.selectByIdWithVersion(
-                row.getProcessDefinitionId(), row.getProcessDefinitionVersion());
-        if (definition == null) {
-            definition = processDefinitionMapper.selectById(row.getProcessDefinitionId());
-        }
 
         if (StringUtils.hasText(taskId)) {
-            fillTaskDetail(vo, row, definition, taskId, currentUserId);
-        } else if (ProcessStatusEnum.DRAFT.getStatus().equals(row.getProcessStatus())) {
-            fillDraftDetail(vo, row, definition);
+            List<HistoricActivityInstance> historicActivities = flowableFacade.listHistoricActivities(row.getProcessInstanceId());
+            Map<String, Object> processVariables = loadProcessVariables(row.getProcessInstanceId(), isActive);
+            fillTaskDetail(vo, row, taskId, currentUserId, activeTasks, historicActivities, processVariables, historyEntities);
+        } else if (isDraft) {
+            fillDraftDetail(vo, row);
         } else {
-            vo.setTaskForm(processFormService.renderTaskForm(row.getId(), null));
-            vo.setProcessTrack(buildProcessTrack(row));
+            vo.setTaskForm(processFormService.renderTaskForm(
+                    row.getId(), row.getProcessDefinitionId(), row.getProcessDefinitionVersion(), null));
+            List<HistoricActivityInstance> historicActivities = flowableFacade.listHistoricActivities(row.getProcessInstanceId());
+            Map<String, Object> processVariables = loadProcessVariables(row.getProcessInstanceId(), isActive);
+            vo.setProcessTrack(buildProcessTrack(row, historicActivities, historyEntities, activeTasks, processVariables));
         }
+
+        // 全详情页所有用户展示名合并为单次批量轻量查询（createBy + owner + assignee + 全部轨迹记录）
+        fillDetailUserNames(vo);
         return vo;
     }
 
@@ -269,41 +279,58 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     }
 
     /**
-     * 校验实例查看权限：仅发起人 / 当前待办或候选人 / 历史参与人 / 管理员可查看
+     * 校验实例查看权限：仅发起人 / 当前待办或候选人 / 历史参与人 / 管理员可查看；
+     * 若命中历史参与人路径则返回已加载的历史记录列表，供后续轨迹渲染直接复用（避免先 COUNT 再 SELECT）
      */
-    private void assertCanViewInstance(ProcessInstanceRow row, String currentUserId) {
+    private List<ProcessHandleInfoDO> assertCanViewInstanceAndLoadHistory(ProcessInstanceRow row,
+                                                                          String currentUserId,
+                                                                          List<Task> activeTasks) {
         if (SecurityUtils.isAdmin() || currentUserId.equals(row.getCreateBy())) {
-            return;
+            return null;
         }
         if (ProcessStatusEnum.DRAFT.getStatus().equals(row.getProcessStatus())) {
             throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "无权查看他人草稿");
         }
-        TaskService taskService = taskServiceProvider.getIfAvailable();
-        if (taskService != null && StringUtils.hasText(row.getProcessInstanceId())) {
-            long involvedActiveCount = taskService.createTaskQuery()
-                    .processInstanceId(row.getProcessInstanceId())
-                    .taskCandidateOrAssigned(currentUserId)
-                    .count();
-            if (involvedActiveCount > 0) {
-                return;
+        boolean hasUnassignedActive = false;
+        for (Task active : activeTasks) {
+            if (currentUserId.equals(active.getAssignee())) {
+                return null;
+            }
+            if (!StringUtils.hasText(active.getAssignee())) {
+                hasUnassignedActive = true;
             }
         }
-        long historyCount = processHandleInfoMapper.selectCount(Wrappers.<ProcessHandleInfoDO>lambdaQuery()
-                .eq(ProcessHandleInfoDO::getProcessInstanceId, row.getId())
-                .eq(ProcessHandleInfoDO::getHandleUser, currentUserId));
-        if (historyCount > 0) {
-            return;
+        TaskService taskService = taskServiceProvider.getIfAvailable();
+        if (hasUnassignedActive && taskService != null && StringUtils.hasText(row.getProcessInstanceId())) {
+            long candidateCount = taskService.createTaskQuery()
+                    .processInstanceId(row.getProcessInstanceId())
+                    .taskCandidateUser(currentUserId)
+                    .count();
+            if (candidateCount > 0) {
+                return null;
+            }
+        }
+        List<ProcessHandleInfoDO> history = processHandleInfoMapper.selectByProcessInstanceId(row.getId());
+        boolean participated = history.stream().anyMatch(h -> currentUserId.equals(h.getHandleUser()));
+        if (participated) {
+            return history;
         }
         throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "无权查看该流程实例");
     }
 
     private void fillTaskDetail(ProcessInstanceDetailVO vo,
                                 ProcessInstanceRow row,
-                                ProcessDefinitionDO definition,
                                 String taskId,
-                                String currentUserId) {
+                                String currentUserId,
+                                List<Task> activeTasks,
+                                List<HistoricActivityInstance> historicActivities,
+                                Map<String, Object> processVariables,
+                                List<ProcessHandleInfoDO> preloadedHistory) {
         TaskService taskService = requireTaskService();
-        Task task = taskService.createTaskQuery().taskId(taskId).singleResult();
+        Task task = activeTasks.stream()
+                .filter(t -> taskId.equals(t.getId()))
+                .findFirst()
+                .orElseGet(() -> taskService.createTaskQuery().taskId(taskId).singleResult());
         if (task == null) {
             throw new BaseBusinessException("任务不存在或已办结: " + taskId);
         }
@@ -311,92 +338,190 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
             throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "任务与当前流程实例不匹配");
         }
 
+        // 只要定位到任务即填充委派与当前办理人 ID（展示名在 info 末尾统一单次批量回填）
+        if (task.getDelegationState() != null) {
+            vo.setDelegationState(task.getDelegationState().name());
+        }
+        vo.setOwner(task.getOwner());
+        vo.setAssignee(task.getAssignee());
+
         boolean isAssignee = currentUserId.equals(task.getAssignee());
-        boolean isCandidate = taskService.createTaskQuery()
+        // 已是当前办理人时直接跳过冗余的候选人 JOIN 查询
+        boolean isCandidate = !isAssignee && taskService.createTaskQuery()
                 .taskId(taskId)
                 .taskCandidateUser(currentUserId)
                 .singleResult() != null;
+        boolean pendingDelegation = task.getDelegationState() == DelegationState.PENDING;
+
         if (isAssignee || isCandidate) {
             vo.setTaskId(taskId);
             vo.setTaskName(task.getName());
-            ApprovalContext approvalCtx = flowableFacade.getApprovalContext(task);
-            if (approvalCtx != null) {
-                vo.setButtonActions(approvalCtx.actionButtons());
-                if (approvalCtx.actionButtons().contains(HandleTypeEnum.BACK.getCode())) {
-                    vo.setBackConfig(backEngine.buildBackConfig(task));
+            if (isAssignee && pendingDelegation) {
+                // 受托人办理 PENDING 委派任务：强制收口仅展示回复委派按钮，隐藏退回/转办/委派与下一跳选人
+                vo.setButtonActions(List.of(ProcessConstants.ACTION_BUTTON_RESOLVE_DELEGATE));
+            } else {
+                ApprovalContext approvalCtx = flowableFacade.getApprovalContext(task);
+                if (approvalCtx != null) {
+                    List<String> buttons = approvalCtx.actionButtons();
+                    vo.setButtonActions(buttons);
+                    if (buttons.contains(HandleTypeEnum.BACK.getCode())) {
+                        vo.setBackConfig(backEngine.buildBackConfig(task, activeTasks, historicActivities));
+                    }
+                    if (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)) {
+                        vo.setTransferScope(approvalCtx.transferConfig().resolvedScope().getCode());
+                    }
+                    if (buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE)) {
+                        vo.setDelegateScope(approvalCtx.delegateConfig().resolvedScope().getCode());
+                    }
                 }
+                vo.setPendingDirectReturn(backEngine.getPendingDirectReturn(task, processVariables));
             }
-            vo.setPendingDirectReturn(backEngine.getPendingDirectReturn(task));
         }
 
-        vo.setTaskForm(processFormService.renderTaskForm(row.getId(), task.getTaskDefinitionKey()));
+        vo.setTaskForm(processFormService.renderTaskForm(
+                row.getId(), row.getProcessDefinitionId(), row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
+
         PendingDirectReturnVO pendingDirectReturn = vo.getPendingDirectReturn();
-        if (pendingDirectReturn != null && !pendingDirectReturn.isGatewayGuardEnabled()) {
-            // 未开启网关防绕过时提交必然直返，无需展示原下一跳选人框
+        if (!(isAssignee || isCandidate)
+                || (isAssignee && pendingDelegation)
+                || (pendingDirectReturn != null && !pendingDirectReturn.isGatewayGuardEnabled())) {
+            // 只读查看、受托人回复委派或未开启网关防绕过时无需展示下一跳选人框
             vo.setNextUserTaskInfos(List.of());
-        } else if (definition != null) {
+        } else if (StringUtils.hasText(task.getProcessDefinitionId())) {
             vo.setNextUserTaskInfos(flowableFacade.findNextUserTaskInfos(
-                    definition.getProcessKey(), row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
+                    task.getProcessDefinitionId(), task.getTaskDefinitionKey()));
+        } else {
+            String processKey = resolveProcessKey(row);
+            if (StringUtils.hasText(processKey)) {
+                vo.setNextUserTaskInfos(flowableFacade.findNextUserTaskInfos(
+                        processKey, row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
+            }
         }
-        ProcessTrackVO track = buildProcessTrack(row);
+
+        ProcessTrackVO track = buildProcessTrack(row, historicActivities, preloadedHistory, activeTasks, processVariables);
         track.setCurrentNodeId(task.getTaskDefinitionKey());
         vo.setProcessTrack(track);
     }
 
-    private void fillDraftDetail(ProcessInstanceDetailVO vo, ProcessInstanceRow row, ProcessDefinitionDO definition) {
-        if (definition == null) {
+    private void fillDraftDetail(ProcessInstanceDetailVO vo, ProcessInstanceRow row) {
+        String processKey = resolveProcessKey(row);
+        if (!StringUtils.hasText(processKey)) {
             return;
         }
-        StartEvent startEvent = flowableFacade.getStartEvent(
-                definition.getProcessKey(), row.getProcessDefinitionVersion());
-        vo.setTaskForm(processFormService.renderTaskForm(row.getId(), startEvent.getId()));
+        StartEvent startEvent = flowableFacade.getStartEvent(processKey, row.getProcessDefinitionVersion());
+        vo.setTaskForm(processFormService.renderTaskForm(
+                row.getId(), row.getProcessDefinitionId(), row.getProcessDefinitionVersion(), startEvent.getId()));
         vo.setNextUserTaskInfos(flowableFacade.findStartNextUserTaskInfos(
-                definition.getProcessKey(), row.getProcessDefinitionVersion()));
+                processKey, row.getProcessDefinitionVersion()));
     }
 
-    private ProcessTrackVO buildProcessTrack(ProcessInstanceRow row) {
-        ProcessTrackVO track = flowableFacade.getProcessTrack(row.getProcessInstanceId());
-        List<ProcessHandleInfoDO> historyEntities = processHandleInfoMapper.selectByProcessInstanceId(row.getId());
+    private ProcessTrackVO buildProcessTrack(ProcessInstanceRow row,
+                                             List<HistoricActivityInstance> historicActivities,
+                                             List<ProcessHandleInfoDO> preloadedHistory,
+                                             List<Task> activeTasks,
+                                             Map<String, Object> processVariables) {
+        ProcessTrackVO track = flowableFacade.buildProcessTrack(historicActivities);
+        List<ProcessHandleInfoDO> historyEntities = preloadedHistory != null
+                ? preloadedHistory
+                : processHandleInfoMapper.selectByProcessInstanceId(row.getId());
         List<ProcessHandleInfoVO> records = new ArrayList<>(ProcessConvert.INSTANCE.toHandleInfoVOList(historyEntities));
 
-        TaskService taskService = taskServiceProvider.getIfAvailable();
-        if (taskService != null && StringUtils.hasText(row.getProcessInstanceId())) {
-            List<Task> activeTasks = taskService.createTaskQuery()
-                    .processInstanceId(row.getProcessInstanceId())
-                    .list();
-            for (Task task : activeTasks) {
-                ProcessHandleInfoVO pending = new ProcessHandleInfoVO()
-                        .setTaskId(task.getId())
-                        .setTaskName(task.getName())
-                        .setTaskDefinitionKey(task.getTaskDefinitionKey())
-                        .setRound(guard.resolveTaskRound(task));
-                if (!StringUtils.hasText(task.getAssignee())) {
-                    pending.setHandleType("to_claim");
-                } else {
-                    pending.setHandleUser(task.getAssignee());
-                    pending.setHandleType("to_do");
-                }
-                records.add(pending);
+        for (Task task : activeTasks) {
+            Integer round = processVariables != null
+                    ? guard.resolveTaskRound(task, processVariables)
+                    : guard.resolveTaskRound(task);
+            ProcessHandleInfoVO pending = new ProcessHandleInfoVO()
+                    .setTaskId(task.getId())
+                    .setTaskName(task.getName())
+                    .setTaskDefinitionKey(task.getTaskDefinitionKey())
+                    .setRound(round);
+            if (!StringUtils.hasText(task.getAssignee())) {
+                pending.setHandleType("to_claim");
+            } else {
+                pending.setHandleUser(task.getAssignee());
+                pending.setHandleType("to_do");
             }
+            records.add(pending);
         }
+        track.setProcessHandleInfoList(records);
+        return track;
+    }
 
-        // 统一批量回填所有处理人与当前待办人昵称（零 N+1，零 NPE）
+    private void fillDetailUserNames(ProcessInstanceDetailVO vo) {
+        Set<String> userIds = new LinkedHashSet<>();
+        if (StringUtils.hasText(vo.getCreateBy())) {
+            userIds.add(vo.getCreateBy());
+        }
+        if (StringUtils.hasText(vo.getOwner())) {
+            userIds.add(vo.getOwner());
+        }
+        if (StringUtils.hasText(vo.getAssignee())) {
+            userIds.add(vo.getAssignee());
+        }
+        List<ProcessHandleInfoVO> records = vo.getProcessTrack() == null
+                ? Collections.emptyList()
+                : vo.getProcessTrack().getProcessHandleInfoList();
         if (!CollectionUtils.isEmpty(records)) {
-            Set<String> userIds = new LinkedHashSet<>();
             for (ProcessHandleInfoVO r : records) {
                 if (StringUtils.hasText(r.getHandleUser())) {
                     userIds.add(r.getHandleUser());
                 }
             }
-            Map<String, String> nameMap = userNameHelper.resolveUserNames(userIds);
+        }
+        if (userIds.isEmpty()) {
+            return;
+        }
+        Map<String, String> nameMap = userNameHelper.resolveUserNames(userIds);
+        if (StringUtils.hasText(vo.getCreateBy())) {
+            vo.setCreateByName(nameMap.getOrDefault(vo.getCreateBy(), vo.getCreateBy()));
+        }
+        if (StringUtils.hasText(vo.getOwner())) {
+            vo.setOwnerName(nameMap.getOrDefault(vo.getOwner(), vo.getOwner()));
+        }
+        if (StringUtils.hasText(vo.getAssignee())) {
+            vo.setAssigneeName(nameMap.getOrDefault(vo.getAssignee(), vo.getAssignee()));
+        }
+        if (!CollectionUtils.isEmpty(records)) {
             for (ProcessHandleInfoVO r : records) {
                 if (StringUtils.hasText(r.getHandleUser())) {
                     r.setHandleUserName(nameMap.getOrDefault(r.getHandleUser(), r.getHandleUser()));
                 }
             }
         }
-        track.setProcessHandleInfoList(records);
-        return track;
+    }
+
+    private List<Task> loadActiveTasks(String flowableProcessInstanceId, boolean isActive) {
+        if (!isActive || !StringUtils.hasText(flowableProcessInstanceId)) {
+            return List.of();
+        }
+        TaskService taskService = taskServiceProvider.getIfAvailable();
+        if (taskService == null) {
+            return List.of();
+        }
+        List<Task> tasks = taskService.createTaskQuery()
+                .processInstanceId(flowableProcessInstanceId)
+                .list();
+        return tasks == null ? List.of() : tasks;
+    }
+
+    private Map<String, Object> loadProcessVariables(String flowableProcessInstanceId, boolean isActive) {
+        if (!isActive || !StringUtils.hasText(flowableProcessInstanceId) || runtimeServiceProvider == null) {
+            return null;
+        }
+        RuntimeService runtimeService = runtimeServiceProvider.getIfAvailable();
+        if (runtimeService == null) {
+            return null;
+        }
+        Map<String, Object> vars = runtimeService.getVariables(flowableProcessInstanceId);
+        return vars == null ? Collections.emptyMap() : vars;
+    }
+
+    private String resolveProcessKey(ProcessInstanceRow row) {
+        if (StringUtils.hasText(row.getProcessKey())) {
+            return row.getProcessKey();
+        }
+        ProcessDefinitionDO definition = processDefinitionMapper.selectById(row.getProcessDefinitionId());
+        return definition == null ? null : definition.getProcessKey();
     }
 
     private TaskService requireTaskService() {

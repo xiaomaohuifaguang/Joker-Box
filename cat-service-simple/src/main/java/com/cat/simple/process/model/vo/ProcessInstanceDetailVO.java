@@ -24,6 +24,27 @@ public class ProcessInstanceDetailVO extends ProcessInstanceVO {
     @Schema(description = "当前办理任务名称")
     private String taskName;
 
+    @Schema(description = "当前任务委派状态（PENDING-待回复 / RESOLVED-已归还）")
+    private String delegationState;
+
+    @Schema(description = "当前任务原委派人用户 ID")
+    private String owner;
+
+    @Schema(description = "当前任务原委派人昵称")
+    private String ownerName;
+
+    @Schema(description = "当前任务办理人/受托人用户 ID")
+    private String assignee;
+
+    @Schema(description = "当前任务办理人/受托人昵称")
+    private String assigneeName;
+
+    @Schema(description = "当前任务转办选人范围（all / same_org / candidate_pool / specified）")
+    private String transferScope;
+
+    @Schema(description = "当前任务委派选人范围（all / same_org / candidate_pool / specified）")
+    private String delegateScope;
+
     @Schema(description = "当前任务允许的操作按钮列表")
     private List<String> buttonActions;
 

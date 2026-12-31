@@ -14,7 +14,7 @@ import lombok.experimental.Accessors;
 @Schema(description = "审批中心任务分页查询入参")
 public class ApprovalTaskQueryDTO extends ProcessQueryBaseDTO {
 
-    @Schema(description = "任务视角：todo-待审批 / to_claim-待认领（缺省 todo）", example = "todo")
+    @Schema(description = "任务视角：todo-待审批 / to_claim-待认领 / delegated-我委派的（缺省 todo）", example = "todo")
     private String tab;
 
 }

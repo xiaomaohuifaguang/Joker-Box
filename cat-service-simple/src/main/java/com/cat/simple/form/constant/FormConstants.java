@@ -1,5 +1,9 @@
 package com.cat.simple.form.constant;
 
+import com.cat.common.cache.CacheKey;
+
+import java.time.Duration;
+
 /**
  * 动态表单域业务常量
  */
@@ -49,5 +53,8 @@ public final class FormConstants {
 
     /** 选项来源：同源接口 */
     public static final String OPTION_SOURCE_API = "API";
+
+    /** 已发布版本表单结构快照缓存（String JSON，key = form:schema:{formId}:{version}，1 小时过期） */
+    public static final CacheKey PUBLISHED_FORM_SCHEMA = CacheKey.of("form:schema", Duration.ofHours(1));
 
 }

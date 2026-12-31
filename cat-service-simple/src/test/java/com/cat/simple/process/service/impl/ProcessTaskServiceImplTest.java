@@ -4,21 +4,32 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.security.model.LoginUser;
+import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
+import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
+import com.cat.simple.process.engine.guard.ProcessGuard;
+import com.cat.simple.process.engine.guard.TaskExecutionContext;
 import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
+import com.cat.simple.process.model.dto.ProcessTaskResolveDelegateDTO;
+import com.cat.simple.process.model.dto.ProcessTaskTransferDTO;
+import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.model.entity.ProcessTaskRow;
 import com.cat.simple.process.model.vo.ApprovalTaskCountsVO;
 import com.cat.simple.process.model.vo.BackConfigVO;
 import com.cat.simple.process.model.vo.BackTargetNodeVO;
 import com.cat.simple.process.model.vo.ProcessTaskVO;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.service.PermissionService;
+import org.flowable.task.api.Task;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -43,6 +54,9 @@ import static org.mockito.Mockito.*;
 class ProcessTaskServiceImplTest {
 
     @Mock private ProcessActionDispatcher actionDispatcher;
+    @Mock private ProcessGuard guard;
+    @Mock private FlowableFacade flowableFacade;
+    @Mock private TaskAssigneeScopeResolver scopeResolver;
     @Mock private BackEngine backEngine;
     @Mock private ProcessTaskMapper processTaskMapper;
     @Mock private ProcessUserNameHelper userNameHelper;
@@ -53,7 +67,8 @@ class ProcessTaskServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new ProcessTaskServiceImpl(
-                actionDispatcher, backEngine, processTaskMapper, userNameHelper, permissionService);
+                actionDispatcher, guard, flowableFacade, scopeResolver, backEngine,
+                processTaskMapper, userNameHelper, permissionService);
         LoginUser user = new LoginUser().setUserId(10).setUsername("u10").setAdmin(false);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -75,7 +90,7 @@ class ProcessTaskServiceImplTest {
                 .setTaskCreateTime(taskTime).setInstanceId(55).setProcessCategory("default")
                 .setTitle("请假单").setCreateBy("10")));
         when(processTaskMapper.selectApplyPendingTaskPage(any(), any(), eq("10"))).thenReturn(mpPage);
-        when(userNameHelper.resolveUserNames(List.of("10"))).thenReturn(Map.of("10", "张三"));
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三"));
 
         ProcessQueryBaseDTO query = new ProcessQueryBaseDTO().setProcessCategory("default");
         PageResult<ProcessTaskVO> page = service.queryApplicationTaskPage(query);
@@ -95,13 +110,20 @@ class ProcessTaskServiceImplTest {
     }
 
     @Test
-    @DisplayName("queryApprovalTaskPage 与 getApprovalCounts：按 todo/to_claim 分发、拦截非法视角与越权分类")
+    @DisplayName("queryApprovalTaskPage 与 getApprovalCounts：按 todo/to_claim/delegated 分发、批量回填姓名并拦截越权分类")
     void queryApprovalTasksAndCounts() {
         when(permissionService.hasCode("process:approval:oa")).thenReturn(true);
         Page<ProcessTaskRow> emptyPage = new Page<>(1, 10, 0);
         emptyPage.setRecords(List.of());
         when(processTaskMapper.selectApprovalTodoTaskPage(any(), any(), eq("10"))).thenReturn(emptyPage);
         when(processTaskMapper.selectApprovalToClaimTaskPage(any(), any(), eq("10"))).thenReturn(emptyPage);
+
+        Page<ProcessTaskRow> delegatedPage = new Page<>(1, 10, 1);
+        delegatedPage.setRecords(List.of(new ProcessTaskRow()
+                .setTaskId("t-del").setInstanceId(66).setProcessCategory("oa")
+                .setCreateBy("8").setOwner("10").setAssignee("15").setDelegationState("PENDING")));
+        when(processTaskMapper.selectApprovalDelegatedTaskPage(any(), any(), eq("10"))).thenReturn(delegatedPage);
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("8", "发起人", "10", "张三", "15", "王五"));
 
         // 缺省 tab 默认 todo
         ApprovalTaskQueryDTO todoQuery = new ApprovalTaskQueryDTO();
@@ -114,15 +136,27 @@ class ProcessTaskServiceImplTest {
         service.queryApprovalTaskPage(claimQuery);
         verify(processTaskMapper).selectApprovalToClaimTaskPage(any(), any(), eq("10"));
 
+        ApprovalTaskQueryDTO delegatedQuery = new ApprovalTaskQueryDTO().setTab("delegated");
+        delegatedQuery.setProcessCategory("oa");
+        PageResult<ProcessTaskVO> delResult = service.queryApprovalTaskPage(delegatedQuery);
+        assertEquals(1, delResult.getRecords().size());
+        ProcessTaskVO delVo = delResult.getRecords().get(0);
+        assertEquals("PENDING", delVo.getDelegationState());
+        assertEquals("张三", delVo.getOwnerName());
+        assertEquals("王五", delVo.getAssigneeName());
+        assertEquals("发起人", delVo.getCreateByName());
+
         ApprovalTaskQueryDTO badTab = new ApprovalTaskQueryDTO().setTab("invalid");
         badTab.setProcessCategory("oa");
         assertThrows(BaseBusinessException.class, () -> service.queryApprovalTaskPage(badTab));
 
         when(processTaskMapper.countApprovalTodoTasks("oa", "10")).thenReturn(3L);
         when(processTaskMapper.countApprovalToClaimTasks("oa", "10")).thenReturn(4L);
+        when(processTaskMapper.countApprovalDelegatedTasks("oa", "10")).thenReturn(2L);
         ApprovalTaskCountsVO counts = service.getApprovalCounts("oa");
         assertEquals(3L, counts.getTodo());
         assertEquals(4L, counts.getToClaim());
+        assertEquals(2L, counts.getDelegated());
 
         when(permissionService.hasCode("process:approval:default")).thenReturn(false);
         BaseBusinessException ex = assertThrows(BaseBusinessException.class,
@@ -131,22 +165,40 @@ class ProcessTaskServiceImplTest {
     }
 
     @Test
-    @DisplayName("任务动作与驳回配置查询正确委派给 ProcessActionDispatcher 与 BackEngine")
+    @DisplayName("任务动作、候选人查询与驳回配置查询正确委派给核心组件")
     void taskActionsAndBackQueriesDelegateCleanly() {
         ProcessTaskClaimDTO claim = new ProcessTaskClaimDTO();
         ProcessTaskPassDTO pass = new ProcessTaskPassDTO();
         ProcessTaskRejectDTO reject = new ProcessTaskRejectDTO();
         ProcessTaskBackDTO back = new ProcessTaskBackDTO();
+        ProcessTaskTransferDTO transfer = new ProcessTaskTransferDTO();
+        ProcessTaskDelegateDTO delegate = new ProcessTaskDelegateDTO();
+        ProcessTaskResolveDelegateDTO resolveDelegate = new ProcessTaskResolveDelegateDTO();
 
         service.claim(claim);
         service.pass(pass);
         service.reject(reject);
         service.back(back);
+        service.transfer(transfer);
+        service.delegate(delegate);
+        service.resolveDelegate(resolveDelegate);
 
         verify(actionDispatcher).dispatch(claim, "10");
         verify(actionDispatcher).dispatch(pass, "10");
         verify(actionDispatcher).dispatch(reject, "10");
         verify(actionDispatcher).dispatch(back, "10");
+        verify(actionDispatcher).dispatch(transfer, "10");
+        verify(actionDispatcher).dispatch(delegate, "10");
+        verify(actionDispatcher).dispatch(resolveDelegate, "10");
+
+        Task task = mock(Task.class);
+        ApprovalContext approvalCtx = mock(ApprovalContext.class);
+        when(guard.resolveAssigneeTaskContext("t-1", "10"))
+                .thenReturn(new TaskExecutionContext(new ProcessInstanceDO().setId(1), task, 1));
+        when(flowableFacade.getApprovalContext(task)).thenReturn(approvalCtx);
+        when(scopeResolver.listActionCandidates(task, approvalCtx, "transfer", "10"))
+                .thenReturn(List.of(new UserSelectorVO().setId(15).setNickname("王五")));
+        assertEquals(1, service.getActionCandidates("t-1", "transfer").size());
 
         when(backEngine.buildBackConfig("t-1")).thenReturn(new BackConfigVO().setAllowBack(true));
         when(backEngine.getAvailableBackTargets("t-1")).thenReturn(List.of(new BackTargetNodeVO("u1", "初审")));

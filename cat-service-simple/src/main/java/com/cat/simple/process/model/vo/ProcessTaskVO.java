@@ -28,6 +28,21 @@ public class ProcessTaskVO {
     @Schema(description = "任务到达时间")
     private LocalDateTime taskCreateTime;
 
+    @Schema(description = "委派状态（PENDING-待受托人回复 / RESOLVED-已回复归还）")
+    private String delegationState;
+
+    @Schema(description = "原委派人用户 ID")
+    private String owner;
+
+    @Schema(description = "原委派人昵称")
+    private String ownerName;
+
+    @Schema(description = "当前办理人/受托人用户 ID")
+    private String assignee;
+
+    @Schema(description = "当前办理人/受托人昵称")
+    private String assigneeName;
+
     @Schema(description = "所属流程实例业务 ID")
     private Integer instanceId;
 

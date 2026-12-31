@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -195,7 +196,8 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
         int total = CandidateResolver.toInt(runtimeService.getVariable(task.getExecutionId(), "nrOfInstances"));
         int preApproved = CandidateResolver.toInt(runtimeService.getVariable(
                 task.getProcessInstanceId(), ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + task.getTaskDefinitionKey()));
-        return CandidateResolver.isPassRateMet(completed + 1, total, preApproved, ctx.passRate());
+        BigDecimal effectiveRate = ctx.supportsPassRate() ? ctx.passRate() : BigDecimal.ONE;
+        return CandidateResolver.isPassRateMet(completed + 1, total, preApproved, effectiveRate);
     }
 
 }

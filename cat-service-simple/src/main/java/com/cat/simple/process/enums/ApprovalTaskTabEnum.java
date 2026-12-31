@@ -14,7 +14,8 @@ import java.util.Arrays;
 public enum ApprovalTaskTabEnum {
 
     TODO("todo", "待审批"),
-    TO_CLAIM("to_claim", "待认领");
+    TO_CLAIM("to_claim", "待认领"),
+    DELEGATED("delegated", "我委派的");
 
     private final String code;
     private final String description;

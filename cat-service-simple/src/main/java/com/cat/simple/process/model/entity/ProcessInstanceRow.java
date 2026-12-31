@@ -18,6 +18,8 @@ public class ProcessInstanceRow {
 
     private String processDefinitionVersion;
 
+    private String processKey;
+
     private String processDefinitionName;
 
     private String processCategory;

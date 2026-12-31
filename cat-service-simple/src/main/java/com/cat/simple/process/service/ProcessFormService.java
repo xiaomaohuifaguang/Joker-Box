@@ -54,6 +54,14 @@ public interface ProcessFormService {
     TaskFormVO renderTaskForm(Integer processInstanceId, String nodeId);
 
     /**
+     * 渲染指定流程实例在指定节点（或只读全览态）的表单结构（复用已知定义 ID 与版本，避免重查流程实例表）
+     */
+    TaskFormVO renderTaskForm(Integer processInstanceId,
+                              Integer processDefinitionId,
+                              String processVersion,
+                              String nodeId);
+
+    /**
      * 写入或局部更新流程实例主表单数据（支持草稿暂存与审批节点提交）
      */
     void saveGlobalFormData(Integer processInstanceId,
