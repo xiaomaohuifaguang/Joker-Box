@@ -1,22 +1,16 @@
 package com.cat.simple.process.service;
 
 import com.cat.common.model.page.PageResult;
+import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
-import com.cat.simple.process.model.dto.ProcessInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
-import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
-import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
-import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
-import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
-import com.cat.simple.process.model.vo.BackConfigVO;
-import com.cat.simple.process.model.vo.BackTargetNodeVO;
+import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 
-import java.util.List;
-
 /**
- * 流程实例与任务办理服务接口
+ * 流程实例生命周期与实例级查询服务接口
  */
 public interface ProcessInstanceService {
 
@@ -31,43 +25,23 @@ public interface ProcessInstanceService {
     ProcessInstanceVO start(ProcessStartDTO dto);
 
     /**
-     * 认领待认领任务
+     * 申请中心·我的申请流程分页（draft / running / all）
      */
-    void claim(ProcessTaskClaimDTO dto);
+    PageResult<ProcessInstanceVO> queryApplicationPage(ApplicationInstanceQueryDTO query);
 
     /**
-     * 审批通过当前任务
+     * 申请中心·Tab 角标计数（待重提 / 草稿 / 审批中）
      */
-    void pass(ProcessTaskPassDTO dto);
+    ApplicationCountsVO getApplicationCounts(String processCategory);
 
     /**
-     * 拒绝当前任务并终止流程实例
+     * 审批中心·我已办流程分页（按当前用户最后一次办结时间倒序）
      */
-    void reject(ProcessTaskRejectDTO dto);
-
-    /**
-     * 驳回/退回当前任务到目标节点
-     */
-    void back(ProcessTaskBackDTO dto);
-
-    /**
-     * 按视角分页查询流程实例（草稿 / 我发起 / 待办 / 待认领 / 我已办 / 申请中心待办）
-     */
-    PageResult<ProcessInstanceVO> queryPage(ProcessInstanceQueryDTO query);
+    PageResult<ProcessInstanceVO> queryApprovalDonePage(ProcessQueryBaseDTO query);
 
     /**
      * 查询流程实例或待办任务详情（仅发起人 / 当前待办或候选人 / 历史参与人 / 管理员可查看）
      */
     ProcessInstanceDetailVO info(Integer id, String taskId);
-
-    /**
-     * 查询当前任务可驳回的历史目标节点列表
-     */
-    List<BackTargetNodeVO> getAvailableBackTargets(String taskId);
-
-    /**
-     * 查询当前任务的驳回配置
-     */
-    BackConfigVO getBackConfig(String taskId);
 
 }

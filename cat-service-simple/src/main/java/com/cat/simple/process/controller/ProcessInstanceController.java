@@ -2,15 +2,11 @@ package com.cat.simple.process.controller;
 
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
+import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
-import com.cat.simple.process.model.dto.ProcessInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
-import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
-import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
-import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
-import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
-import com.cat.simple.process.model.vo.BackConfigVO;
-import com.cat.simple.process.model.vo.BackTargetNodeVO;
+import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.service.ProcessInstanceService;
@@ -26,15 +22,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-
 /**
- * 流程实例与任务办理控制器
+ * 流程实例控制器（草稿暂存、发起、实例详情及流程实例级分页与统计）
  */
 @RestController
 @RequestMapping("/processInstance")
 @RequiredArgsConstructor
-@Tag(name = "流程实例管理", description = "草稿暂存、流程发起、认领/通过/拒绝/驳回及待办轨迹查询接口")
+@Tag(name = "流程实例管理", description = "草稿暂存、流程发起、详情轨迹及流程实例级分页查询接口")
 public class ProcessInstanceController {
 
     private final ProcessInstanceService processInstanceService;
@@ -51,39 +45,26 @@ public class ProcessInstanceController {
         return HttpResult.back(processInstanceService.start(dto));
     }
 
-    @PostMapping("/claim")
-    @Operation(summary = "认领待办任务")
-    public HttpResult<Void> claim(@Valid @RequestBody ProcessTaskClaimDTO dto) {
-        processInstanceService.claim(dto);
-        return HttpResult.back();
+    @PostMapping("/application/page")
+    @Operation(summary = "申请中心·我的申请流程分页（draft / running / all）")
+    public HttpResult<PageResult<ProcessInstanceVO>> applicationPage(
+            @Valid @RequestBody ApplicationInstanceQueryDTO query) {
+        return HttpResult.back(processInstanceService.queryApplicationPage(query));
     }
 
-    @PostMapping("/pass")
-    @Operation(summary = "审批通过任务")
-    public HttpResult<Void> pass(@Valid @RequestBody ProcessTaskPassDTO dto) {
-        processInstanceService.pass(dto);
-        return HttpResult.back();
+    @GetMapping("/application/counts")
+    @Operation(summary = "申请中心·Tab 角标计数（待重提 / 草稿 / 审批中）")
+    public HttpResult<ApplicationCountsVO> applicationCounts(
+            @Parameter(description = "流程分类编码（default / oa，必填）", required = true)
+            @RequestParam String processCategory) {
+        return HttpResult.back(processInstanceService.getApplicationCounts(processCategory));
     }
 
-    @PostMapping("/reject")
-    @Operation(summary = "拒绝任务并终止流程")
-    public HttpResult<Void> reject(@Valid @RequestBody ProcessTaskRejectDTO dto) {
-        processInstanceService.reject(dto);
-        return HttpResult.back();
-    }
-
-    @PostMapping("/back")
-    @Operation(summary = "驳回/退回任务")
-    public HttpResult<Void> back(@Valid @RequestBody ProcessTaskBackDTO dto) {
-        processInstanceService.back(dto);
-        return HttpResult.back();
-    }
-
-    @PostMapping("/queryPage")
-    @Operation(summary = "多视角分页查询流程实例")
-    public HttpResult<PageResult<ProcessInstanceVO>> queryPage(
-            @RequestBody(required = false) ProcessInstanceQueryDTO query) {
-        return HttpResult.back(processInstanceService.queryPage(query));
+    @PostMapping("/approval/donePage")
+    @Operation(summary = "审批中心·我已办流程分页")
+    public HttpResult<PageResult<ProcessInstanceVO>> approvalDonePage(
+            @Valid @RequestBody ProcessQueryBaseDTO query) {
+        return HttpResult.back(processInstanceService.queryApprovalDonePage(query));
     }
 
     @GetMapping("/info")
@@ -92,20 +73,6 @@ public class ProcessInstanceController {
             @Parameter(description = "流程实例业务 ID", required = true) @RequestParam Integer id,
             @Parameter(description = "当前办理任务 ID（可选）") @RequestParam(required = false) String taskId) {
         return HttpResult.back(processInstanceService.info(id, taskId));
-    }
-
-    @GetMapping("/availableBackTargets")
-    @Operation(summary = "查询任务可驳回的历史目标节点列表")
-    public HttpResult<List<BackTargetNodeVO>> availableBackTargets(
-            @Parameter(description = "Flowable 任务 ID", required = true) @RequestParam String taskId) {
-        return HttpResult.back(processInstanceService.getAvailableBackTargets(taskId));
-    }
-
-    @GetMapping("/backConfig")
-    @Operation(summary = "查询任务驳回配置")
-    public HttpResult<BackConfigVO> backConfig(
-            @Parameter(description = "Flowable 任务 ID", required = true) @RequestParam String taskId) {
-        return HttpResult.back(processInstanceService.getBackConfig(taskId));
     }
 
 }

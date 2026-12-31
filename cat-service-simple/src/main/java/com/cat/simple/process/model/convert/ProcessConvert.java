@@ -8,6 +8,7 @@ import com.cat.simple.process.model.entity.ProcessHandleInfoDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.model.entity.ProcessInstanceRow;
 import com.cat.simple.process.model.entity.ProcessNodeFieldPermissionDO;
+import com.cat.simple.process.model.entity.ProcessTaskRow;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionFormVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
@@ -18,6 +19,7 @@ import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessNodeFieldPermissionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
+import com.cat.simple.process.model.vo.ProcessTaskVO;
 import org.mapstruct.Mapper;
 import org.mapstruct.ReportingPolicy;
 import org.mapstruct.factory.Mappers;
@@ -61,6 +63,10 @@ public interface ProcessConvert {
     ProcessInstanceDetailVO toInstanceDetailVO(ProcessInstanceRow row);
 
     List<ProcessInstanceVO> toInstanceVOList(List<ProcessInstanceRow> rows);
+
+    ProcessTaskVO toTaskVO(ProcessTaskRow row);
+
+    List<ProcessTaskVO> toTaskVOList(List<ProcessTaskRow> rows);
 
     ProcessHandleInfoVO toHandleInfoVO(ProcessHandleInfoDO entity);
 

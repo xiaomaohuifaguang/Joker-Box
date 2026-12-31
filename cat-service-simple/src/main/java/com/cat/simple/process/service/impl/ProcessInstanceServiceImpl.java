@@ -12,25 +12,25 @@ import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
+import com.cat.simple.process.enums.ApplicationInstanceTabEnum;
 import com.cat.simple.process.enums.HandleTypeEnum;
+import com.cat.simple.process.enums.ProcessCategoryEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
+import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.convert.ProcessConvert;
+import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
-import com.cat.simple.process.model.dto.ProcessInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
-import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
-import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
-import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
-import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessHandleInfoDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.model.entity.ProcessInstanceRow;
-import com.cat.simple.process.model.vo.BackConfigVO;
-import com.cat.simple.process.model.vo.BackTargetNodeVO;
+import com.cat.simple.process.model.entity.ProcessStatusCountRow;
+import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.PendingDirectReturnVO;
 import com.cat.simple.process.model.vo.ProcessHandleInfoVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
@@ -38,6 +38,7 @@ import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessTrackVO;
 import com.cat.simple.process.service.ProcessFormService;
 import com.cat.simple.process.service.ProcessInstanceService;
+import com.cat.simple.system.service.PermissionService;
 import lombok.RequiredArgsConstructor;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.engine.TaskService;
@@ -56,7 +57,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 流程实例与任务办理服务实现
+ * 流程实例生命周期与实例级查询服务实现
  */
 @Service
 @RequiredArgsConstructor
@@ -65,12 +66,14 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     private final ProcessActionDispatcher actionDispatcher;
     private final ProcessGuard guard;
     private final ProcessInstanceMapper processInstanceMapper;
+    private final ProcessTaskMapper processTaskMapper;
     private final ProcessDefinitionMapper processDefinitionMapper;
     private final ProcessHandleInfoMapper processHandleInfoMapper;
     private final FlowableFacade flowableFacade;
     private final BackEngine backEngine;
     private final ProcessFormService processFormService;
     private final ProcessUserNameHelper userNameHelper;
+    private final PermissionService permissionService;
     private final ObjectProvider<TaskService> taskServiceProvider;
 
     @Override
@@ -81,6 +84,12 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
 
         if (dto.getId() != null) {
             ProcessInstanceDO existing = guard.assertOwnedDraft(dto.getId(), currentUserId);
+            ProcessDefinitionDO definition = processDefinitionMapper.selectById(existing.getProcessDefinitionId());
+            if (definition == null) {
+                throw new BaseBusinessException("流程定义不存在: " + existing.getProcessDefinitionId());
+            }
+            requireCategoryAccess(definition.getProcessCategory(), false);
+
             processInstanceMapper.update(Wrappers.<ProcessInstanceDO>lambdaUpdate()
                     .eq(ProcessInstanceDO::getId, existing.getId())
                     .set(ProcessInstanceDO::getTitle, dto.getTitle())
@@ -93,10 +102,14 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
                     null,
                     dto.getGlobalFormData(),
                     currentUserId);
-            return ProcessConvert.INSTANCE.toInstanceVO(existing);
+            return ProcessConvert.INSTANCE.toInstanceVO(existing)
+                    .setProcessDefinitionName(definition.getProcessName())
+                    .setProcessCategory(definition.getProcessCategory())
+                    .setProcessCategoryName(ProcessCategoryEnum.nameOf(definition.getProcessCategory()));
         }
 
         ProcessDefinitionDO definition = guard.assertDefinitionPublished(dto.getProcessDefinitionId(), null);
+        requireCategoryAccess(definition.getProcessCategory(), false);
         ProcessInstanceDO instance = new ProcessInstanceDO()
                 .setProcessDefinitionId(definition.getId())
                 .setProcessDefinitionVersion(definition.getVersion())
@@ -115,54 +128,88 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
                 dto.getGlobalFormData(),
                 currentUserId);
         return ProcessConvert.INSTANCE.toInstanceVO(instance)
-                .setProcessDefinitionName(definition.getProcessName());
+                .setProcessDefinitionName(definition.getProcessName())
+                .setProcessCategory(definition.getProcessCategory())
+                .setProcessCategoryName(ProcessCategoryEnum.nameOf(definition.getProcessCategory()));
     }
 
     @Override
     public ProcessInstanceVO start(ProcessStartDTO dto) {
         String currentUserId = String.valueOf(SecurityUtils.getUserId());
+        ProcessDefinitionDO definition;
+        if (dto.getId() != null) {
+            ProcessInstanceDO draft = guard.assertOwnedDraft(dto.getId(), currentUserId);
+            definition = guard.assertDefinitionPublished(
+                    draft.getProcessDefinitionId(), draft.getProcessDefinitionVersion());
+        } else {
+            definition = guard.assertDefinitionPublished(dto.getProcessDefinitionId(), null);
+        }
+        requireCategoryAccess(definition.getProcessCategory(), false);
+
         ProcessInstanceDO started = actionDispatcher.dispatch(dto, currentUserId);
-        ProcessInstanceVO vo = ProcessConvert.INSTANCE.toInstanceVO(started);
+        ProcessInstanceVO vo = ProcessConvert.INSTANCE.toInstanceVO(started)
+                .setProcessDefinitionName(definition.getProcessName())
+                .setProcessCategory(definition.getProcessCategory())
+                .setProcessCategoryName(ProcessCategoryEnum.nameOf(definition.getProcessCategory()));
         Map<String, String> nameMap = userNameHelper.resolveUserNames(List.of(currentUserId));
         vo.setCreateByName(nameMap.getOrDefault(currentUserId, currentUserId));
         return vo;
     }
 
     @Override
-    public void claim(ProcessTaskClaimDTO dto) {
-        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
-    }
-
-    @Override
-    public void pass(ProcessTaskPassDTO dto) {
-        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
-    }
-
-    @Override
-    public void reject(ProcessTaskRejectDTO dto) {
-        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
-    }
-
-    @Override
-    public void back(ProcessTaskBackDTO dto) {
-        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
-    }
-
-    @Override
-    public PageResult<ProcessInstanceVO> queryPage(ProcessInstanceQueryDTO query) {
-        ProcessInstanceQueryDTO param = query == null ? new ProcessInstanceQueryDTO() : query;
+    public PageResult<ProcessInstanceVO> queryApplicationPage(ApplicationInstanceQueryDTO query) {
+        if (query == null) {
+            throw new BaseBusinessException("流程分类不能为空");
+        }
+        ProcessCategoryEnum category = requireCategoryAccess(query.getProcessCategory(), false);
+        query.setProcessCategory(category.getCode());
+        ApplicationInstanceTabEnum tab = ApplicationInstanceTabEnum.requireOrDefault(
+                query.getTab(), ApplicationInstanceTabEnum.ALL);
+        String lockedStatus = switch (tab) {
+            case DRAFT -> ProcessStatusEnum.DRAFT.getStatus();
+            case RUNNING -> ProcessStatusEnum.ACTIVE.getStatus();
+            case ALL -> null;
+        };
         String currentUserId = String.valueOf(SecurityUtils.getUserId());
-        IPage<ProcessInstanceRow> mpPage = processInstanceMapper.selectInstancePage(
-                PageUtils.toPage(param), param, param.normalizedType(), currentUserId);
-        List<ProcessInstanceVO> records = ProcessConvert.INSTANCE.toInstanceVOList(mpPage.getRecords());
-        if (!records.isEmpty()) {
-            List<String> creatorIds = records.stream().map(ProcessInstanceVO::getCreateBy).toList();
-            Map<String, String> nameMap = userNameHelper.resolveUserNames(creatorIds);
-            for (ProcessInstanceVO vo : records) {
-                vo.setCreateByName(nameMap.getOrDefault(vo.getCreateBy(), vo.getCreateBy()));
+        IPage<ProcessInstanceRow> mpPage = processInstanceMapper.selectMyStartedPage(
+                PageUtils.toPage(query), query, lockedStatus, currentUserId);
+        return toInstancePageResult(mpPage);
+    }
+
+    @Override
+    public ApplicationCountsVO getApplicationCounts(String processCategory) {
+        ProcessCategoryEnum category = requireCategoryAccess(processCategory, false);
+        String currentUserId = String.valueOf(SecurityUtils.getUserId());
+        long draft = 0L;
+        long running = 0L;
+        List<ProcessStatusCountRow> rows = processInstanceMapper.countMyStartedByStatus(category.getCode(), currentUserId);
+        if (!CollectionUtils.isEmpty(rows)) {
+            for (ProcessStatusCountRow row : rows) {
+                if (row == null) {
+                    continue;
+                }
+                if (ProcessStatusEnum.DRAFT.getStatus().equals(row.getProcessStatus())) {
+                    draft = row.getCount();
+                } else if (ProcessStatusEnum.ACTIVE.getStatus().equals(row.getProcessStatus())) {
+                    running = row.getCount();
+                }
             }
         }
-        return PageResult.of(records, mpPage.getTotal(), mpPage.getCurrent(), mpPage.getSize());
+        long pendingResubmit = processTaskMapper.countApplyPendingTasks(category.getCode(), currentUserId);
+        return new ApplicationCountsVO(pendingResubmit, draft, running);
+    }
+
+    @Override
+    public PageResult<ProcessInstanceVO> queryApprovalDonePage(ProcessQueryBaseDTO query) {
+        if (query == null) {
+            throw new BaseBusinessException("流程分类不能为空");
+        }
+        ProcessCategoryEnum category = requireCategoryAccess(query.getProcessCategory(), true);
+        query.setProcessCategory(category.getCode());
+        String currentUserId = String.valueOf(SecurityUtils.getUserId());
+        IPage<ProcessInstanceRow> mpPage = processInstanceMapper.selectApprovalDonePage(
+                PageUtils.toPage(query), query, currentUserId);
+        return toInstancePageResult(mpPage);
     }
 
     @Override
@@ -175,6 +222,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
         assertCanViewInstance(row, currentUserId);
 
         ProcessInstanceDetailVO vo = ProcessConvert.INSTANCE.toInstanceDetailVO(row);
+        vo.setProcessCategoryName(ProcessCategoryEnum.nameOf(row.getProcessCategory()));
         Map<String, String> creatorNameMap = userNameHelper.resolveUserNames(
                 row.getCreateBy() == null ? List.of() : List.of(row.getCreateBy()));
         vo.setCreateByName(creatorNameMap.getOrDefault(row.getCreateBy(), row.getCreateBy()));
@@ -196,17 +244,29 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
         return vo;
     }
 
-    @Override
-    public List<BackTargetNodeVO> getAvailableBackTargets(String taskId) {
-        return backEngine.getAvailableBackTargets(taskId);
-    }
-
-    @Override
-    public BackConfigVO getBackConfig(String taskId) {
-        return backEngine.buildBackConfig(taskId);
-    }
-
     /* ========== 私有辅助方法 ========== */
+
+    private ProcessCategoryEnum requireCategoryAccess(String rawCategory, boolean approvalCenter) {
+        ProcessCategoryEnum category = ProcessCategoryEnum.require(rawCategory);
+        String code = approvalCenter ? category.approvalPermissionCode() : category.applicationPermissionCode();
+        if (!permissionService.hasCode(code)) {
+            throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "无权访问该流程分类: " + category.getName());
+        }
+        return category;
+    }
+
+    private PageResult<ProcessInstanceVO> toInstancePageResult(IPage<ProcessInstanceRow> mpPage) {
+        List<ProcessInstanceVO> records = ProcessConvert.INSTANCE.toInstanceVOList(mpPage.getRecords());
+        if (!records.isEmpty()) {
+            List<String> creatorIds = records.stream().map(ProcessInstanceVO::getCreateBy).toList();
+            Map<String, String> nameMap = userNameHelper.resolveUserNames(creatorIds);
+            for (ProcessInstanceVO vo : records) {
+                vo.setCreateByName(nameMap.getOrDefault(vo.getCreateBy(), vo.getCreateBy()));
+                vo.setProcessCategoryName(ProcessCategoryEnum.nameOf(vo.getProcessCategory()));
+            }
+        }
+        return PageResult.of(records, mpPage.getTotal(), mpPage.getCurrent(), mpPage.getSize());
+    }
 
     /**
      * 校验实例查看权限：仅发起人 / 当前待办或候选人 / 历史参与人 / 管理员可查看

@@ -4,10 +4,10 @@
 
 ## 职责与架构分层
 
-- **路由前缀**：`/processDefinition`（13 个接口，定义设计/松规则保存/画布预校验/强校验发布/停用/回滚/历史版本/发起配置）、`/processInstance`（10 个接口，草稿/同步发起/认领/通过/拒绝/驳回/多视角分页/轨迹详情）；OpenAPI 分组 **`12-流程管理`**。
+- **路由前缀**：`/processDefinition`（13 个接口，定义设计/松规则保存/画布预校验/强校验发布/停用/回滚/历史版本/发起配置）、`/processInstance`（6 个接口，草稿/同步发起/实例详情轨迹/申请中心流程分页与角标/审批中心已办分页）、`/processTask`（9 个接口，申请中心待重提任务分页/审批中心待办待认领任务分页与角标/认领/通过/拒绝/驳回/驳回配置与可选目标）；OpenAPI 分组 **`12-流程管理`**。
 - **核心包结构**：
   - `config/`：`FlowableEngineConfigurer`（仅 `flowable.process.enabled=true` 时生效，注册 Pre-parse 处理器与合并事件监听器）
-  - `controller/`：`ProcessDefinitionController`、`ProcessInstanceController`、`ProcessExceptionHandler`（将 `ProcessValidationException` 转为 HTTP `400` + 结构化 `data.errors`/`data.warnings`）
+  - `controller/`：`ProcessDefinitionController`、`ProcessInstanceController`、`ProcessTaskController`、`ProcessExceptionHandler`（将 `ProcessValidationException` 转为 HTTP `400` + 结构化 `data.errors`/`data.warnings`）
   - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`，仅对出线 `>= 2` 的分叉排他/包容网关生成条件）、`BpmnValidator`（全量收集拓扑/双向 BFS 连通性与 Flowable 原生 `ProcessValidator` 校验）、`ProcessDefinitionValidator`（`POST /processDefinition/validate` 与 `deploy` 同源全量强校验，覆盖拓扑、UserTask、ServiceTask、表单与字段权限、网关条件）、`BpmnModelGetter`
   - `engine/approval/`：`ApprovalContext`（`AssigneeStrategyEnum` × `ApprovalModeEnum` 双正交维度）、`ApprovalUserTaskParseHandler`（按办理模式 4 分支转译）、`CandidateResolver`（按用户/角色/机构展开候选人并严格按 `candidateUsers` 配置顺序保序去重，预留 `candidateGroups` 用户组扩展口）
   - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 支持 `fieldId` 与复合字段子维度 `fieldId.subKey` 取值 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`；绑定全局表单时对 `FORM_FIELD` 节点经由 `DynamicFormService` 委托字段处理器执行校验与比较，支持 `UNDER_ORG` / `NOT_UNDER_ORG` / `CONTAINS_ALL`）
@@ -51,5 +51,6 @@
    - 运行态任务操作抽象基类 `ProcessTaskActionDTO(taskId, remark)`，所有动作各自定义独立具名子类（`ProcessTaskClaimDTO` / `ProcessTaskRejectDTO` / `ProcessTaskPassDTO` / `ProcessTaskBackDTO`），Controller 严禁裸用基类；
    - 任务操作不再接收冗余的 `processInstanceId`，统一由服务端凭 `taskId` 校验权限并反查绑定所属实例。
 3. **鉴权红线**：
-   - `GET /processInstance/info` 仅允许发起人、当前待办/候选人、历史参与人或管理员访问，其余一律返回 403；
-   - 多视角分页 `type="4"`（我已办的）严格按当前用户 `handle_user` 过滤并按最后办结时间倒序。
+   - 前台列表、角标与可发起定义列表（`/processInstance/application/*`、`/processInstance/approval/donePage`、`/processTask/application/page`、`/processTask/approval/*`、`/processDefinition/deployList`）强制必传 `processCategory`，经 `ProcessCategoryEnum.require` 校验合法后通过 `PermissionService.hasCode("process:application:" + code)` / `hasCode("process:approval:" + code)`（零 SQL 缓存）做分类权限隔离；`startInfo` / `saveDraft` / `start` 按目标流程定义分类校验申请权，无权一律返回 `403`；
+   - `GET /processInstance/info` 仅允许发起人、当前待办/候选人、历史参与人或管理员访问，其余一律返回 `403`；
+   - `POST /processInstance/approval/donePage`（我已办）严格按当前用户 `handle_user` 过滤并按最后办结时间倒序，返回 `lastHandleTime`；`to_claim` 通过 `ACT_RU_IDENTITYLINK` semi-join 命中用户索引并防多候选重复。

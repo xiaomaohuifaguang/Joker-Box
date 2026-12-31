@@ -106,8 +106,8 @@ public class ProcessDefinitionController {
     @GetMapping("/deployList")
     @Operation(summary = "查询已发布可发起的流程定义列表")
     public HttpResult<List<ProcessDefinitionVO>> deployList(
-            @Parameter(description = "流程分类编码（可选）")
-            @RequestParam(required = false) String processCategory) {
+            @Parameter(description = "流程分类编码（default / oa，必填）", required = true)
+            @RequestParam String processCategory) {
         return HttpResult.back(processDefinitionService.deployList(processCategory));
     }
 

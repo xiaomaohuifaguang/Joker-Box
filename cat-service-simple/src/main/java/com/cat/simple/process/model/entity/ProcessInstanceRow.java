@@ -6,7 +6,7 @@ import lombok.experimental.Accessors;
 import java.time.LocalDateTime;
 
 /**
- * 流程实例只读查询投影（关联流程定义名称及可选运行时任务字段，非数据库表实体）
+ * 流程实例只读查询投影（关联流程定义名称、分类及可选最近办理时间，非数据库表实体）
  */
 @Data
 @Accessors(chain = true)
@@ -19,6 +19,8 @@ public class ProcessInstanceRow {
     private String processDefinitionVersion;
 
     private String processDefinitionName;
+
+    private String processCategory;
 
     private String title;
 
@@ -34,8 +36,6 @@ public class ProcessInstanceRow {
 
     private LocalDateTime updateTime;
 
-    private String taskId;
-
-    private String taskName;
+    private LocalDateTime lastHandleTime;
 
 }

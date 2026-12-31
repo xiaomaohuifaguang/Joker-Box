@@ -28,6 +28,12 @@ public class ProcessInstanceVO {
     @Schema(description = "流程定义名称")
     private String processDefinitionName;
 
+    @Schema(description = "流程分类编码")
+    private String processCategory;
+
+    @Schema(description = "流程分类名称")
+    private String processCategoryName;
+
     @Schema(description = "流程标题")
     private String title;
 
@@ -52,10 +58,7 @@ public class ProcessInstanceVO {
     @Schema(description = "更新时间")
     private LocalDateTime updateTime;
 
-    @Schema(description = "当前待办/待认领任务 ID")
-    private String taskId;
-
-    @Schema(description = "当前待办/待认领任务名称")
-    private String taskName;
+    @Schema(description = "当前用户最后一次办理时间（仅审批中心我已办列表有值）")
+    private LocalDateTime lastHandleTime;
 
 }

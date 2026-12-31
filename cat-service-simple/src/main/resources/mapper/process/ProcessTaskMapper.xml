@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.process.mapper.ProcessTaskMapper">
+
+    <sql id="baseTaskColumns">
+        task.ID_ AS task_id,
+        task.NAME_ AS task_name,
+        task.TASK_DEF_KEY_ AS task_definition_key,
+        task.CREATE_TIME_ AS task_create_time,
+        cpi.id AS instance_id,
+        cpi.process_instance_id,
+        cpi.process_definition_id,
+        cpi.process_definition_version,
+        cpd.process_name AS process_definition_name,
+        cpd.process_category,
+        cpi.title,
+        cpi.code,
+        cpi.process_status,
+        cpi.create_by,
+        cpi.create_time,
+        cpi.update_time
+    </sql>
+
+    <sql id="commonTaskFilters">
+        AND cpd.process_category = #{param.processCategory}
+        <if test="param.search != null and param.search != ''">
+            AND (
+                cpi.title LIKE CONCAT('%', #{param.search}, '%')
+                OR cpi.code LIKE CONCAT('%', #{param.search}, '%')
+            )
+        </if>
+        <if test="param.processDefinitionId != null">
+            AND cpi.process_definition_id = #{param.processDefinitionId}
+        </if>
+        <if test="param.processStatus != null and param.processStatus != ''">
+            AND cpi.process_status = #{param.processStatus}
+        </if>
+        <if test="param.startTime != null and param.startTime != ''">
+            AND cpi.create_time &gt;= #{param.startTime}
+        </if>
+        <if test="param.endTime != null and param.endTime != ''">
+            AND cpi.create_time &lt;= #{param.endTime}
+        </if>
+    </sql>
+
+    <!-- 申请中心·驳回至 applyNode 的待重提任务分页 -->
+    <select id="selectApplyPendingTaskPage" resultType="com.cat.simple.process.model.entity.ProcessTaskRow">
+        SELECT <include refid="baseTaskColumns"/>
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.ASSIGNEE_ = #{userId}
+          AND task.TASK_DEF_KEY_ = 'applyNode'
+        <include refid="commonTaskFilters"/>
+        ORDER BY task.CREATE_TIME_ DESC
+    </select>
+
+    <!-- 审批中心·待审批任务分页（排除 applyNode） -->
+    <select id="selectApprovalTodoTaskPage" resultType="com.cat.simple.process.model.entity.ProcessTaskRow">
+        SELECT <include refid="baseTaskColumns"/>
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.ASSIGNEE_ = #{userId}
+          AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+        <include refid="commonTaskFilters"/>
+        ORDER BY task.CREATE_TIME_ DESC
+    </select>
+
+    <!-- 审批中心·待认领任务分页（由 ACT_RU_IDENTITYLINK semi-join 驱动，命中用户索引并防多候选重复） -->
+    <select id="selectApprovalToClaimTaskPage" resultType="com.cat.simple.process.model.entity.ProcessTaskRow">
+        SELECT <include refid="baseTaskColumns"/>
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.ASSIGNEE_ IS NULL
+          AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+          AND task.ID_ IN (
+              SELECT il.TASK_ID_
+              FROM ACT_RU_IDENTITYLINK il
+              WHERE il.TYPE_ = 'candidate'
+                AND il.USER_ID_ = #{userId}
+          )
+        <include refid="commonTaskFilters"/>
+        ORDER BY task.CREATE_TIME_ DESC
+    </select>
+
+    <!-- 申请中心·待重提任务角标计数 -->
+    <select id="countApplyPendingTasks" resultType="long">
+        SELECT COUNT(1)
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.ASSIGNEE_ = #{userId}
+          AND task.TASK_DEF_KEY_ = 'applyNode'
+          AND cpd.process_category = #{processCategory}
+    </select>
+
+    <!-- 审批中心·待审批任务角标计数 -->
+    <select id="countApprovalTodoTasks" resultType="long">
+        SELECT COUNT(1)
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.ASSIGNEE_ = #{userId}
+          AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+          AND cpd.process_category = #{processCategory}
+    </select>
+
+    <!-- 审批中心·待认领任务角标计数 -->
+    <select id="countApprovalToClaimTasks" resultType="long">
+        SELECT COUNT(1)
+        FROM ACT_RU_TASK task
+        INNER JOIN cat_process_instance cpi
+            ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE task.ASSIGNEE_ IS NULL
+          AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
+          AND cpd.process_category = #{processCategory}
+          AND task.ID_ IN (
+              SELECT il.TASK_ID_
+              FROM ACT_RU_IDENTITYLINK il
+              WHERE il.TYPE_ = 'candidate'
+                AND il.USER_ID_ = #{userId}
+          )
+    </select>
+
+</mapper>

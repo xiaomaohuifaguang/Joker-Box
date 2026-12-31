@@ -18,6 +18,12 @@ import java.util.List;
 @Schema(description = "流程实例详情信息")
 public class ProcessInstanceDetailVO extends ProcessInstanceVO {
 
+    @Schema(description = "当前办理任务 ID")
+    private String taskId;
+
+    @Schema(description = "当前办理任务名称")
+    private String taskName;
+
     @Schema(description = "当前任务允许的操作按钮列表")
     private List<String> buttonActions;
 

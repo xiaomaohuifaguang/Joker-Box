@@ -31,6 +31,7 @@ import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessFormService;
+import com.cat.simple.system.service.PermissionService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.engine.RepositoryService;
@@ -77,6 +78,7 @@ class ProcessDefinitionServiceImplTest {
     @Mock private ProcessFormService processFormService;
     @Mock private ProcessGuard guard;
     @Mock private ProcessUserNameHelper userNameHelper;
+    @Mock private PermissionService permissionService;
 
     private ProcessDefinitionServiceImpl service;
 
@@ -93,7 +95,7 @@ class ProcessDefinitionServiceImplTest {
                 definitionMapper, versionMapper, contentMapper, definitionFormMapper, fieldPermissionMapper,
                 gatewayConditionMapper, gatewayConditionNodeMapper, repositoryServiceProvider,
                 flowableFacade, processDefinitionValidator, gatewayConditionEngine,
-                processFormService, guard, userNameHelper);
+                processFormService, guard, userNameHelper, permissionService);
         LoginUser user = new LoginUser().setUserId(10).setUsername("tester").setAdmin(false);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -343,6 +345,28 @@ class ProcessDefinitionServiceImplTest {
         assertThrows(BaseBusinessException.class, () -> service.remove(1));
         verify(definitionMapper, never()).deleteById(any(Integer.class));
         verifyNoInteractions(contentMapper);
+    }
+
+    @Test
+    @DisplayName("deployList 与 startInfo：强制校验流程分类合法性与申请中心分类权限码（无权返回 403）")
+    void deployListAndStartInfoEnforceCategoryPermission() {
+        assertThrows(BaseBusinessException.class, () -> service.deployList(""));
+        assertThrows(BaseBusinessException.class, () -> service.deployList("unknown"));
+
+        when(permissionService.hasCode("process:application:oa")).thenReturn(false);
+        BaseBusinessException forbiddenDeploy = assertThrows(BaseBusinessException.class,
+                () -> service.deployList("oa"));
+        assertEquals(403, forbiddenDeploy.getCode());
+
+        when(guard.assertDefinitionPublished(1, null)).thenReturn(new ProcessDefinitionDO()
+                .setId(1).setProcessKey("p1").setVersion("1").setProcessCategory("oa"));
+        BaseBusinessException forbiddenStart = assertThrows(BaseBusinessException.class,
+                () -> service.startInfo(1, null));
+        assertEquals(403, forbiddenStart.getCode());
+
+        when(permissionService.hasCode("process:application:default")).thenReturn(true);
+        when(definitionMapper.selectList(any())).thenReturn(List.of());
+        assertTrue(service.deployList("default").isEmpty());
     }
 
 }

@@ -1,13 +1,18 @@
 package com.cat.simple.process.controller;
 
+import com.cat.common.model.page.PageResult;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.exception.ProcessValidationException;
+import com.cat.simple.process.model.vo.ApplicationCountsVO;
+import com.cat.simple.process.model.vo.ApprovalTaskCountsVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
+import com.cat.simple.process.model.vo.ProcessTaskVO;
 import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
 import com.cat.simple.process.service.ProcessInstanceService;
+import com.cat.simple.process.service.ProcessTaskService;
 import com.cat.simple.support.CatWebMvcTest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,7 +33,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@CatWebMvcTest(controllers = {ProcessDefinitionController.class, ProcessInstanceController.class})
+@CatWebMvcTest(controllers = {
+        ProcessDefinitionController.class,
+        ProcessInstanceController.class,
+        ProcessTaskController.class
+})
 @Import(ProcessExceptionHandler.class)
 @DisplayName("Process Controllers Web 切片测试")
 class ProcessControllersWebTest {
@@ -41,6 +50,9 @@ class ProcessControllersWebTest {
 
     @MockitoBean
     private ProcessInstanceService processInstanceService;
+
+    @MockitoBean
+    private ProcessTaskService processTaskService;
 
     @Test
     @DisplayName("未登录访问 GET /processDefinition/deployList 返回 401")
@@ -123,10 +135,10 @@ class ProcessControllersWebTest {
     }
 
     @Test
-    @DisplayName("任务操作各独立 DTO（claim/pass/reject/back）缺 taskId 统一触发 400 校验")
+    @DisplayName("任务操作各独立 DTO（/processTask/claim|pass|reject|back）缺 taskId 统一触发 400 校验")
     void taskActionDtosValidateTaskId() throws Exception {
-        for (String path : List.of("/processInstance/claim", "/processInstance/pass",
-                "/processInstance/reject", "/processInstance/back")) {
+        for (String path : List.of("/processTask/claim", "/processTask/pass",
+                "/processTask/reject", "/processTask/back")) {
             mockMvc.perform(post(path)
                             .with(authentication(authUser()))
                             .contentType(MediaType.APPLICATION_JSON)
@@ -134,7 +146,86 @@ class ProcessControllersWebTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value(400));
         }
-        verifyNoInteractions(processInstanceService);
+        verifyNoInteractions(processTaskService);
+    }
+
+    @Test
+    @DisplayName("前台列表、角标与 deployList 缺少 processCategory 统一返回 400")
+    void frontEndpointsRequireProcessCategory() throws Exception {
+        for (String path : List.of("/processInstance/application/page", "/processInstance/approval/donePage",
+                "/processTask/application/page", "/processTask/approval/page")) {
+            mockMvc.perform(post(path)
+                            .with(authentication(authUser()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        for (String path : List.of("/processInstance/application/counts", "/processTask/approval/counts",
+                "/processDefinition/deployList")) {
+            mockMvc.perform(get(path).with(authentication(authUser())))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        verifyNoInteractions(processInstanceService, processTaskService, processDefinitionService);
+    }
+
+    @Test
+    @DisplayName("拆分后的 4 个分页与 2 个角标接口路由正确并返回标准结构")
+    void splitInstanceAndTaskEndpointsRouteCorrectly() throws Exception {
+        when(processInstanceService.queryApplicationPage(any())).thenReturn(
+                PageResult.of(List.of(new ProcessInstanceVO().setId(10).setProcessCategory("oa")), 1L, 1L, 10L));
+        when(processInstanceService.getApplicationCounts("oa")).thenReturn(new ApplicationCountsVO(1, 2, 3));
+        when(processInstanceService.queryApprovalDonePage(any())).thenReturn(PageResult.of(List.of(), 0L, 1L, 10L));
+        when(processTaskService.queryApplicationTaskPage(any())).thenReturn(
+                PageResult.of(List.of(new ProcessTaskVO().setTaskId("t-1").setInstanceId(10)), 1L, 1L, 10L));
+        when(processTaskService.queryApprovalTaskPage(any())).thenReturn(PageResult.of(List.of(), 0L, 1L, 10L));
+        when(processTaskService.getApprovalCounts("oa")).thenReturn(new ApprovalTaskCountsVO(4, 5));
+
+        mockMvc.perform(post("/processInstance/application/page")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processCategory\":\"oa\",\"tab\":\"running\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].id").value(10))
+                .andExpect(jsonPath("$.data.records[0].processCategory").value("oa"));
+
+        mockMvc.perform(get("/processInstance/application/counts")
+                        .with(authentication(authUser()))
+                        .param("processCategory", "oa"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pendingResubmit").value(1))
+                .andExpect(jsonPath("$.data.draft").value(2))
+                .andExpect(jsonPath("$.data.running").value(3));
+
+        mockMvc.perform(post("/processInstance/approval/donePage")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processCategory\":\"oa\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        mockMvc.perform(post("/processTask/application/page")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processCategory\":\"oa\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].taskId").value("t-1"))
+                .andExpect(jsonPath("$.data.records[0].instanceId").value(10));
+
+        mockMvc.perform(post("/processTask/approval/page")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processCategory\":\"oa\",\"tab\":\"to_claim\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+
+        mockMvc.perform(get("/processTask/approval/counts")
+                        .with(authentication(authUser()))
+                        .param("processCategory", "oa"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.todo").value(4))
+                .andExpect(jsonPath("$.data.toClaim").value(5));
     }
 
     @Test

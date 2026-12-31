@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.SelectOption;
 import com.cat.common.model.page.PageResult;
+import com.cat.common.model.response.HttpResultStatus;
 import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.constant.ProcessConstants;
@@ -44,6 +45,7 @@ import com.cat.simple.process.model.vo.ProcessStartInfoVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
 import com.cat.simple.process.service.ProcessFormService;
+import com.cat.simple.system.service.PermissionService;
 import lombok.RequiredArgsConstructor;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.engine.RepositoryService;
@@ -94,6 +96,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     private final ProcessFormService processFormService;
     private final ProcessGuard guard;
     private final ProcessUserNameHelper userNameHelper;
+    private final PermissionService permissionService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -443,10 +446,11 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
 
     @Override
     public List<ProcessDefinitionVO> deployList(String processCategory) {
+        ProcessCategoryEnum category = requireApplicationCategoryAccess(processCategory);
         List<ProcessDefinitionDO> list = definitionMapper.selectList(
                 Wrappers.<ProcessDefinitionDO>lambdaQuery()
                         .eq(ProcessDefinitionDO::getStatus, ProcessConstants.DEF_STATUS_PUBLISHED)
-                        .eq(StringUtils.hasText(processCategory), ProcessDefinitionDO::getProcessCategory, processCategory)
+                        .eq(ProcessDefinitionDO::getProcessCategory, category.getCode())
                         .orderByDesc(ProcessDefinitionDO::getUpdateTime, ProcessDefinitionDO::getId));
         List<ProcessDefinitionVO> voList = ProcessConvert.INSTANCE.toDefinitionVOList(list);
         enrichDefinitionSummaries(voList);
@@ -474,6 +478,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     @Override
     public ProcessStartInfoVO startInfo(Integer id, String version) {
         ProcessDefinitionDO definition = guard.assertDefinitionPublished(id, version);
+        requireApplicationCategoryAccess(definition.getProcessCategory());
         StartEvent startEvent = flowableFacade.getStartEvent(definition.getProcessKey(), definition.getVersion());
 
         ProcessStartInfoVO vo = ProcessConvert.INSTANCE.toStartInfoVO(definition);
@@ -705,9 +710,15 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     }
 
     private void validateCategory(String category) {
-        if (ProcessCategoryEnum.of(category) == null) {
-            throw new BaseBusinessException("流程分类不合法: " + category);
+        ProcessCategoryEnum.require(category);
+    }
+
+    private ProcessCategoryEnum requireApplicationCategoryAccess(String rawCategory) {
+        ProcessCategoryEnum category = ProcessCategoryEnum.require(rawCategory);
+        if (!permissionService.hasCode(category.applicationPermissionCode())) {
+            throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "无权访问该流程分类: " + category.getName());
         }
+        return category;
     }
 
     private String generateProcessKey() {

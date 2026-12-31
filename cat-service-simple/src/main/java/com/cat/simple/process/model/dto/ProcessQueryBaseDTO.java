@@ -2,24 +2,22 @@ package com.cat.simple.process.model.dto;
 
 import com.cat.common.model.page.PageQuery;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
 
 /**
- * 流程实例分页查询入参
+ * 前台流程实例/任务分页查询公共入参基类
  */
 @Data
 @Accessors(chain = true)
 @EqualsAndHashCode(callSuper = true)
-@Schema(description = "流程实例分页查询入参")
-public class ProcessInstanceQueryDTO extends PageQuery {
+@Schema(description = "流程实例与任务分页查询公共入参")
+public class ProcessQueryBaseDTO extends PageQuery {
 
-    @Schema(description = "查询视角：0-草稿 / 1-我发起的(进行中) / 2-审批待办 / 3-审批待认领 / 4-我已办的 / 5-我发起的(全部) / 6-申请中心待办",
-            example = "2")
-    private String type;
-
-    @Schema(description = "流程分类编码")
+    @NotBlank(message = "流程分类不能为空")
+    @Schema(description = "流程分类编码（default / oa，必填）", requiredMode = Schema.RequiredMode.REQUIRED, example = "default")
     private String processCategory;
 
     @Schema(description = "流程定义 ID")
@@ -33,18 +31,5 @@ public class ProcessInstanceQueryDTO extends PageQuery {
 
     @Schema(description = "创建时间结束（yyyy-MM-dd HH:mm:ss）")
     private String endTime;
-
-    /**
-     * 归一化非法查询视角，非法值统一归一为 {@code -1}（返回空集）
-     */
-    public String normalizedType() {
-        if (type == null) {
-            return "-1";
-        }
-        return switch (type) {
-            case "0", "1", "2", "3", "4", "5", "6" -> type;
-            default -> "-1";
-        };
-    }
 
 }
