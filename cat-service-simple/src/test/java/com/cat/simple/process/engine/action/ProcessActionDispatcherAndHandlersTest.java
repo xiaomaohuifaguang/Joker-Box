@@ -6,6 +6,7 @@ import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.ProcessCodeGenerator;
+import com.cat.simple.process.engine.action.handler.AddSignTaskHandler;
 import com.cat.simple.process.engine.action.handler.AutoPassTaskHandler;
 import com.cat.simple.process.engine.action.handler.BackTaskHandler;
 import com.cat.simple.process.engine.action.handler.ClaimTaskHandler;
@@ -16,6 +17,9 @@ import com.cat.simple.process.engine.action.handler.RejectTaskHandler;
 import com.cat.simple.process.engine.action.handler.ResolveDelegateTaskHandler;
 import com.cat.simple.process.engine.action.handler.StartProcessHandler;
 import com.cat.simple.process.engine.action.handler.TransferTaskHandler;
+import com.cat.simple.process.engine.approval.AddSignState;
+import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.ApprovalUserTaskParseHandler;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
@@ -30,12 +34,15 @@ import com.cat.simple.process.engine.hook.ProcessHookDispatcher;
 import com.cat.simple.process.engine.hook.ProcessLifecycleHook;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
 import com.cat.simple.process.engine.recorder.ProcessCcRecorder;
+import com.cat.simple.process.enums.ApprovalModeEnum;
+import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
+import com.cat.simple.process.model.dto.ProcessTaskAddSignDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
 import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
@@ -58,6 +65,8 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.repository.ProcessDefinition;
+import org.flowable.engine.runtime.Execution;
+import org.flowable.engine.runtime.ExecutionQuery;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
 import org.flowable.task.api.Task;
@@ -70,6 +79,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+
+import java.math.BigDecimal;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -113,6 +124,7 @@ class ProcessActionDispatcherAndHandlersTest {
     private DelegateTaskHandler delegateHandler;
     private ResolveDelegateTaskHandler resolveDelegateHandler;
     private CopyTaskHandler copyHandler;
+    private AddSignTaskHandler addSignHandler;
     private AutoPassTaskHandler autoPassHandler;
     private ProcessCcDelegate ccDelegate;
     private ProcessActionDispatcher dispatcher;
@@ -136,7 +148,7 @@ class ProcessActionDispatcherAndHandlersTest {
         passHandler = new PassTaskHandler(
                 guard, recorder, hookDispatcher, taskServiceProvider,
                 processFormService, flowableFacade, candidateResolver);
-        rejectHandler = new RejectTaskHandler(guard, recorder, hookDispatcher, runtimeServiceProvider);
+        rejectHandler = new RejectTaskHandler(guard, recorder, hookDispatcher, runtimeServiceProvider, flowableFacade);
         backHandler = new BackTaskHandler(guard, recorder, hookDispatcher, backEngine);
         transferHandler = new TransferTaskHandler(
                 guard, recorder, hookDispatcher, taskServiceProvider, flowableFacade, scopeResolver);
@@ -145,12 +157,15 @@ class ProcessActionDispatcherAndHandlersTest {
         resolveDelegateHandler = new ResolveDelegateTaskHandler(
                 guard, recorder, hookDispatcher, taskServiceProvider, processFormService, userService);
         copyHandler = new CopyTaskHandler(guard, recorder, hookDispatcher, flowableFacade, scopeResolver, ccRecorder);
+        addSignHandler = new AddSignTaskHandler(
+                guard, recorder, hookDispatcher, taskServiceProvider, runtimeServiceProvider,
+                flowableFacade, scopeResolver, processFormService);
         autoPassHandler = new AutoPassTaskHandler(taskServiceProvider, guard, recorder, hookDispatcher);
         ccDelegate = new ProcessCcDelegate(candidateResolver, guard, processHandleInfoMapper, ccRecorder, recorder);
 
         dispatcher = new ProcessActionDispatcher(List.of(
                 startHandler, claimHandler, passHandler, rejectHandler, backHandler,
-                transferHandler, delegateHandler, resolveDelegateHandler, copyHandler));
+                transferHandler, delegateHandler, resolveDelegateHandler, copyHandler, addSignHandler));
     }
 
     @Test
@@ -356,6 +371,150 @@ class ProcessActionDispatcherAndHandlersTest {
     }
 
     @Test
+    @DisplayName("二阶段 C 加签：前加签/后加签依次推进与归还、并加签(并行与顺序插队)及加签链拒绝权限交集校验")
+    void addSignBeforeAfterParallelAndPassChainFlow() {
+        ProcessInstanceDO inst = new ProcessInstanceDO()
+                .setId(90).setProcessDefinitionId(1).setProcessDefinitionVersion("1").setProcessInstanceId("fi-90");
+        Task task = mock(Task.class);
+        when(task.getId()).thenReturn("t-as");
+        when(task.getProcessInstanceId()).thenReturn("fi-90");
+        when(task.getTaskDefinitionKey()).thenReturn("u_mgr");
+        when(task.getExecutionId()).thenReturn("exec-as");
+        TaskExecutionContext ctx = new TaskExecutionContext(inst, task, 1);
+
+        ApprovalContext singleCtx = new ApprovalContext(
+                AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.SINGLE, null,
+                List.of("10"), List.of(), List.of(), List.of(),
+                BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "add_sign"), null, null, null);
+        when(guard.resolveAssigneeTaskContext("t-as", "10")).thenReturn(ctx);
+        when(flowableFacade.getApprovalContext(task)).thenReturn(singleCtx);
+
+        // 1. 单人节点禁止并加签
+        ProcessTaskAddSignDTO badParallel = new ProcessTaskAddSignDTO()
+                .setAddSignType("parallel").setTargetUserIds(List.of(12));
+        badParallel.setTaskId("t-as");
+        assertThrows(BaseBusinessException.class, () -> dispatcher.dispatch(badParallel, "10"));
+
+        // 2. 前加签 [12, 15] → 写 addSignState(before, 10, [15])、切给 12、记 add_sign 轨迹
+        List<UserSelectorVO> targets = List.of(
+                new UserSelectorVO().setId(12).setNickname("李四"),
+                new UserSelectorVO().setId(15).setNickname("王五"));
+        when(scopeResolver.validateAndResolveAddSignTargets(task, singleCtx, List.of(12, 15), "10"))
+                .thenReturn(targets);
+        ProcessTaskAddSignDTO beforeDto = new ProcessTaskAddSignDTO()
+                .setAddSignType("before").setTargetUserIds(List.of(12, 15));
+        beforeDto.setTaskId("t-as");
+        beforeDto.setRemark("请法务和财务先核查");
+        dispatcher.dispatch(beforeDto, "10");
+
+        AddSignState expectedState1 = new AddSignState("before", "10", List.of("15"));
+        verify(taskService).setVariableLocal("t-as", ProcessConstants.VAR_TASK_ADD_SIGN_STATE, expectedState1.toJson());
+        verify(taskService).setAssignee("t-as", "12");
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"), eq(HandleTypeEnum.ADD_SIGN),
+                eq("请法务和财务先核查"), eq(Map.of(
+                        "addSignType", "before", "fromUserId", "10",
+                        "targetUserIds", List.of("12", "15"), "targetUserNames", List.of("李四", "王五"))));
+
+        // 2.1 前加签第 1 位(12)通过 → 推进给 15，不触发 complete
+        when(guard.resolveAssigneeTaskContext("t-as", "12")).thenReturn(ctx);
+        when(guard.assertDefinitionNotPureDraft(1)).thenReturn(new ProcessDefinitionDO().setId(1).setProcessKey("p1"));
+        when(guard.getTaskAddSignState("t-as")).thenReturn(expectedState1);
+        ProcessTaskPassDTO pass12 = new ProcessTaskPassDTO();
+        pass12.setTaskId("t-as");
+        dispatcher.dispatch(pass12, "12");
+        verify(taskService).setVariableLocal("t-as", ProcessConstants.VAR_TASK_ADD_SIGN_STATE,
+                new AddSignState("before", "10", List.of()).toJson());
+        verify(taskService).setAssignee("t-as", "15");
+        verify(taskService, never()).complete(anyString(), anyMap());
+
+        // 2.2 前加签链尾(15)通过 → 清理 addSignState 并归还原办理人 10
+        when(guard.resolveAssigneeTaskContext("t-as", "15")).thenReturn(ctx);
+        when(guard.getTaskAddSignState("t-as")).thenReturn(new AddSignState("before", "10", List.of()));
+        ProcessTaskPassDTO pass15 = new ProcessTaskPassDTO();
+        pass15.setTaskId("t-as");
+        dispatcher.dispatch(pass15, "15");
+        verify(taskService).removeVariableLocal("t-as", ProcessConstants.VAR_TASK_ADD_SIGN_STATE);
+        verify(taskService).setAssignee("t-as", "10");
+
+        // 2.3 加签链中若原节点未开启 reject，拒绝操作应被强拦截
+        ProcessTaskRejectDTO rejectInAddSign = new ProcessTaskRejectDTO();
+        rejectInAddSign.setTaskId("t-as");
+        assertThrows(BaseBusinessException.class, () -> dispatcher.dispatch(rejectInAddSign, "15"));
+
+        // 3. 后加签 [12] + globalFormData → 保存表单、先记 pass 再记 add_sign、切给 12
+        when(guard.getTaskAddSignState("t-as")).thenReturn(null);
+        List<UserSelectorVO> singleTarget = List.of(new UserSelectorVO().setId(12).setNickname("李四"));
+        when(scopeResolver.validateAndResolveAddSignTargets(task, singleCtx, List.of(12), "10"))
+                .thenReturn(singleTarget);
+        ProcessTaskAddSignDTO afterDto = new ProcessTaskAddSignDTO()
+                .setAddSignType("after").setTargetUserIds(List.of(12))
+                .setGlobalFormData(Map.of("note", "ok"));
+        afterDto.setTaskId("t-as");
+        afterDto.setRemark("我先通过，请李四复核");
+        dispatcher.dispatch(afterDto, "10");
+
+        verify(processFormService).saveGlobalFormData(90, 1, "1", "u_mgr", Map.of("note", "ok"), "10");
+        verify(recorder).recordTaskHandle(inst, task, 1, "10", HandleTypeEnum.PASS, "我先通过，请李四复核", null);
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("10"), eq(HandleTypeEnum.ADD_SIGN),
+                eq("我先通过，请李四复核"), argThat(m -> "after".equals(m.get("addSignType"))));
+
+        // 3.1 后加签链尾(12)通过 → 清理状态并真正 complete 任务，轨迹带 addSignType=after
+        when(guard.getTaskAddSignState("t-as")).thenReturn(new AddSignState("after", "10", List.of()));
+        when(flowableFacade.findNextUserTasks("p1", "1", "u_mgr")).thenReturn(List.of());
+        when(candidateResolver.resolveAndAccumulateChooseVariables(eq(task), any(), any(), eq(true), eq(false)))
+                .thenReturn(Map.of());
+        dispatcher.dispatch(pass12, "12");
+        verify(taskService).complete("t-as", Map.of());
+        verify(recorder).recordTaskHandle(eq(inst), eq(task), eq(1), eq("12"), eq(HandleTypeEnum.PASS),
+                isNull(), eq(Map.of("addSignType", "after", "addSignFromUserId", "10")));
+
+        // 4. 并加签：并行会签调用 addMultiInstanceExecution；顺序会签插队并递增 nrOfInstances
+        ApprovalContext parallelCtx = new ApprovalContext(
+                AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null,
+                List.of("10", "20"), List.of(), List.of(), List.of(),
+                BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "add_sign"), null, null, null);
+        when(flowableFacade.getApprovalContext(task)).thenReturn(parallelCtx);
+        when(scopeResolver.validateAndResolveAddSignTargets(task, parallelCtx, List.of(12), "10"))
+                .thenReturn(singleTarget);
+        when(runtimeService.getVariable("fi-90", ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + "u_mgr"))
+                .thenReturn(List.of("10", "20"));
+        ProcessTaskAddSignDTO parallelDto = new ProcessTaskAddSignDTO()
+                .setAddSignType("parallel").setTargetUserIds(List.of(12));
+        parallelDto.setTaskId("t-as");
+        dispatcher.dispatch(parallelDto, "10");
+
+        verify(runtimeService).addMultiInstanceExecution(
+                "u_mgr", "fi-90", Map.of(ApprovalUserTaskParseHandler.ASSIGNEE_VARIABLE, "12"));
+        verify(runtimeService).setVariable("fi-90", ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + "u_mgr",
+                List.of("10", "20", "12"));
+
+        // 顺序会签插队
+        ApprovalContext seqCtx = new ApprovalContext(
+                AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.SEQUENTIAL_COUNTERSIGN, null,
+                List.of("10", "20"), List.of(), List.of(), List.of(),
+                BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "add_sign"), null, null, null);
+        when(flowableFacade.getApprovalContext(task)).thenReturn(seqCtx);
+        when(scopeResolver.validateAndResolveAddSignTargets(task, seqCtx, List.of(12), "10"))
+                .thenReturn(singleTarget);
+        when(runtimeService.getVariable("exec-as", "loopCounter")).thenReturn(0);
+        when(runtimeService.getVariable("fi-90", ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + "u_mgr")).thenReturn(null);
+        when(runtimeService.getVariable("fi-90", ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + "u_mgr"))
+                .thenReturn(List.of("10", "20"));
+        Execution childExec = mock(Execution.class);
+        when(childExec.getParentId()).thenReturn("mi-root-1");
+        ExecutionQuery execQuery = mock(ExecutionQuery.class);
+        when(runtimeService.createExecutionQuery()).thenReturn(execQuery);
+        when(execQuery.executionId("exec-as")).thenReturn(execQuery);
+        when(execQuery.singleResult()).thenReturn(childExec);
+        when(runtimeService.getVariableLocal("mi-root-1", "nrOfInstances")).thenReturn(2);
+
+        dispatcher.dispatch(parallelDto, "10");
+        verify(runtimeService).setVariable("fi-90", ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + "u_mgr",
+                List.of("10", "12", "20"));
+        verify(runtimeService).setVariableLocal("mi-root-1", "nrOfInstances", 3);
+    }
+
+    @Test
     @DisplayName("Claim / Pass / Reject / Back / AutoPass 五类任务处理器全链路执行与统一记录")
     void taskHandlersExecuteThroughAbstractTemplate() {
         ProcessInstanceDO inst = new ProcessInstanceDO()
@@ -378,7 +537,8 @@ class ProcessActionDispatcherAndHandlersTest {
         when(guard.resolveAssigneeTaskContext("t-1", "10")).thenReturn(ctx);
         when(guard.assertDefinitionNotPureDraft(1)).thenReturn(new ProcessDefinitionDO().setId(1).setProcessKey("p1"));
         when(flowableFacade.findNextUserTasks("p1", "1", "u2")).thenReturn(List.of());
-        when(candidateResolver.resolveAndValidateChooseVariables(any(), any())).thenReturn(Map.of());
+        when(candidateResolver.resolveAndAccumulateChooseVariables(eq(task), any(), any(), eq(true), eq(false)))
+                .thenReturn(Map.of());
         ProcessTaskPassDTO passDTO = new ProcessTaskPassDTO();
         passDTO.setTaskId("t-1");
         passDTO.setRemark("同意");

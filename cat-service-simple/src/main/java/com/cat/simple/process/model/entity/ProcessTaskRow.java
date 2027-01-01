@@ -26,6 +26,8 @@ public class ProcessTaskRow {
 
     private String assignee;
 
+    private String addSignStateJson;
+
     private Integer instanceId;
 
     private String processInstanceId;

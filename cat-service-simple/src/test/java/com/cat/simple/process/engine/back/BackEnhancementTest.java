@@ -524,7 +524,7 @@ class BackEnhancementTest {
         @BeforeEach
         void initHandler() {
             passHandler = new PassTaskHandler(
-                    guard, recorder, hookDispatcher, taskServiceProvider, runtimeServiceProvider,
+                    guard, recorder, hookDispatcher, taskServiceProvider,
                     processFormService, flowableFacade, candidateResolver,
                     mockBackEngine, mockStackManager, mockGatewayGuard);
         }
@@ -552,7 +552,7 @@ class BackEnhancementTest {
             verify(mockStackManager).popMatching("pi-dr", frame);
             verify(mockBackEngine).directReturnToNode(task, inst, frame);
             verify(taskService, never()).complete(anyString(), anyMap());
-            verify(candidateResolver, never()).resolveAndValidateChooseVariables(any(), any());
+            verify(candidateResolver, never()).resolveAndAccumulateChooseVariables(any(), any(), any(), anyBoolean(), anyBoolean());
 
             @SuppressWarnings("unchecked")
             ArgumentCaptor<Map<String, Object>> extraCaptor = ArgumentCaptor.forClass(Map.class);
@@ -579,7 +579,8 @@ class BackEnhancementTest {
             when(flowableFacade.isMultiInstance(task)).thenReturn(false);
             when(mockGatewayGuard.hasGatewayRouteChanged(inst, "def-10", frame.gatewayOutgoingSnapshots())).thenReturn(true);
             when(flowableFacade.findNextUserTasks("p10", "1", "applyNode")).thenReturn(List.of());
-            when(candidateResolver.resolveAndValidateChooseVariables(any(), any())).thenReturn(Map.of());
+            when(candidateResolver.resolveAndAccumulateChooseVariables(eq(task), any(), any(), eq(true), eq(false)))
+                    .thenReturn(Map.of());
 
             ProcessTaskPassDTO dto = new ProcessTaskPassDTO();
             dto.setTaskId("t-a2");
@@ -605,7 +606,6 @@ class BackEnhancementTest {
             ProcessInstanceDO inst = new ProcessInstanceDO()
                     .setId(3).setProcessDefinitionId(10).setProcessDefinitionVersion("1").setProcessInstanceId("pi-mi");
             Task task = mockTask("t-mi-1", "pi-mi", "def-10", "cs1", "会签");
-            when(task.getExecutionId()).thenReturn("exec-mi-1");
             TaskExecutionContext ctx = new TaskExecutionContext(inst, task, 2);
             BackReturnFrame frame = new BackReturnFrame("cs1", "cfo", "CFO终审", "88", false, Map.of(), null);
 
@@ -613,13 +613,12 @@ class BackEnhancementTest {
             when(guard.assertDefinitionNotPureDraft(10)).thenReturn(new ProcessDefinitionDO().setId(10).setProcessKey("p10"));
             when(mockBackEngine.findPendingDirectReturnFrame(task)).thenReturn(frame);
             when(flowableFacade.isMultiInstance(task)).thenReturn(true);
-            when(flowableFacade.getApprovalContext(task)).thenReturn(new ApprovalContext(
+            ApprovalContext csCtx = new ApprovalContext(
                     AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null, List.of("10", "20"), List.of(), List.of(), List.of(),
-                    BigDecimal.ONE, BigDecimal.ONE, List.of("pass"), null, null, null));
+                    BigDecimal.ONE, BigDecimal.ONE, List.of("pass"), null, null, null);
+            when(flowableFacade.getApprovalContext(task)).thenReturn(csCtx);
             // 2人全票会签，当前已完成0人，本次通过后为1人 < 2 → 不应离开节点
-            when(runtimeService.getVariable("exec-mi-1", "nrOfCompletedInstances")).thenReturn(0);
-            when(runtimeService.getVariable("exec-mi-1", "nrOfInstances")).thenReturn(2);
-            when(runtimeService.getVariable("pi-mi", ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + "cs1")).thenReturn(null);
+            when(candidateResolver.willLeaveNodeOnThisPass(task, csCtx, null)).thenReturn(false);
 
             ProcessTaskPassDTO dto = new ProcessTaskPassDTO();
             dto.setTaskId("t-mi-1");

@@ -808,6 +808,75 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(badRes.getErrors(), "NODE", "ccBad", "ccUsers"));
     }
 
+    @Test
+    @DisplayName("二阶段 C：add_sign 范围强校验、applyNode 禁配加签与 chooseMultiPolicy（single 禁 union）校验")
+    void validateStage2CAddSignAndChooseMultiPolicy() {
+        RawData raw = new RawData();
+        raw.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
+                        "actionButtons", "pass,add_sign",
+                        "addSignScope", "candidate_pool"
+                )),
+                node("uValidUnion", "userTask", Map.of(
+                        "label", "多前置并集会签",
+                        "assigneeStrategy", "prev_choose",
+                        "approvalMode", "countersign",
+                        "candidateUsers", "2,3",
+                        "chooseMultiPolicy", "union",
+                        "actionButtons", "pass,add_sign",
+                        "addSignScope", "specified",
+                        "addSignUsers", "12"
+                )),
+                node("uBadSingleUnion", "userTask", Map.of(
+                        "label", "单人错配并集",
+                        "assigneeStrategy", "prev_choose",
+                        "approvalMode", "single",
+                        "candidateUsers", "2,3",
+                        "chooseMultiPolicy", "union",
+                        "actionButtons", "pass,add_sign",
+                        "addSignScope", "specified",
+                        "addSignGroups", "8"
+                )),
+                node("uBadPolicy", "userTask", Map.of(
+                        "label", "非法聚合策略",
+                        "assigneeStrategy", "prev_choose",
+                        "approvalMode", "or_sign",
+                        "candidateUsers", "2,3",
+                        "chooseMultiPolicy", "first",
+                        "actionButtons", "pass"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        raw.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "uValidUnion", null),
+                edge("e2", "uValidUnion", "uBadSingleUnion", null),
+                edge("e3", "uBadSingleUnion", "uBadPolicy", null),
+                edge("e4", "uBadPolicy", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(2), new UserSelectorVO().setId(3)));
+        when(candidateResolver.resolveCandidatePool(eq(List.of("12")), any(), any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(12)));
+
+        ProcessValidationResultVO res = validator.validate("p_2c", "二阶段C校验", "oa", null, raw, null).result();
+        assertFalse(res.isValid());
+        // applyNode 禁配 add_sign + applicant_self 禁选 candidate_pool
+        assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "actionButtons"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "addSignScope"));
+        // uValidUnion 合规无错
+        assertFalse(res.getErrors().stream().anyMatch(i -> "uValidUnion".equals(i.getTargetId())));
+        // uBadSingleUnion：single 禁 union + addSignGroups 禁启用
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSingleUnion", "chooseMultiPolicy"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSingleUnion", "addSignUsers"));
+        // uBadPolicy：非法的 chooseMultiPolicy 值
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadPolicy", "chooseMultiPolicy"));
+    }
+
     private boolean hasIssue(List<ProcessValidationIssueVO> issues, String scope, String targetId, String field) {
         return issues.stream().anyMatch(i ->
                 scope.equals(i.getScope())

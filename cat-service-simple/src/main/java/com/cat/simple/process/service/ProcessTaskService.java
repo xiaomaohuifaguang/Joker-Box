@@ -3,6 +3,7 @@ package com.cat.simple.process.service;
 import com.cat.common.model.page.PageResult;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
+import com.cat.simple.process.model.dto.ProcessTaskAddSignDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
 import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
@@ -40,7 +41,7 @@ public interface ProcessTaskService {
     ApprovalTaskCountsVO getApprovalCounts(String processCategory);
 
     /**
-     * 弹窗按需加载转办/委派/抄送候选人列表（仅 {@code candidate_pool / specified} 范围）
+     * 弹窗按需加载转办/委派/抄送/加签候选人列表（仅 {@code candidate_pool / specified} 范围）
      */
     List<UserSelectorVO> getActionCandidates(String taskId, String action);
 
@@ -83,6 +84,11 @@ public interface ProcessTaskService {
      * 任务办理页手动抄送（不改变任务状态与表单数据）
      */
     void copy(ProcessTaskCopyDTO dto);
+
+    /**
+     * 任务办理页加签（支持前加签、后加签与多实例并加签）
+     */
+    void addSign(ProcessTaskAddSignDTO dto);
 
     /**
      * 查询当前任务可驳回的历史目标节点列表

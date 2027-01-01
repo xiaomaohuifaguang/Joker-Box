@@ -153,11 +153,14 @@ class BpmnModelBuilderAndValidatorTest {
                 )),
                 node("u1", "userTask", Map.of(
                         "label", "审批",
-                        "assigneeStrategy", "specified",
-                        "approvalMode", "single",
-                        "candidateUsers", "2",
-                        "actionButtons", "pass,copy",
-                        "copyScope", "same_org"
+                        "assigneeStrategy", "prev_choose",
+                        "approvalMode", "countersign",
+                        "candidateUsers", "2,3",
+                        "actionButtons", "pass,copy,add_sign",
+                        "copyScope", "same_org",
+                        "addSignScope", "specified",
+                        "addSignUsers", List.of(30, 31),
+                        "chooseMultiPolicy", "union"
                 )),
                 node("cc1", "ccNode", Map.of(
                         "label", "抄送财务",
@@ -188,7 +191,12 @@ class BpmnModelBuilderAndValidatorTest {
         ApprovalContext ctx = ApprovalContext.from(ut);
         assertNotNull(ctx);
         assertTrue(ctx.actionButtons().contains(ProcessConstants.ACTION_BUTTON_COPY));
+        assertTrue(ctx.actionButtons().contains(ProcessConstants.ACTION_BUTTON_ADD_SIGN));
         assertEquals(TaskAssigneeScopeEnum.SAME_ORG, ctx.copyConfig().resolvedScope());
+        assertEquals(TaskAssigneeScopeEnum.SPECIFIED, ctx.addSignConfig().resolvedScope());
+        assertEquals(List.of("30", "31"), ctx.addSignConfig().users());
+        assertTrue(ctx.isChooseMultiUnion());
+        assertEquals(List.of("before", "after", "parallel"), ctx.allowedAddSignTypes());
 
         ServiceTask ccTask = (ServiceTask) roundTripped.getMainProcess().getFlowElement("cc1");
         assertEquals(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION, ccTask.getImplementationType());

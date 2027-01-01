@@ -61,12 +61,23 @@ public final class ProcessConstants {
     public static final String ACTION_BUTTON_TRANSFER = "transfer";
     public static final String ACTION_BUTTON_DELEGATE = "delegate";
     public static final String ACTION_BUTTON_COPY = "copy";
+    public static final String ACTION_BUTTON_ADD_SIGN = "add_sign";
     /** 运行态受托人回复委派虚拟按钮（非画布配置项，PENDING 委派态自动下发） */
     public static final String ACTION_BUTTON_RESOLVE_DELEGATE = "resolve_delegate";
     public static final Set<String> VALID_ACTION_BUTTONS = Set.of(
             ACTION_BUTTON_PASS, ACTION_BUTTON_BACK, ACTION_BUTTON_REJECT,
-            ACTION_BUTTON_TRANSFER, ACTION_BUTTON_DELEGATE, ACTION_BUTTON_COPY
+            ACTION_BUTTON_TRANSFER, ACTION_BUTTON_DELEGATE, ACTION_BUTTON_COPY,
+            ACTION_BUTTON_ADD_SIGN
     );
+
+    /** 加签方式：前加签 / 后加签 / 并加签（同级加人） */
+    public static final String ADD_SIGN_BEFORE = "before";
+    public static final String ADD_SIGN_AFTER = "after";
+    public static final String ADD_SIGN_PARALLEL = "parallel";
+
+    /** 多前置审批人衔接 prev_choose 聚合策略：终签人决定 / 全员并集 */
+    public static final String CHOOSE_MULTI_LAST = "last";
+    public static final String CHOOSE_MULTI_UNION = "union";
 
     /** 自动抄送节点内部委托 Bean 名（不暴露给普通 ServiceTask 下拉白名单） */
     public static final String DELEGATE_PROCESS_CC = "processCcDelegate";
@@ -119,6 +130,10 @@ public final class ProcessConstants {
     public static final String VAR_MI_PRE_APPROVED_PREFIX = "miPreApproved_";
     /** 流程变量前缀：会签退回 skip_approved 一次性待重审人员覆写集合 */
     public static final String VAR_MI_OVERRIDE_ASSIGNEES_PREFIX = "miOverrideAssignees_";
+    /** 任务本地变量键：前/后加签依次审批链状态（JSON） */
+    public static final String VAR_TASK_ADD_SIGN_STATE = "addSignState";
+    /** 流程变量前缀：prev_choose 并集模式累选暂存（chooseUnion_{currentNodeId}_{nextNodeId}） */
+    public static final String VAR_CHOOSE_UNION_PREFIX = "chooseUnion_";
 
     /** ServiceTask 画布属性键：委托表达式 */
     public static final String SERVICE_TASK_DELEGATE_EXPRESSION = "delegateExpression";

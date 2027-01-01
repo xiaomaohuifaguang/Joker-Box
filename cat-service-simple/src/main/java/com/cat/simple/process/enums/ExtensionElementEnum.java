@@ -48,7 +48,13 @@ public enum ExtensionElementEnum {
     COPY_USERS("copyUsers", "抄送指定用户"),
     COPY_ROLES("copyRoles", "抄送指定角色"),
     COPY_GROUPS("copyGroups", "抄送指定用户组"),
-    COPY_DEPTS("copyDepts", "抄送指定部门");
+    COPY_DEPTS("copyDepts", "抄送指定部门"),
+    ADD_SIGN_SCOPE("addSignScope", "加签选人范围"),
+    ADD_SIGN_USERS("addSignUsers", "加签指定用户"),
+    ADD_SIGN_ROLES("addSignRoles", "加签指定角色"),
+    ADD_SIGN_GROUPS("addSignGroups", "加签指定用户组"),
+    ADD_SIGN_DEPTS("addSignDepts", "加签指定部门"),
+    CHOOSE_MULTI_POLICY("chooseMultiPolicy", "多前置审批人指定聚合策略");
 
     private final String code;
     private final String description;

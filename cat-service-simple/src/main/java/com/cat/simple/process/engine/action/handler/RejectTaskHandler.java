@@ -1,7 +1,11 @@
 package com.cat.simple.process.engine.action.handler;
 
 import com.cat.common.exception.BaseBusinessException;
+import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.AbstractTaskActionHandler;
+import com.cat.simple.process.engine.approval.AddSignState;
+import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.guard.TaskExecutionContext;
 import com.cat.simple.process.engine.hook.ProcessHookDispatcher;
@@ -13,6 +17,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -22,13 +27,16 @@ import java.util.Map;
 public class RejectTaskHandler extends AbstractTaskActionHandler<ProcessTaskRejectDTO> {
 
     private final ObjectProvider<RuntimeService> runtimeServiceProvider;
+    private final FlowableFacade flowableFacade;
 
     public RejectTaskHandler(ProcessGuard guard,
                              HandleInfoRecorder recorder,
                              ProcessHookDispatcher hookDispatcher,
-                             ObjectProvider<RuntimeService> runtimeServiceProvider) {
+                             ObjectProvider<RuntimeService> runtimeServiceProvider,
+                             FlowableFacade flowableFacade) {
         super(guard, recorder, hookDispatcher);
         this.runtimeServiceProvider = runtimeServiceProvider;
+        this.flowableFacade = flowableFacade;
     }
 
     @Override
@@ -47,8 +55,21 @@ public class RejectTaskHandler extends AbstractTaskActionHandler<ProcessTaskReje
         if (runtimeService == null) {
             throw new BaseBusinessException("Flowable 运行时服务未启用");
         }
+        AddSignState addSignState = guard.getTaskAddSignState(ctx.task().getId());
+        if (addSignState != null) {
+            ApprovalContext approvalCtx = flowableFacade.getApprovalContext(ctx.task());
+            if (approvalCtx == null || !approvalCtx.actionButtons().contains(ProcessConstants.ACTION_BUTTON_REJECT)) {
+                throw new BaseBusinessException("当前节点未开启拒绝功能");
+            }
+        }
         String reason = StringUtils.hasText(request.getRemark()) ? request.getRemark() : HandleTypeEnum.REJECT.getName();
         runtimeService.deleteProcessInstance(ctx.instance().getProcessInstanceId(), reason);
+        if (addSignState != null) {
+            Map<String, Object> extra = new LinkedHashMap<>(2);
+            extra.put("addSignType", addSignState.mode());
+            extra.put("addSignFromUserId", addSignState.fromUserId());
+            return extra;
+        }
         return null;
     }
 

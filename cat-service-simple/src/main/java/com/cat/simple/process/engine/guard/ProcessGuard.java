@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.model.response.HttpResultStatus;
 import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
@@ -56,6 +57,22 @@ public class ProcessGuard {
             throw new BaseBusinessException("当前任务非待回复委派状态，无法执行回复委派");
         }
         return bindActiveInstanceAndRound(task);
+    }
+
+    /**
+     * 读取任务本地变量中的前/后加签链状态（非加签态或服务未启用返回 {@code null}）
+     */
+    public AddSignState getTaskAddSignState(String taskId) {
+        return AddSignState.readFrom(taskServiceProvider.getIfAvailable(), taskId);
+    }
+
+    /**
+     * 断言任务当前未处于前/后加签办理中（用于拦截加签链内的驳回、转办、委派与二次加签）
+     */
+    public void assertNotInAddSign(Task task, String actionName) {
+        if (task != null && getTaskAddSignState(task.getId()) != null) {
+            throw new BaseBusinessException("当前任务处于加签办理中，不允许执行" + actionName);
+        }
     }
 
     private Task requireAssignedTask(String taskId, String userId) {

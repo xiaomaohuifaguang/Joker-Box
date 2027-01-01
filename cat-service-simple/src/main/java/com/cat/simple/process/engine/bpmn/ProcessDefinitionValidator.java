@@ -273,6 +273,23 @@ public class ProcessDefinitionValidator {
             }
         }
 
+        // 2.1 上一节点指定的多前置聚合策略 chooseMultiPolicy（仅 prev_choose 校验，single 禁止 union）
+        if (strategy == AssigneeStrategyEnum.PREV_CHOOSE) {
+            String rawChooseMultiPolicy = asString(data.get(CHOOSE_MULTI_POLICY.getCode()));
+            if (StringUtils.hasText(rawChooseMultiPolicy)) {
+                String trimmedPolicy = rawChooseMultiPolicy.trim();
+                if (!ProcessConstants.CHOOSE_MULTI_LAST.equals(trimmedPolicy)
+                        && !ProcessConstants.CHOOSE_MULTI_UNION.equals(trimmedPolicy)) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CHOOSE_MULTI_POLICY.getCode(),
+                            "节点 [" + nodeName + "] 多前置指定聚合策略不合法: " + rawChooseMultiPolicy));
+                } else if (ProcessConstants.CHOOSE_MULTI_UNION.equals(trimmedPolicy)
+                        && mode == ApprovalModeEnum.SINGLE) {
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CHOOSE_MULTI_POLICY.getCode(),
+                            "节点 [" + nodeName + "] 单人审批不支持多前置汇总取并集，请改用终签人决定(last)"));
+                }
+            }
+        }
+
         // 3. 会签通过率 passRate（仅并行会签支持，留空默认 1.00，填写则须 0 < passRate <= 1）
         if (mode != null && mode.supportsPassRate()) {
             String rawPassRate = asString(data.get(PASS_RATE.getCode()));
@@ -320,7 +337,7 @@ public class ProcessDefinitionValidator {
                     "申请人节点 [" + nodeName + "] 仅在发起时自动通过，禁止开启自审自动通过"));
         }
 
-        // 6. 操作按钮 actionButtons（必填且须含 pass，仅允许 pass / back / reject / transfer / delegate）
+        // 6. 操作按钮 actionButtons（必填且须含 pass，仅允许 pass / back / reject / transfer / delegate / copy / add_sign）
         List<String> buttons = splitCsv(asString(data.get(ACTION_BUTTONS.getCode())));
         List<String> invalidButtons = buttons.stream()
                 .filter(b -> !ProcessConstants.VALID_ACTION_BUTTONS.contains(b))
@@ -335,12 +352,13 @@ public class ProcessDefinitionValidator {
         }
         if (ProcessConstants.SPECIAL_NODE_APPLY.equals(nodeId)
                 && (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)
-                || buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE))) {
+                || buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE)
+                || buttons.contains(ProcessConstants.ACTION_BUTTON_ADD_SIGN))) {
             errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, "actionButtons",
-                    "申请人节点 [" + nodeName + "] 禁止配置转办或委派按钮"));
+                    "申请人节点 [" + nodeName + "] 禁止配置转办、委派或加签按钮"));
         }
 
-        // 6.1 转办 / 委派 / 抄送选人范围与独立候选池校验（仅开启对应按钮时校验）
+        // 6.1 转办 / 委派 / 抄送 / 加签选人范围与独立候选池校验（仅开启对应按钮时校验）
         if (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)) {
             validateActionScope(nodeId, nodeName, strategy, data, "转办",
                     TRANSFER_SCOPE.getCode(), TRANSFER_USERS.getCode(), TRANSFER_ROLES.getCode(),
@@ -355,6 +373,11 @@ public class ProcessDefinitionValidator {
             validateActionScope(nodeId, nodeName, strategy, data, "抄送",
                     COPY_SCOPE.getCode(), COPY_USERS.getCode(), COPY_ROLES.getCode(),
                     COPY_GROUPS.getCode(), COPY_DEPTS.getCode(), errors);
+        }
+        if (buttons.contains(ProcessConstants.ACTION_BUTTON_ADD_SIGN)) {
+            validateActionScope(nodeId, nodeName, strategy, data, "加签",
+                    ADD_SIGN_SCOPE.getCode(), ADD_SIGN_USERS.getCode(), ADD_SIGN_ROLES.getCode(),
+                    ADD_SIGN_GROUPS.getCode(), ADD_SIGN_DEPTS.getCode(), errors);
         }
 
         // 7. 驳回与增强配置校验

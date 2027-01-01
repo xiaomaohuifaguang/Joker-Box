@@ -66,6 +66,7 @@
             FROM cat_process_handle_info
             WHERE handle_user = #{userId}
               AND handle_type &lt;&gt; 'copy'
+              AND handle_type &lt;&gt; 'add_sign'
               AND task_definition_key IS NOT NULL
               AND task_definition_key &lt;&gt; 'applyNode'
               AND task_definition_key &lt;&gt; 'start'

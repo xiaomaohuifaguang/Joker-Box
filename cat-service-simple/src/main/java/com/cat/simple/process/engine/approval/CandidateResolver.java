@@ -14,6 +14,7 @@ import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.runtime.ProcessInstance;
+import org.flowable.task.api.Task;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.util.CollectionUtils;
@@ -24,10 +25,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
 
 /**
  * 候选审批人解析器（Bean 名 {@code candidateResolver}，供 Flowable JUEL 表达式与流程命令共用）
@@ -264,46 +268,164 @@ public class CandidateResolver {
     }
 
     /**
-     * 统一校验并构造下一跳 {@code PREV_CHOOSE} 节点的流程变量
-     * （收口 StartProcessHandler 与 PassTaskHandler 的公共逻辑）
+     * 判断当前任务本次通过后是否将触发离开整个审批节点（供 {@code PassTaskHandler} 与详情页 {@code info} 同源复用）
+     */
+    public boolean willLeaveNodeOnThisPass(Task task, ApprovalContext ctx, Map<String, Object> processVariables) {
+        if (task == null || ctx == null || !ctx.isMultiInstance() || ctx.isOrSign()) {
+            return true;
+        }
+        RuntimeService runtimeService = runtimeServiceProvider == null ? null : runtimeServiceProvider.getIfAvailable();
+        if (runtimeService == null || !StringUtils.hasText(task.getExecutionId())) {
+            return true;
+        }
+        int completed = toInt(runtimeService.getVariable(task.getExecutionId(), "nrOfCompletedInstances"));
+        int total = toInt(runtimeService.getVariable(task.getExecutionId(), "nrOfInstances"));
+        String preKey = ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + task.getTaskDefinitionKey();
+        Object rawPre = processVariables != null
+                ? processVariables.get(preKey)
+                : runtimeService.getVariable(task.getProcessInstanceId(), preKey);
+        int preApproved = toInt(rawPre);
+        BigDecimal effectiveRate = ctx.supportsPassRate() ? ctx.passRate() : BigDecimal.ONE;
+        return isPassRateMet(completed + 1, total, preApproved, effectiveRate);
+    }
+
+    /**
+     * 解析流程变量中保存的整型用户 ID 列表（供 {@code chooseUnion_} 累选读取与校验共用）
+     */
+    public static List<Integer> extractChosenIntIds(Object variable) {
+        if (!(variable instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        List<Integer> result = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item instanceof Number n) {
+                result.add(n.intValue());
+            } else if (item != null) {
+                try {
+                    result.add(Integer.valueOf(String.valueOf(item).trim()));
+                } catch (NumberFormatException ignored) {
+                    // 忽略非法历史数据
+                }
+            }
+        }
+        return result.stream().distinct().toList();
+    }
+
+    /**
+     * 统一校验并构造发起阶段下一跳 {@code PREV_CHOOSE} 节点的流程变量（发起人为唯一决策者，恒触发离开）
      */
     public Map<String, Object> resolveAndValidateChooseVariables(List<UserTask> nextUserTasks,
                                                                  Map<String, List<Integer>> chosenByNode) {
+        return resolveAndAccumulateChooseVariables(null, nextUserTasks, chosenByNode, true, false);
+    }
+
+    /**
+     * 任务通过时按目标节点 {@code chooseMultiPolicy}（{@code last / union}）校验或累选 {@code PREV_CHOOSE} 审批人：
+     * <ul>
+     *   <li>{@code last}：仅 {@code willLeave == true} 时必填校验并写入 {@code choose_*}；非终签人直接跳过；</li>
+     *   <li>{@code union}：非终签人可选提名并去重累存入 {@code chooseUnion_*}；终签人合并校验非空后写入 {@code choose_*} 并清理暂存。</li>
+     * </ul>
+     */
+    public Map<String, Object> resolveAndAccumulateChooseVariables(Task task,
+                                                                   List<UserTask> nextUserTasks,
+                                                                   Map<String, List<Integer>> chosenByNode,
+                                                                   boolean willLeave,
+                                                                   boolean isCurrentMultiInstance) {
         Map<String, Object> variables = new HashMap<>();
-        if (CollectionUtils.isEmpty(nextUserTasks)) {
+        if (CollectionUtils.isEmpty(nextUserTasks) || (!willLeave && CollectionUtils.isEmpty(chosenByNode))) {
             return variables;
         }
-        for (UserTask userTask : nextUserTasks) {
-            ApprovalContext ctx = ApprovalContext.from(userTask);
+        RuntimeService runtimeService = (task == null || runtimeServiceProvider == null)
+                ? null
+                : runtimeServiceProvider.getIfAvailable();
+        String procInstId = task == null ? null : task.getProcessInstanceId();
+        String currentNodeId = task == null ? null : task.getTaskDefinitionKey();
+
+        for (UserTask nextTask : nextUserTasks) {
+            ApprovalContext ctx = ApprovalContext.from(nextTask);
             if (ctx == null || !ctx.isChoose()) {
                 continue;
             }
-            String nodeLabel = StringUtils.hasText(userTask.getName()) ? userTask.getName() : userTask.getId();
-            List<Integer> selected = chosenByNode == null ? null : chosenByNode.get(userTask.getId());
-            List<Integer> validSelected = selected == null
-                    ? List.of()
-                    : selected.stream().filter(Objects::nonNull).distinct().toList();
-            if (validSelected.isEmpty()) {
-                throw new BaseBusinessException("节点 [" + nodeLabel + "] 需要选择至少一名审批人");
-            }
-            if (!ctx.isChooseMultiple() && validSelected.size() != 1) {
-                throw new BaseBusinessException("节点 [" + nodeLabel + "] 仅允许选择 1 名审批人");
-            }
-            List<Integer> allowedIds = listCandidateUsersWithoutApplicant(ctx).stream()
-                    .map(UserSelectorVO::getId)
-                    .filter(Objects::nonNull)
-                    .toList();
-            for (Integer userId : validSelected) {
-                if (!allowedIds.contains(userId)) {
-                    throw new BaseBusinessException("节点 [" + nodeLabel + "] 所选审批人不在候选范围内");
+            String nodeLabel = StringUtils.hasText(nextTask.getName()) ? nextTask.getName() : nextTask.getId();
+            List<Integer> validSelected = extractValidSelected(chosenByNode, nextTask.getId());
+
+            if (ctx.isChooseMultiUnion()) {
+                if (!willLeave && validSelected.isEmpty()) {
+                    continue;
                 }
-            }
-            variables.put(ProcessConstants.VAR_CHOOSE_PREFIX + userTask.getId(), new ArrayList<>(validSelected));
-            if (ctx.isMultiInstance()) {
-                variables.put(ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + userTask.getId(), null);
+                if (!validSelected.isEmpty()) {
+                    validateSelectionCountAndPool(ctx, nodeLabel, validSelected);
+                }
+                String unionKey = ProcessConstants.VAR_CHOOSE_UNION_PREFIX + currentNodeId + "_" + nextTask.getId();
+                List<Integer> existing = (runtimeService != null && StringUtils.hasText(procInstId))
+                        ? extractChosenIntIds(runtimeService.getVariable(procInstId, unionKey))
+                        : List.of();
+                Set<Integer> mergedSet = new LinkedHashSet<>(existing);
+                mergedSet.addAll(validSelected);
+                List<Integer> merged = new ArrayList<>(mergedSet);
+
+                if (willLeave) {
+                    if (merged.isEmpty()) {
+                        throw new BaseBusinessException("节点 [" + nodeLabel + "] 需要选择至少一名审批人");
+                    }
+                    variables.put(ProcessConstants.VAR_CHOOSE_PREFIX + nextTask.getId(), merged);
+                    if (ctx.isMultiInstance()) {
+                        variables.put(ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + nextTask.getId(), null);
+                    }
+                    if (runtimeService != null && StringUtils.hasText(procInstId) && !existing.isEmpty()) {
+                        runtimeService.removeVariable(procInstId, unionKey);
+                    }
+                } else if (runtimeService != null && StringUtils.hasText(procInstId)) {
+                    runtimeService.setVariable(procInstId, unionKey, merged);
+                }
+            } else {
+                if (!willLeave) {
+                    continue;
+                }
+                if (validSelected.isEmpty()) {
+                    if (isCurrentMultiInstance && hasPreviousCompletion(runtimeService, task)) {
+                        throw new BaseBusinessException(
+                                "其他会签人已完成审批，您当前为本节点最终审批人，请刷新页面后选择下一节点审批人");
+                    }
+                    throw new BaseBusinessException("节点 [" + nodeLabel + "] 需要选择至少一名审批人");
+                }
+                validateSelectionCountAndPool(ctx, nodeLabel, validSelected);
+                variables.put(ProcessConstants.VAR_CHOOSE_PREFIX + nextTask.getId(), new ArrayList<>(validSelected));
+                if (ctx.isMultiInstance()) {
+                    variables.put(ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + nextTask.getId(), null);
+                }
             }
         }
         return variables;
+    }
+
+    private List<Integer> extractValidSelected(Map<String, List<Integer>> chosenByNode, String nodeId) {
+        List<Integer> selected = chosenByNode == null ? null : chosenByNode.get(nodeId);
+        return selected == null
+                ? List.of()
+                : selected.stream().filter(Objects::nonNull).distinct().toList();
+    }
+
+    private void validateSelectionCountAndPool(ApprovalContext ctx, String nodeLabel, List<Integer> validSelected) {
+        if (!ctx.isChooseMultiple() && validSelected.size() != 1) {
+            throw new BaseBusinessException("节点 [" + nodeLabel + "] 仅允许选择 1 名审批人");
+        }
+        Set<Integer> allowedIds = listCandidateUsersWithoutApplicant(ctx).stream()
+                .map(UserSelectorVO::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        for (Integer userId : validSelected) {
+            if (!allowedIds.contains(userId)) {
+                throw new BaseBusinessException("节点 [" + nodeLabel + "] 所选审批人不在候选范围内");
+            }
+        }
+    }
+
+    private boolean hasPreviousCompletion(RuntimeService runtimeService, Task task) {
+        if (runtimeService == null || task == null || !StringUtils.hasText(task.getExecutionId())) {
+            return false;
+        }
+        return toInt(runtimeService.getVariable(task.getExecutionId(), "nrOfCompletedInstances")) > 0;
     }
 
     /**

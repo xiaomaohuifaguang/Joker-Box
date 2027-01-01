@@ -51,6 +51,24 @@ public class ProcessInstanceDetailVO extends ProcessInstanceVO {
     @Schema(description = "当前抄送选人范围（草稿态：all / same_org / specified；任务办理态：all / same_org / candidate_pool / specified）")
     private String copyScope;
 
+    @Schema(description = "当前任务加签选人范围（all / same_org / candidate_pool / specified）")
+    private String addSignScope;
+
+    @Schema(description = "当前任务允许的加签方式列表（单人/认领：[before, after]；多实例：[before, after, parallel]）")
+    private List<String> allowedAddSignTypes;
+
+    @Schema(description = "当前任务所处的临时加签方式（before-前加签 / after-后加签）")
+    private String addSignType;
+
+    @Schema(description = "当前任务加签发起人用户 ID")
+    private String addSignFromUserId;
+
+    @Schema(description = "当前任务加签发起人昵称")
+    private String addSignFromUserName;
+
+    @Schema(description = "当前临时加签链在当前办理人之后剩余待审人数（0 表示当前为链尾最后一人）")
+    private Integer addSignPendingCount;
+
     @Schema(description = "当前任务允许的操作按钮列表")
     private List<String> buttonActions;
 

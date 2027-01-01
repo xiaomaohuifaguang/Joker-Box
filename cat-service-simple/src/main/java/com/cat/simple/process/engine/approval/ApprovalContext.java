@@ -1,5 +1,6 @@
 package com.cat.simple.process.engine.approval;
 
+import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.enums.ApprovalModeEnum;
 import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.BackReturnStrategyEnum;
@@ -44,17 +45,20 @@ public record ApprovalContext(
         String backParallelPolicy,
         ActionScopeConfig transferConfig,
         ActionScopeConfig delegateConfig,
-        ActionScopeConfig copyConfig
+        ActionScopeConfig copyConfig,
+        ActionScopeConfig addSignConfig,
+        String chooseMultiPolicy
 ) {
 
     public ApprovalContext {
         transferConfig = transferConfig == null ? ActionScopeConfig.DEFAULT : transferConfig;
         delegateConfig = delegateConfig == null ? ActionScopeConfig.DEFAULT : delegateConfig;
         copyConfig = copyConfig == null ? ActionScopeConfig.DEFAULT : copyConfig;
+        addSignConfig = addSignConfig == null ? ActionScopeConfig.DEFAULT : addSignConfig;
     }
 
     /**
-     * 转办/委派/抄送选人范围与独立候选池配置
+     * 转办/委派/抄送/加签选人范围与独立候选池配置
      */
     public record ActionScopeConfig(
             String scope,
@@ -105,7 +109,7 @@ public record ApprovalContext(
     }
 
     /**
-     * 19 参便利构造器（不含转办/委派/抄送范围扩展字段）
+     * 19 参便利构造器（不含转办/委派/抄送/加签与多前置选人扩展字段）
      */
     public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
                            ApprovalModeEnum approvalMode,
@@ -130,11 +134,12 @@ public record ApprovalContext(
                 passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
                 backReturnStrategy, backGatewayGuard, backTargetAllowed, backCandidateNodeIds,
                 backMultiInstancePolicy, backParallelPolicy,
-                ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT);
+                ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT,
+                ActionScopeConfig.DEFAULT, null);
     }
 
     /**
-     * 13 参便利构造器（退回增强与转办/委派/抄送扩展字段使用默认行为）
+     * 13 参便利构造器（退回增强与动作范围扩展字段使用默认行为）
      */
     public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
                            ApprovalModeEnum approvalMode,
@@ -152,7 +157,8 @@ public record ApprovalContext(
         this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
                 passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
                 null, null, null, List.of(), null, null,
-                ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT);
+                ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT,
+                ActionScopeConfig.DEFAULT, null);
     }
 
     /**
@@ -193,7 +199,9 @@ public record ApprovalContext(
                 readText(map, BACK_PARALLEL_POLICY.getCode()),
                 readScopeConfig(map, TRANSFER_SCOPE, TRANSFER_USERS, TRANSFER_ROLES, TRANSFER_GROUPS, TRANSFER_DEPTS),
                 readScopeConfig(map, DELEGATE_SCOPE, DELEGATE_USERS, DELEGATE_ROLES, DELEGATE_GROUPS, DELEGATE_DEPTS),
-                readScopeConfig(map, COPY_SCOPE, COPY_USERS, COPY_ROLES, COPY_GROUPS, COPY_DEPTS)
+                readScopeConfig(map, COPY_SCOPE, COPY_USERS, COPY_ROLES, COPY_GROUPS, COPY_DEPTS),
+                readScopeConfig(map, ADD_SIGN_SCOPE, ADD_SIGN_USERS, ADD_SIGN_ROLES, ADD_SIGN_GROUPS, ADD_SIGN_DEPTS),
+                readText(map, CHOOSE_MULTI_POLICY.getCode())
         );
     }
 
@@ -228,6 +236,10 @@ public record ApprovalContext(
         return approvalMode != null && approvalMode.isMultiInstance();
     }
 
+    public boolean isSequential() {
+        return approvalMode == ApprovalModeEnum.SEQUENTIAL_COUNTERSIGN;
+    }
+
     public boolean isCountersign() {
         return approvalMode != null && approvalMode.isCountersign();
     }
@@ -258,6 +270,29 @@ public record ApprovalContext(
 
     public boolean supportsPassRate() {
         return approvalMode != null && approvalMode.supportsPassRate();
+    }
+
+    /**
+     * 解析多前置审批人指定聚合策略（默认 {@code last}，仅多人模式支持 {@code union}）
+     */
+    public String resolvedChooseMultiPolicy() {
+        if (isMultiInstance() && ProcessConstants.CHOOSE_MULTI_UNION.equalsIgnoreCase(chooseMultiPolicy)) {
+            return ProcessConstants.CHOOSE_MULTI_UNION;
+        }
+        return ProcessConstants.CHOOSE_MULTI_LAST;
+    }
+
+    public boolean isChooseMultiUnion() {
+        return isChoose() && ProcessConstants.CHOOSE_MULTI_UNION.equals(resolvedChooseMultiPolicy());
+    }
+
+    /**
+     * 当前节点按办理模式支持的加签方式列表（单人/认领：before/after；多实例：before/after/parallel）
+     */
+    public List<String> allowedAddSignTypes() {
+        return isMultiInstance()
+                ? List.of(ProcessConstants.ADD_SIGN_BEFORE, ProcessConstants.ADD_SIGN_AFTER, ProcessConstants.ADD_SIGN_PARALLEL)
+                : List.of(ProcessConstants.ADD_SIGN_BEFORE, ProcessConstants.ADD_SIGN_AFTER);
     }
 
     /**

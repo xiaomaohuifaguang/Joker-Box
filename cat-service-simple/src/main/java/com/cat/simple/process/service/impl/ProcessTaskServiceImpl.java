@@ -8,6 +8,7 @@ import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
+import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
@@ -20,6 +21,7 @@ import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.convert.ProcessConvert;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
+import com.cat.simple.process.model.dto.ProcessTaskAddSignDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
 import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
@@ -152,6 +154,11 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
     }
 
     @Override
+    public void addSign(ProcessTaskAddSignDTO dto) {
+        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
+    }
+
+    @Override
     public List<BackTargetNodeVO> getAvailableBackTargets(String taskId) {
         return backEngine.getAvailableBackTargets(taskId);
     }
@@ -171,10 +178,17 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
     }
 
     private PageResult<ProcessTaskVO> toTaskPageResult(IPage<ProcessTaskRow> mpPage) {
-        List<ProcessTaskVO> records = ProcessConvert.INSTANCE.toTaskVOList(mpPage.getRecords());
+        List<ProcessTaskRow> rows = mpPage.getRecords();
+        List<ProcessTaskVO> records = ProcessConvert.INSTANCE.toTaskVOList(rows);
         if (!records.isEmpty()) {
             Set<String> userIds = new LinkedHashSet<>();
-            for (ProcessTaskVO vo : records) {
+            for (int i = 0; i < records.size(); i++) {
+                ProcessTaskVO vo = records.get(i);
+                AddSignState addSignState = AddSignState.fromJson(rows.get(i).getAddSignStateJson());
+                if (addSignState != null) {
+                    vo.setAddSignType(addSignState.mode())
+                            .setAddSignFromUserId(addSignState.fromUserId());
+                }
                 if (StringUtils.hasText(vo.getCreateBy())) {
                     userIds.add(vo.getCreateBy());
                 }
@@ -183,6 +197,9 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
                 }
                 if (StringUtils.hasText(vo.getAssignee())) {
                     userIds.add(vo.getAssignee());
+                }
+                if (StringUtils.hasText(vo.getAddSignFromUserId())) {
+                    userIds.add(vo.getAddSignFromUserId());
                 }
             }
             Map<String, String> nameMap = userNameHelper.resolveUserNames(userIds);
@@ -195,6 +212,9 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
                 }
                 if (StringUtils.hasText(vo.getAssignee())) {
                     vo.setAssigneeName(nameMap.getOrDefault(vo.getAssignee(), vo.getAssignee()));
+                }
+                if (StringUtils.hasText(vo.getAddSignFromUserId())) {
+                    vo.setAddSignFromUserName(nameMap.getOrDefault(vo.getAddSignFromUserId(), vo.getAddSignFromUserId()));
                 }
                 vo.setProcessCategoryName(ProcessCategoryEnum.nameOf(vo.getProcessCategory()));
             }

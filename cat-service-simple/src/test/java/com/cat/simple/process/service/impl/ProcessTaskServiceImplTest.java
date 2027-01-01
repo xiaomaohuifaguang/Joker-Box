@@ -6,6 +6,7 @@ import com.cat.common.model.page.PageResult;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
+import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
@@ -15,6 +16,7 @@ import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
+import com.cat.simple.process.model.dto.ProcessTaskAddSignDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
 import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
@@ -118,7 +120,12 @@ class ProcessTaskServiceImplTest {
         when(permissionService.hasCode("process:approval:oa")).thenReturn(true);
         Page<ProcessTaskRow> emptyPage = new Page<>(1, 10, 0);
         emptyPage.setRecords(List.of());
-        when(processTaskMapper.selectApprovalTodoTaskPage(any(), any(), eq("10"))).thenReturn(emptyPage);
+        Page<ProcessTaskRow> todoPage = new Page<>(1, 10, 1);
+        todoPage.setRecords(List.of(new ProcessTaskRow()
+                .setTaskId("t-todo-as").setInstanceId(77).setProcessCategory("oa")
+                .setCreateBy("8").setAssignee("10")
+                .setAddSignStateJson(new AddSignState("before", "15", List.of()).toJson())));
+        when(processTaskMapper.selectApprovalTodoTaskPage(any(), any(), eq("10"))).thenReturn(todoPage);
         when(processTaskMapper.selectApprovalToClaimTaskPage(any(), any(), eq("10"))).thenReturn(emptyPage);
 
         Page<ProcessTaskRow> delegatedPage = new Page<>(1, 10, 1);
@@ -128,11 +135,14 @@ class ProcessTaskServiceImplTest {
         when(processTaskMapper.selectApprovalDelegatedTaskPage(any(), any(), eq("10"))).thenReturn(delegatedPage);
         when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("8", "发起人", "10", "张三", "15", "王五"));
 
-        // 缺省 tab 默认 todo
+        // 缺省 tab 默认 todo，且自动解析 addSignStateJson 并批量回填加签发起人昵称
         ApprovalTaskQueryDTO todoQuery = new ApprovalTaskQueryDTO();
         todoQuery.setProcessCategory("oa");
-        service.queryApprovalTaskPage(todoQuery);
+        PageResult<ProcessTaskVO> todoResult = service.queryApprovalTaskPage(todoQuery);
         verify(processTaskMapper).selectApprovalTodoTaskPage(any(), any(), eq("10"));
+        assertEquals("before", todoResult.getRecords().get(0).getAddSignType());
+        assertEquals("15", todoResult.getRecords().get(0).getAddSignFromUserId());
+        assertEquals("王五", todoResult.getRecords().get(0).getAddSignFromUserName());
 
         ApprovalTaskQueryDTO claimQuery = new ApprovalTaskQueryDTO().setTab("to_claim");
         claimQuery.setProcessCategory("oa");
@@ -180,6 +190,7 @@ class ProcessTaskServiceImplTest {
         ProcessTaskDelegateDTO delegate = new ProcessTaskDelegateDTO();
         ProcessTaskResolveDelegateDTO resolveDelegate = new ProcessTaskResolveDelegateDTO();
         ProcessTaskCopyDTO copy = new ProcessTaskCopyDTO();
+        ProcessTaskAddSignDTO addSign = new ProcessTaskAddSignDTO();
 
         service.claim(claim);
         service.pass(pass);
@@ -189,6 +200,7 @@ class ProcessTaskServiceImplTest {
         service.delegate(delegate);
         service.resolveDelegate(resolveDelegate);
         service.copy(copy);
+        service.addSign(addSign);
 
         verify(actionDispatcher).dispatch(claim, "10");
         verify(actionDispatcher).dispatch(pass, "10");
@@ -198,6 +210,7 @@ class ProcessTaskServiceImplTest {
         verify(actionDispatcher).dispatch(delegate, "10");
         verify(actionDispatcher).dispatch(resolveDelegate, "10");
         verify(actionDispatcher).dispatch(copy, "10");
+        verify(actionDispatcher).dispatch(addSign, "10");
 
         Task task = mock(Task.class);
         ApprovalContext approvalCtx = mock(ApprovalContext.class);

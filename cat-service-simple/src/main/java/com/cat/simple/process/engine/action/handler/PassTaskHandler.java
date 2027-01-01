@@ -4,6 +4,7 @@ import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.AbstractTaskActionHandler;
+import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
@@ -20,21 +21,19 @@ import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.service.ProcessFormService;
 import org.flowable.bpmn.model.UserTask;
-import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.Task;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
+import org.springframework.util.CollectionUtils;
 
-import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 审批通过任务处理器（支持重提直返栈消费、多实例会签完成预判与网关防绕过降级）
+ * 审批通过任务处理器（支持前/后加签链推进、多前置 {@code prev_choose} 聚合、重提直返栈消费与网关防绕过降级）
  */
 @Component
 public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDTO> {
@@ -42,7 +41,6 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
     private static final String GATEWAY_DEGRADE_REASON = "表单条件字段变更导致网关路由变化，已自动转为按原流程重走";
 
     private final ObjectProvider<TaskService> taskServiceProvider;
-    private final ObjectProvider<RuntimeService> runtimeServiceProvider;
     private final ProcessFormService processFormService;
     private final FlowableFacade flowableFacade;
     private final CandidateResolver candidateResolver;
@@ -55,7 +53,6 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
                            HandleInfoRecorder recorder,
                            ProcessHookDispatcher hookDispatcher,
                            ObjectProvider<TaskService> taskServiceProvider,
-                           ObjectProvider<RuntimeService> runtimeServiceProvider,
                            ProcessFormService processFormService,
                            FlowableFacade flowableFacade,
                            CandidateResolver candidateResolver,
@@ -64,7 +61,6 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
                            BackGatewayGuardSupport gatewayGuardSupport) {
         super(guard, recorder, hookDispatcher);
         this.taskServiceProvider = taskServiceProvider;
-        this.runtimeServiceProvider = runtimeServiceProvider;
         this.processFormService = processFormService;
         this.flowableFacade = flowableFacade;
         this.candidateResolver = candidateResolver;
@@ -83,7 +79,7 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
                            ProcessFormService processFormService,
                            FlowableFacade flowableFacade,
                            CandidateResolver candidateResolver) {
-        this(guard, recorder, hookDispatcher, taskServiceProvider, null,
+        this(guard, recorder, hookDispatcher, taskServiceProvider,
                 processFormService, flowableFacade, candidateResolver, null, null, null);
     }
 
@@ -117,13 +113,70 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
                     operatorUserId);
         }
 
-        BackReturnFrame pendingFrame = backEngine == null ? null : backEngine.findPendingDirectReturnFrame(task);
-        if (pendingFrame != null) {
-            return handleWithPendingDirectReturn(taskService, instance, definition, task, request, pendingFrame);
+        // 1. 处于前/后加签依次审批链中：按加签链推进或归还
+        AddSignState addSignState = guard.getTaskAddSignState(task.getId());
+        if (addSignState != null && addSignState.isBefore()) {
+            advanceOrReturnBeforeAddSign(taskService, task, addSignState);
+            return buildAddSignExtra(addSignState);
+        }
+        if (addSignState != null && addSignState.isAfter() && addSignState.hasPending()) {
+            // 后加签非链尾：如遇下一跳 prev_choose(union) 可选累选提名，随后转交链上下一位加签人
+            if (!CollectionUtils.isEmpty(request.getNodeCandidateUsersChoose())) {
+                List<UserTask> nextUserTasks = flowableFacade.findNextUserTasks(
+                        definition.getProcessKey(), instance.getProcessDefinitionVersion(), task.getTaskDefinitionKey());
+                candidateResolver.resolveAndAccumulateChooseVariables(
+                        task, nextUserTasks, request.getNodeCandidateUsersChoose(), false, false);
+            }
+            AddSignState nextState = addSignState.advance();
+            taskService.setVariableLocal(task.getId(), ProcessConstants.VAR_TASK_ADD_SIGN_STATE, nextState.toJson());
+            taskService.setAssignee(task.getId(), addSignState.nextAssignee());
+            return buildAddSignExtra(addSignState);
+        }
+        if (addSignState != null && addSignState.isAfter()) {
+            // 后加签链尾最后一人：清理加签状态后汇入正常节点完成/直返逻辑
+            taskService.removeVariableLocal(task.getId(), ProcessConstants.VAR_TASK_ADD_SIGN_STATE);
         }
 
-        completeNormally(taskService, instance, definition, task, request);
-        return null;
+        // 2. 正常任务通过或后加签链尾完成
+        boolean isMultiInstance = flowableFacade.isMultiInstance(task);
+        ApprovalContext approvalCtx = isMultiInstance ? flowableFacade.getApprovalContext(task) : null;
+        boolean willLeave = !isMultiInstance || candidateResolver.willLeaveNodeOnThisPass(task, approvalCtx, null);
+
+        BackReturnFrame pendingFrame = backEngine == null ? null : backEngine.findPendingDirectReturnFrame(task);
+        Map<String, Object> extra;
+        if (pendingFrame != null) {
+            extra = handleWithPendingDirectReturn(
+                    taskService, instance, definition, task, request, pendingFrame, willLeave, isMultiInstance);
+        } else {
+            completeNormally(taskService, instance, definition, task, request, willLeave, isMultiInstance);
+            extra = null;
+        }
+        if (addSignState != null) {
+            Map<String, Object> merged = buildAddSignExtra(addSignState);
+            if (extra != null) {
+                merged.putAll(extra);
+            }
+            return merged;
+        }
+        return extra;
+    }
+
+    private void advanceOrReturnBeforeAddSign(TaskService taskService, Task task, AddSignState state) {
+        AddSignState nextState = state.advance();
+        if (nextState != null) {
+            taskService.setVariableLocal(task.getId(), ProcessConstants.VAR_TASK_ADD_SIGN_STATE, nextState.toJson());
+            taskService.setAssignee(task.getId(), state.nextAssignee());
+        } else {
+            taskService.removeVariableLocal(task.getId(), ProcessConstants.VAR_TASK_ADD_SIGN_STATE);
+            taskService.setAssignee(task.getId(), state.fromUserId());
+        }
+    }
+
+    private Map<String, Object> buildAddSignExtra(AddSignState state) {
+        Map<String, Object> extra = new LinkedHashMap<>(2);
+        extra.put("addSignType", state.mode());
+        extra.put("addSignFromUserId", state.fromUserId());
+        return extra;
     }
 
     private Map<String, Object> handleWithPendingDirectReturn(TaskService taskService,
@@ -131,9 +184,17 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
                                                               ProcessDefinitionDO definition,
                                                               Task task,
                                                               ProcessTaskPassDTO request,
-                                                              BackReturnFrame pendingFrame) {
+                                                              BackReturnFrame pendingFrame,
+                                                              boolean willLeave,
+                                                              boolean isMultiInstance) {
         // 多实例会签节点：若本次通过尚未满足离开条件，仅正常完成当前子任务，保留直返栈待节点真正离开时消费
-        if (!willLeaveNodeOnThisPass(task)) {
+        if (!willLeave) {
+            if (pendingFrame.gatewayGuardEnabled() && !CollectionUtils.isEmpty(request.getNodeCandidateUsersChoose())) {
+                List<UserTask> nextUserTasks = flowableFacade.findNextUserTasks(
+                        definition.getProcessKey(), instance.getProcessDefinitionVersion(), task.getTaskDefinitionKey());
+                candidateResolver.resolveAndAccumulateChooseVariables(
+                        task, nextUserTasks, request.getNodeCandidateUsersChoose(), false, isMultiInstance);
+            }
             taskService.complete(task.getId());
             return null;
         }
@@ -159,7 +220,7 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
         if (stackManager != null) {
             stackManager.clearBranch(task.getProcessInstanceId(), pendingFrame.branchScopeId());
         }
-        completeNormally(taskService, instance, definition, task, request);
+        completeNormally(taskService, instance, definition, task, request, true, isMultiInstance);
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("directReturnDegraded", true);
         extra.put("originalReturnToNodeId", pendingFrame.returnToNodeId());
@@ -172,32 +233,14 @@ public class PassTaskHandler extends AbstractTaskActionHandler<ProcessTaskPassDT
                                   ProcessInstanceDO instance,
                                   ProcessDefinitionDO definition,
                                   Task task,
-                                  ProcessTaskPassDTO request) {
+                                  ProcessTaskPassDTO request,
+                                  boolean willLeave,
+                                  boolean isMultiInstance) {
         List<UserTask> nextUserTasks = flowableFacade.findNextUserTasks(
                 definition.getProcessKey(), instance.getProcessDefinitionVersion(), task.getTaskDefinitionKey());
-        Map<String, Object> variables = candidateResolver.resolveAndValidateChooseVariables(
-                nextUserTasks, request.getNodeCandidateUsersChoose());
+        Map<String, Object> variables = candidateResolver.resolveAndAccumulateChooseVariables(
+                task, nextUserTasks, request.getNodeCandidateUsersChoose(), willLeave, isMultiInstance);
         taskService.complete(task.getId(), variables);
-    }
-
-    private boolean willLeaveNodeOnThisPass(Task task) {
-        if (!flowableFacade.isMultiInstance(task)) {
-            return true;
-        }
-        ApprovalContext ctx = flowableFacade.getApprovalContext(task);
-        if (ctx == null || ctx.isOrSign()) {
-            return true;
-        }
-        RuntimeService runtimeService = runtimeServiceProvider == null ? null : runtimeServiceProvider.getIfAvailable();
-        if (runtimeService == null || !StringUtils.hasText(task.getExecutionId())) {
-            return true;
-        }
-        int completed = CandidateResolver.toInt(runtimeService.getVariable(task.getExecutionId(), "nrOfCompletedInstances"));
-        int total = CandidateResolver.toInt(runtimeService.getVariable(task.getExecutionId(), "nrOfInstances"));
-        int preApproved = CandidateResolver.toInt(runtimeService.getVariable(
-                task.getProcessInstanceId(), ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + task.getTaskDefinitionKey()));
-        BigDecimal effectiveRate = ctx.supportsPassRate() ? ctx.passRate() : BigDecimal.ONE;
-        return CandidateResolver.isPassRateMet(completed + 1, total, preApproved, effectiveRate);
     }
 
 }

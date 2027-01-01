@@ -42,6 +42,7 @@ public class BackTaskHandler extends AbstractTaskActionHandler<ProcessTaskBackDT
 
     @Override
     protected Map<String, Object> doExecute(TaskExecutionContext ctx, ProcessTaskBackDTO request, String operatorUserId) {
+        guard.assertNotInAddSign(ctx.task(), "驳回");
         BackResult result = backEngine.back(ctx.task(), request, ctx.instance(), operatorUserId);
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("targetNodeId", result.targetNodeId());

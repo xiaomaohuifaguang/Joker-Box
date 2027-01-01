@@ -59,13 +59,17 @@
         ORDER BY task.CREATE_TIME_ DESC
     </select>
 
-    <!-- 审批中心·待审批任务分页（排除 applyNode） -->
+    <!-- 审批中心·待审批任务分页（排除 applyNode；左连单条读取 task-local addSignState，零 N+1） -->
     <select id="selectApprovalTodoTaskPage" resultType="com.cat.simple.process.model.entity.ProcessTaskRow">
-        SELECT <include refid="baseTaskColumns"/>
+        SELECT <include refid="baseTaskColumns"/>,
+               add_sign_var.TEXT_ AS add_sign_state_json
         FROM ACT_RU_TASK task
         INNER JOIN cat_process_instance cpi
             ON cpi.process_instance_id = task.PROC_INST_ID_ AND cpi.deleted = '0'
         INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        LEFT JOIN ACT_RU_VARIABLE add_sign_var
+            ON add_sign_var.TASK_ID_ = task.ID_
+           AND add_sign_var.NAME_ = 'addSignState'
         WHERE task.ASSIGNEE_ = #{userId}
           AND task.TASK_DEF_KEY_ &lt;&gt; 'applyNode'
         <include refid="commonTaskFilters"/>

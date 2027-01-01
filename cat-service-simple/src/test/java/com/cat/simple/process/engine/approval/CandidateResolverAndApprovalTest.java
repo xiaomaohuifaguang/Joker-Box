@@ -49,6 +49,8 @@ class CandidateResolverAndApprovalTest {
     @Mock
     private ObjectProvider<RuntimeService> runtimeServiceProvider;
     @Mock
+    private RuntimeService runtimeService;
+    @Mock
     private ProcessInstanceMapper processInstanceMapper;
     @Mock
     private UserService userService;
@@ -58,6 +60,7 @@ class CandidateResolverAndApprovalTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(runtimeServiceProvider.getIfAvailable()).thenReturn(runtimeService);
         candidateResolver = new CandidateResolver(
                 repositoryServiceProvider, runtimeServiceProvider, processInstanceMapper, userService);
     }
@@ -253,12 +256,17 @@ class CandidateResolverAndApprovalTest {
         when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
 
         TaskAssigneeScopeResolver scopeResolver = new TaskAssigneeScopeResolver(
-                candidateResolver, facade, userService, orgService, taskServiceProvider);
+                candidateResolver, facade, userService, orgService, taskServiceProvider, runtimeServiceProvider);
 
         Task task = mock(Task.class);
+        when(task.getId()).thenReturn("t-scope-1");
+        when(task.getExecutionId()).thenReturn("exec-scope-1");
         when(task.getProcessInstanceId()).thenReturn("pi-1");
         when(task.getTaskDefinitionKey()).thenReturn("u1");
-        when(facade.isMultiInstance(task)).thenReturn(true);
+        when(runtimeService.getVariable("exec-scope-1", "loopCounter")).thenReturn(0);
+        when(runtimeService.getVariable("pi-1", ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + "u1")).thenReturn(null);
+        when(runtimeService.getVariable("pi-1", ProcessConstants.VAR_CACHE_ASSIGNEES_PREFIX + "u1"))
+                .thenReturn(List.of("10", "50"));
 
         Task sibling = mock(Task.class);
         when(sibling.getAssignee()).thenReturn("20");
@@ -282,9 +290,9 @@ class CandidateResolverAndApprovalTest {
                 selector(10, "u10"), selector(20, "u20"), selector(30, "u30"),
                 selector(40, "u40"), selector(50, "u50")));
 
-        // 弹窗懒加载应自动剔除当前办理人 10、同会签活跃受托人 20、同会签 PENDING 原委派人 30
+        // 弹窗懒加载应自动剔除当前办理人 10、同会签活跃受托人 20、同会签 PENDING 原委派人 30 及顺序会签后续待审人 50
         List<UserSelectorVO> candidates = scopeResolver.listActionCandidates(task, ctx, "transfer", "10");
-        assertEquals(List.of(40, 50), candidates.stream().map(UserSelectorVO::getId).toList());
+        assertEquals(List.of(40), candidates.stream().map(UserSelectorVO::getId).toList());
 
         // 同会签已有活跃待办人 20 禁止转办
         assertThrows(BaseBusinessException.class,
@@ -355,6 +363,93 @@ class CandidateResolverAndApprovalTest {
                 .stream().map(UserSelectorVO::getId).toList());
         assertThrows(BaseBusinessException.class,
                 () -> scopeResolver.validateAndResolveStartCopyTargets(ApprovalContext.StartCopyConfig.DISABLED, List.of(20), "10"));
+
+        // 加签 action="add_sign"：剔除本人、同会签活跃人 20/30 及顺序会签后续人员 50，且在加签链中禁止查询候选人
+        ut.getExtensionElements().remove("actionButtons");
+        addExt(ut, "actionButtons", "pass,transfer,delegate,copy,add_sign");
+        addExt(ut, "addSignScope", "specified");
+        addExt(ut, "addSignUsers", "10,20,30,40,50");
+        ApprovalContext addSignCtx = ApprovalContext.from(ut);
+        List<UserSelectorVO> addSignCands = scopeResolver.listActionCandidates(task, addSignCtx, "add_sign", "10");
+        assertEquals(List.of(40), addSignCands.stream().map(UserSelectorVO::getId).toList());
+        when(userService.selectorInitByIds(List.of(40))).thenReturn(List.of(selector(40, "u40")));
+        assertEquals(List.of(40), scopeResolver.validateAndResolveAddSignTargets(task, addSignCtx, List.of(40), "10")
+                .stream().map(UserSelectorVO::getId).toList());
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.validateAndResolveAddSignTargets(task, addSignCtx, List.of(50), "10"));
+
+        when(taskService.getVariableLocal("t-scope-1", ProcessConstants.VAR_TASK_ADD_SIGN_STATE))
+                .thenReturn(new AddSignState("before", "10", List.of()).toJson());
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.listActionCandidates(task, addSignCtx, "add_sign", "10"));
+    }
+
+    @Test
+    @DisplayName("多前置 prev_choose 聚合：last 终签人决定与 union 累选合并去重及办理态 NextUserTaskInfoVO 契约")
+    void prevChooseMultiPolicyLastAndUnionFlow() {
+        UserTask nextLast = userTaskWith("n_last", "prev_choose", "single", null);
+        nextLast.setName("总监终审");
+        addExt(nextLast, "candidateUsers", "10,20");
+
+        UserTask nextUnion = userTaskWith("n_union", "prev_choose", "countersign", null);
+        nextUnion.setName("多部门会签");
+        addExt(nextUnion, "candidateUsers", "10,20,30");
+        addExt(nextUnion, "chooseMultiPolicy", "union");
+
+        when(userService.selectorInitByIds(List.of(10, 20)))
+                .thenReturn(List.of(selector(10, "u10"), selector(20, "u20")));
+        when(userService.selectorInitByIds(List.of(10, 20, 30)))
+                .thenReturn(List.of(selector(10, "u10"), selector(20, "u20"), selector(30, "u30")));
+
+        // 1. FlowableFacade.toTaskNextUserTaskInfos：非终签人隐藏 last、展示 union 且可选填
+        FlowableFacade facade = new FlowableFacade(null, null, candidateResolver, null, null, null);
+        List<NextUserTaskInfoVO> nonLeaving = facade.toTaskNextUserTaskInfos(
+                List.of(nextLast, nextUnion), "cur", false, Map.of());
+        assertFalse(nonLeaving.get(0).isChooseSelectable());
+        assertFalse(nonLeaving.get(0).isChooseRequired());
+        assertNull(nonLeaving.get(0).getCandidateUsers());
+        assertTrue(nonLeaving.get(1).isChooseSelectable());
+        assertFalse(nonLeaving.get(1).isChooseRequired());
+        assertEquals("union", nonLeaving.get(1).getChooseMultiPolicy());
+        assertTrue(nonLeaving.get(1).getAccumulatedCandidateUserIds().isEmpty());
+
+        // 已有前序提名 [10] 时，即使终签人也不强拦再次必填
+        String unionKey = ProcessConstants.VAR_CHOOSE_UNION_PREFIX + "cur_n_union";
+        List<NextUserTaskInfoVO> leavingWithAcc = facade.toTaskNextUserTaskInfos(
+                List.of(nextLast, nextUnion), "cur", true, Map.of(unionKey, List.of(10)));
+        assertTrue(leavingWithAcc.get(0).isChooseSelectable());
+        assertTrue(leavingWithAcc.get(0).isChooseRequired());
+        assertEquals("last", leavingWithAcc.get(0).getChooseMultiPolicy());
+        assertTrue(leavingWithAcc.get(1).isChooseSelectable());
+        assertFalse(leavingWithAcc.get(1).isChooseRequired());
+        assertEquals(List.of(10), leavingWithAcc.get(1).getAccumulatedCandidateUserIds());
+
+        // 2. CandidateResolver.resolveAndAccumulateChooseVariables：非终签人跳过 last 并累存 union
+        Task task = mock(Task.class);
+        when(task.getProcessInstanceId()).thenReturn("pi-u");
+        when(task.getTaskDefinitionKey()).thenReturn("cur");
+        when(task.getExecutionId()).thenReturn("exec-u");
+        when(runtimeService.getVariable("pi-u", unionKey)).thenReturn(null);
+
+        Map<String, Object> nonLeavingVars = candidateResolver.resolveAndAccumulateChooseVariables(
+                task, List.of(nextLast, nextUnion), Map.of("n_union", List.of(10)), false, true);
+        assertTrue(nonLeavingVars.isEmpty());
+        verify(runtimeService).setVariable("pi-u", unionKey, List.of(10));
+
+        // 终签人合并 union [10] + [20, 10] -> [10, 20]，同时校验 last，并清理暂存 unionKey
+        when(runtimeService.getVariable("pi-u", unionKey)).thenReturn(List.of(10));
+        Map<String, Object> leavingVars = candidateResolver.resolveAndAccumulateChooseVariables(
+                task, List.of(nextLast, nextUnion), Map.of("n_last", List.of(20), "n_union", List.of(20, 10)), true, true);
+        assertEquals(List.of(20), leavingVars.get(ProcessConstants.VAR_CHOOSE_PREFIX + "n_last"));
+        assertEquals(List.of(10, 20), leavingVars.get(ProcessConstants.VAR_CHOOSE_PREFIX + "n_union"));
+        verify(runtimeService).removeVariable("pi-u", unionKey);
+
+        // 并行会签并发终签缺选 last 时给出友好刷新提示
+        when(runtimeService.getVariable("exec-u", "nrOfCompletedInstances")).thenReturn(1);
+        BaseBusinessException concurrentEx = assertThrows(BaseBusinessException.class,
+                () -> candidateResolver.resolveAndAccumulateChooseVariables(
+                        task, List.of(nextLast), Map.of(), true, true));
+        assertTrue(concurrentEx.getMessage().contains("请刷新页面"));
     }
 
     @Test

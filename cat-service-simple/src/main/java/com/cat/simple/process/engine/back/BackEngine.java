@@ -145,6 +145,7 @@ public class BackEngine {
         updateReturnStackOnBack(task, instance, currentCtx, targetUserTask, effectiveReturnStrategy,
                 operatorUserId, branchScopeId, !moveSingleBranch);
 
+        clearChooseUnionVariables(task.getProcessInstanceId(), task.getTaskDefinitionKey(), targetNodeId);
         moveExecutionsToTarget(task, targetNodeId, moveSingleBranch);
         reassignAfterBack(task.getProcessInstanceId(), targetUserTask, targetMultiInstance, assigneePolicy);
 
@@ -167,11 +168,12 @@ public class BackEngine {
             throw new BaseBusinessException("直返目标节点不存在或非用户任务: " + returnToNodeId);
         }
 
-        // 清理当前节点可能残留的 skip_approved 折算与覆写变量
+        // 清理当前节点可能残留的 skip_approved 折算、覆写与 prev_choose 并集累选变量
         requireRuntimeService().removeVariable(
                 procInstId, ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + currentTask.getTaskDefinitionKey());
         requireRuntimeService().removeVariable(
                 procInstId, ProcessConstants.VAR_MI_OVERRIDE_ASSIGNEES_PREFIX + currentTask.getTaskDefinitionKey());
+        clearChooseUnionVariables(procInstId, currentTask.getTaskDefinitionKey(), returnToNodeId);
 
         boolean targetMultiInstance = flowableFacade.isMultiInstance(currentTask.getProcessDefinitionId(), returnToNodeId);
         if (targetMultiInstance) {
@@ -353,6 +355,30 @@ public class BackEngine {
     }
 
     /* ========== 目标解析与不可逆/并行过滤 ========== */
+
+    private void clearChooseUnionVariables(String procInstId, String... nodeIds) {
+        RuntimeService runtimeService = runtimeServiceProvider.getIfAvailable();
+        if (runtimeService == null || !StringUtils.hasText(procInstId) || nodeIds == null || nodeIds.length == 0) {
+            return;
+        }
+        Map<String, Object> vars = runtimeService.getVariables(procInstId);
+        if (CollectionUtils.isEmpty(vars)) {
+            return;
+        }
+        List<String> toRemove = new ArrayList<>();
+        for (String key : vars.keySet()) {
+            for (String nodeId : nodeIds) {
+                if (StringUtils.hasText(nodeId)
+                        && key.startsWith(ProcessConstants.VAR_CHOOSE_UNION_PREFIX + nodeId + "_")) {
+                    toRemove.add(key);
+                    break;
+                }
+            }
+        }
+        if (!toRemove.isEmpty()) {
+            runtimeService.removeVariables(procInstId, toRemove);
+        }
+    }
 
     private BackReturnStrategyEnum resolveEffectiveReturnStrategy(ApprovalContext ctx, ProcessTaskBackDTO request) {
         BackReturnStrategyEnum configured = ctx.resolvedBackReturnStrategy();

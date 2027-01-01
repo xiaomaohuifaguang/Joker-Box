@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -142,16 +143,24 @@ public class FlowableFacade {
         return toNextUserTaskInfos(findStartNextUserTasks(processKey, version));
     }
 
-    public List<NextUserTaskInfoVO> findNextUserTaskInfos(String processKey, String version, String currentNodeId) {
-        return toNextUserTaskInfos(findNextUserTasks(processKey, version, currentNodeId));
-    }
-
     /**
-     * 按 Flowable 流程定义 ID 直接命中内存 {@link BpmnModel} 缓存查找下一跳用户任务信息（0 SQL）
+     * 按任务办理态（是否终签离开、已累选流程变量）组装下一跳用户任务候选信息（支持 {@code last / union} 策略）
      */
-    public List<NextUserTaskInfoVO> findNextUserTaskInfos(String flowableProcessDefinitionId, String currentNodeId) {
-        return toNextUserTaskInfos(findNextUserTasks(
-                bpmnModelGetter.getBpmnModel(flowableProcessDefinitionId), currentNodeId));
+    public List<NextUserTaskInfoVO> findTaskNextUserTaskInfos(String flowableProcessDefinitionId,
+                                                              String processKey,
+                                                              String version,
+                                                              String currentNodeId,
+                                                              boolean isLeavingVote,
+                                                              Map<String, Object> processVariables) {
+        List<UserTask> nextTasks;
+        if (StringUtils.hasText(flowableProcessDefinitionId)) {
+            nextTasks = findNextUserTasks(bpmnModelGetter.getBpmnModel(flowableProcessDefinitionId), currentNodeId);
+        } else if (StringUtils.hasText(processKey)) {
+            nextTasks = findNextUserTasks(processKey, version, currentNodeId);
+        } else {
+            return List.of();
+        }
+        return toTaskNextUserTaskInfos(nextTasks, currentNodeId, isLeavingVote, processVariables);
     }
 
     /**
@@ -188,6 +197,17 @@ public class FlowableFacade {
     }
 
     public List<NextUserTaskInfoVO> toNextUserTaskInfos(List<UserTask> userTasks) {
+        return toTaskNextUserTaskInfos(userTasks, null, true, null);
+    }
+
+    /**
+     * 任务办理态组装下一跳选人视图：按 {@code chooseMultiPolicy}（{@code last / union}）精确控制
+     * {@code chooseSelectable}、{@code chooseRequired} 与 {@code accumulatedCandidateUserIds}
+     */
+    public List<NextUserTaskInfoVO> toTaskNextUserTaskInfos(List<UserTask> userTasks,
+                                                            String currentNodeId,
+                                                            boolean isLeavingVote,
+                                                            Map<String, Object> processVariables) {
         if (CollectionUtils.isEmpty(userTasks)) {
             return List.of();
         }
@@ -197,16 +217,32 @@ public class FlowableFacade {
             if (ctx == null) {
                 continue;
             }
-            boolean chooseRequired = ctx.isChoose();
             NextUserTaskInfoVO info = new NextUserTaskInfoVO()
                     .setAssigneeStrategy(ctx.assigneeStrategy().getCode())
                     .setApprovalMode(ctx.approvalMode().getCode())
-                    .setChooseRequired(chooseRequired)
                     .setChooseMultiple(ctx.isChooseMultiple())
                     .setNodeId(userTask.getId())
                     .setNodeName(userTask.getName());
-            if (chooseRequired) {
-                info.setCandidateUsers(candidateResolver.listCandidateUsersWithoutApplicant(ctx));
+            if (ctx.isChoose()) {
+                if (ctx.isChooseMultiUnion()) {
+                    boolean hasCurrentNode = StringUtils.hasText(currentNodeId);
+                    List<Integer> accumulated = hasCurrentNode && processVariables != null
+                            ? CandidateResolver.extractChosenIntIds(
+                                    processVariables.get(ProcessConstants.VAR_CHOOSE_UNION_PREFIX + currentNodeId + "_" + userTask.getId()))
+                            : List.of();
+                    info.setChooseSelectable(true)
+                            .setChooseRequired(isLeavingVote && accumulated.isEmpty())
+                            .setChooseMultiPolicy(ProcessConstants.CHOOSE_MULTI_UNION)
+                            .setCandidateUsers(candidateResolver.listCandidateUsersWithoutApplicant(ctx));
+                    if (hasCurrentNode) {
+                        info.setAccumulatedCandidateUserIds(accumulated);
+                    }
+                } else if (isLeavingVote) {
+                    info.setChooseSelectable(true)
+                            .setChooseRequired(true)
+                            .setChooseMultiPolicy(ProcessConstants.CHOOSE_MULTI_LAST)
+                            .setCandidateUsers(candidateResolver.listCandidateUsersWithoutApplicant(ctx));
+                }
             }
             infos.add(info);
         }

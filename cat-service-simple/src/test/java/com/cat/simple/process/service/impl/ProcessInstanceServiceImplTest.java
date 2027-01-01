@@ -6,8 +6,13 @@ import com.cat.common.model.page.PageResult;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
+import com.cat.simple.process.engine.approval.AddSignState;
+import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
+import com.cat.simple.process.enums.ApprovalModeEnum;
+import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
@@ -54,6 +59,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -73,6 +79,7 @@ class ProcessInstanceServiceImplTest {
     @Mock private ProcessHandleInfoMapper processHandleInfoMapper;
     @Mock private ProcessCcMapper processCcMapper;
     @Mock private FlowableFacade flowableFacade;
+    @Mock private CandidateResolver candidateResolver;
     @Mock private BackEngine backEngine;
     @Mock private ProcessFormService processFormService;
     @Mock private ProcessUserNameHelper userNameHelper;
@@ -86,8 +93,8 @@ class ProcessInstanceServiceImplTest {
     void setUp() {
         service = new ProcessInstanceServiceImpl(
                 actionDispatcher, guard, processInstanceMapper, processTaskMapper, processDefinitionMapper,
-                processHandleInfoMapper, processCcMapper, flowableFacade, backEngine, processFormService,
-                userNameHelper, permissionService, taskServiceProvider, runtimeServiceProvider);
+                processHandleInfoMapper, processCcMapper, flowableFacade, candidateResolver, backEngine,
+                processFormService, userNameHelper, permissionService, taskServiceProvider, runtimeServiceProvider);
         loginAs(10, false);
     }
 
@@ -285,7 +292,7 @@ class ProcessInstanceServiceImplTest {
         // 仅 1 次 ACT_RU_TASK 查询、1 次批量昵称解析、不查 cat_process_definition
         verify(taskService, times(1)).createTaskQuery();
         verify(userNameHelper, times(1)).resolveUserNames(any());
-        verify(flowableFacade).findNextUserTaskInfos("proc_1:1:def-52", "deptApprove");
+        verify(flowableFacade).findTaskNextUserTaskInfos(eq("proc_1:1:def-52"), isNull(), eq("1"), eq("deptApprove"), anyBoolean(), any());
         verifyNoInteractions(processDefinitionMapper);
     }
 
@@ -334,10 +341,12 @@ class ProcessInstanceServiceImplTest {
         // 2. gatewayGuardEnabled = true → 照常透出 nextUserTaskInfos（直接按 procDefId 走内存 BpmnModel 缓存）
         when(backEngine.getPendingDirectReturn(eq(task), any()))
                 .thenReturn(new PendingDirectReturnVO("cfo", "CFO终审", true));
-        when(flowableFacade.findNextUserTaskInfos("proc_1:1:def-53", "applyNode"))
+        when(candidateResolver.willLeaveNodeOnThisPass(eq(task), any(), any())).thenReturn(true);
+        when(flowableFacade.findTaskNextUserTaskInfos(eq("proc_1:1:def-53"), isNull(), eq("1"), eq("applyNode"), eq(true), any()))
                 .thenReturn(List.of(new NextUserTaskInfoVO()
                         .setAssigneeStrategy("prev_choose")
                         .setApprovalMode("single")
+                        .setChooseSelectable(true)
                         .setChooseRequired(true)
                         .setChooseMultiple(false)
                         .setNodeId("mgr")
@@ -490,6 +499,64 @@ class ProcessInstanceServiceImplTest {
         BaseBusinessException ex = assertThrows(BaseBusinessException.class,
                 () -> service.markAllCcRead(new ProcessCcReadAllDTO().setProcessCategory("default")));
         assertEquals(403, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("info：临时加签态按节点交集收口按钮、透出加签发起人昵称并隐藏前加签下一跳选人")
+    void infoHandlesAddSignStateAndNormalAddSignConfig() {
+        ProcessInstanceRow row = new ProcessInstanceRow()
+                .setId(60).setProcessDefinitionId(1).setProcessDefinitionVersion("1")
+                .setProcessKey("proc_as").setProcessInstanceId("fi-60")
+                .setProcessStatus(ProcessStatusEnum.ACTIVE.getStatus()).setCreateBy("8");
+        when(processInstanceMapper.selectInstanceById(60)).thenReturn(row);
+
+        Task task = mock(Task.class);
+        when(task.getId()).thenReturn("task-60");
+        when(task.getName()).thenReturn("经理审批");
+        when(task.getProcessInstanceId()).thenReturn("fi-60");
+        when(task.getProcessDefinitionId()).thenReturn("proc_as:1:def-60");
+        when(task.getTaskDefinitionKey()).thenReturn("mgr");
+        when(task.getAssignee()).thenReturn("10");
+
+        TaskService taskService = mock(TaskService.class);
+        TaskQuery queryActiveList = mock(TaskQuery.class);
+        when(taskServiceProvider.getIfAvailable()).thenReturn(taskService);
+        when(taskService.createTaskQuery()).thenReturn(queryActiveList);
+        when(queryActiveList.processInstanceId("fi-60")).thenReturn(queryActiveList);
+        when(queryActiveList.list()).thenReturn(List.of(task));
+        when(flowableFacade.listHistoricActivities("fi-60")).thenReturn(List.of());
+        when(flowableFacade.buildProcessTrack(List.of())).thenReturn(new ProcessTrackVO());
+        when(processHandleInfoMapper.selectByProcessInstanceId(60)).thenReturn(List.of());
+        when(guard.resolveTaskRound(task)).thenReturn(1);
+
+        // 节点仅开启 pass/copy/add_sign（未开启 reject）
+        ApprovalContext nodeCtx = new ApprovalContext(
+                AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null,
+                List.of("10", "20"), List.of(), List.of(), List.of(),
+                BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "copy", "add_sign"), null, null, null);
+        when(flowableFacade.getApprovalContext(task)).thenReturn(nodeCtx);
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("8", "发起人", "10", "张三", "20", "李四"));
+
+        // 1. 前加签态（由 20 发起，剩余 1 人）：按钮取交集为 [pass, copy]（不含 reject），隐藏 nextUserTaskInfos
+        when(guard.getTaskAddSignState("task-60")).thenReturn(new AddSignState("before", "20", List.of("30")));
+        ProcessInstanceDetailVO beforeVo = service.info(60, "task-60");
+        assertEquals("before", beforeVo.getAddSignType());
+        assertEquals("20", beforeVo.getAddSignFromUserId());
+        assertEquals("李四", beforeVo.getAddSignFromUserName());
+        assertEquals(1, beforeVo.getAddSignPendingCount());
+        assertEquals(List.of("pass", "copy"), beforeVo.getButtonActions());
+        assertTrue(beforeVo.getNextUserTaskInfos().isEmpty());
+        assertNull(beforeVo.getAddSignScope());
+
+        // 2. 正常开启 add_sign 态：透出 addSignScope 与 allowedAddSignTypes=[before, after, parallel]
+        when(guard.getTaskAddSignState("task-60")).thenReturn(null);
+        when(candidateResolver.willLeaveNodeOnThisPass(eq(task), eq(nodeCtx), any())).thenReturn(false);
+        when(flowableFacade.findTaskNextUserTaskInfos(eq("proc_as:1:def-60"), isNull(), eq("1"), eq("mgr"), eq(false), any()))
+                .thenReturn(List.of());
+        ProcessInstanceDetailVO normalVo = service.info(60, "task-60");
+        assertEquals("all", normalVo.getAddSignScope());
+        assertEquals(List.of("before", "after", "parallel"), normalVo.getAllowedAddSignTypes());
+        assertNull(normalVo.getAddSignType());
     }
 
     private void loginAs(int userId, boolean admin) {

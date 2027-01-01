@@ -10,7 +10,9 @@ import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
+import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.enums.ApplicationInstanceTabEnum;
@@ -82,6 +84,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     private final ProcessHandleInfoMapper processHandleInfoMapper;
     private final ProcessCcMapper processCcMapper;
     private final FlowableFacade flowableFacade;
+    private final CandidateResolver candidateResolver;
     private final BackEngine backEngine;
     private final ProcessFormService processFormService;
     private final ProcessUserNameHelper userNameHelper;
@@ -402,12 +405,19 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
             throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "任务与当前流程实例不匹配");
         }
 
-        // 只要定位到任务即填充委派与当前办理人 ID（展示名在 info 末尾统一单次批量回填）
+        // 只要定位到任务即填充委派、当前办理人及临时加签状态（展示名在 info 末尾统一单次批量回填）
         if (task.getDelegationState() != null) {
             vo.setDelegationState(task.getDelegationState().name());
         }
         vo.setOwner(task.getOwner());
         vo.setAssignee(task.getAssignee());
+
+        AddSignState addSignState = guard.getTaskAddSignState(taskId);
+        if (addSignState != null) {
+            vo.setAddSignType(addSignState.mode())
+                    .setAddSignFromUserId(addSignState.fromUserId())
+                    .setAddSignPendingCount(addSignState.pendingCount());
+        }
 
         boolean isAssignee = currentUserId.equals(task.getAssignee());
         // 已是当前办理人时直接跳过冗余的候选人 JOIN 查询
@@ -417,14 +427,32 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
                 .singleResult() != null;
         boolean pendingDelegation = task.getDelegationState() == DelegationState.PENDING;
 
+        ApprovalContext approvalCtx = null;
         if (isAssignee || isCandidate) {
             vo.setTaskId(taskId);
             vo.setTaskName(task.getName());
             if (isAssignee && pendingDelegation) {
-                // 受托人办理 PENDING 委派任务：强制收口仅展示回复委派按钮，隐藏退回/转办/委派与下一跳选人
+                // 受托人办理 PENDING 委派任务：强制收口仅展示回复委派按钮，隐藏退回/转办/委派/加签与下一跳选人
                 vo.setButtonActions(List.of(ProcessConstants.ACTION_BUTTON_RESOLVE_DELEGATE));
+            } else if (addSignState != null) {
+                // 临时前/后加签链：按钮与原节点取交集（pass + 原节点含 reject/copy 则保留），禁驳回/转办/委派/二次加签
+                approvalCtx = flowableFacade.getApprovalContext(task);
+                List<String> origButtons = approvalCtx == null ? List.of() : approvalCtx.actionButtons();
+                List<String> restricted = new ArrayList<>(3);
+                restricted.add(ProcessConstants.ACTION_BUTTON_PASS);
+                if (origButtons.contains(ProcessConstants.ACTION_BUTTON_REJECT)) {
+                    restricted.add(ProcessConstants.ACTION_BUTTON_REJECT);
+                }
+                if (origButtons.contains(ProcessConstants.ACTION_BUTTON_COPY)) {
+                    restricted.add(ProcessConstants.ACTION_BUTTON_COPY);
+                    vo.setCopyScope(approvalCtx.copyConfig().resolvedScope().getCode());
+                }
+                vo.setButtonActions(restricted);
+                if (addSignState.isAfter() && !addSignState.hasPending()) {
+                    vo.setPendingDirectReturn(backEngine.getPendingDirectReturn(task, processVariables));
+                }
             } else {
-                ApprovalContext approvalCtx = flowableFacade.getApprovalContext(task);
+                approvalCtx = flowableFacade.getApprovalContext(task);
                 if (approvalCtx != null) {
                     List<String> buttons = approvalCtx.actionButtons();
                     vo.setButtonActions(buttons);
@@ -440,6 +468,10 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
                     if (buttons.contains(ProcessConstants.ACTION_BUTTON_COPY)) {
                         vo.setCopyScope(approvalCtx.copyConfig().resolvedScope().getCode());
                     }
+                    if (buttons.contains(ProcessConstants.ACTION_BUTTON_ADD_SIGN)) {
+                        vo.setAddSignScope(approvalCtx.addSignConfig().resolvedScope().getCode());
+                        vo.setAllowedAddSignTypes(approvalCtx.allowedAddSignTypes());
+                    }
                 }
                 vo.setPendingDirectReturn(backEngine.getPendingDirectReturn(task, processVariables));
             }
@@ -448,21 +480,24 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
         vo.setTaskForm(processFormService.renderTaskForm(
                 row.getId(), row.getProcessDefinitionId(), row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
 
-        PendingDirectReturnVO pendingDirectReturn = vo.getPendingDirectReturn();
+        boolean inBeforeAddSign = addSignState != null && addSignState.isBefore();
+        boolean inMiddleOfAfterAddSign = addSignState != null && addSignState.isAfter() && addSignState.hasPending();
+        PendingDirectReturnVO effectiveDirectReturn = vo.getPendingDirectReturn() != null
+                ? vo.getPendingDirectReturn()
+                : (inMiddleOfAfterAddSign ? backEngine.getPendingDirectReturn(task, processVariables) : null);
         if (!(isAssignee || isCandidate)
                 || (isAssignee && pendingDelegation)
-                || (pendingDirectReturn != null && !pendingDirectReturn.isGatewayGuardEnabled())) {
-            // 只读查看、受托人回复委派或未开启网关防绕过时无需展示下一跳选人框
+                || inBeforeAddSign
+                || (effectiveDirectReturn != null && !effectiveDirectReturn.isGatewayGuardEnabled())) {
+            // 只读查看、受托人回复委派、前加签或未开启网关防绕过时无需展示下一跳选人框
             vo.setNextUserTaskInfos(List.of());
-        } else if (StringUtils.hasText(task.getProcessDefinitionId())) {
-            vo.setNextUserTaskInfos(flowableFacade.findNextUserTaskInfos(
-                    task.getProcessDefinitionId(), task.getTaskDefinitionKey()));
         } else {
-            String processKey = resolveProcessKey(row);
-            if (StringUtils.hasText(processKey)) {
-                vo.setNextUserTaskInfos(flowableFacade.findNextUserTaskInfos(
-                        processKey, row.getProcessDefinitionVersion(), task.getTaskDefinitionKey()));
-            }
+            boolean isLeavingVote = !inMiddleOfAfterAddSign
+                    && candidateResolver.willLeaveNodeOnThisPass(task, approvalCtx, processVariables);
+            String fallbackKey = StringUtils.hasText(task.getProcessDefinitionId()) ? null : resolveProcessKey(row);
+            vo.setNextUserTaskInfos(flowableFacade.findTaskNextUserTaskInfos(
+                    task.getProcessDefinitionId(), fallbackKey, row.getProcessDefinitionVersion(),
+                    task.getTaskDefinitionKey(), isLeavingVote, processVariables));
         }
 
         ProcessTrackVO track = buildProcessTrack(row, historicActivities, preloadedHistory, activeTasks, processVariables);
@@ -530,6 +565,9 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
         if (StringUtils.hasText(vo.getAssignee())) {
             userIds.add(vo.getAssignee());
         }
+        if (StringUtils.hasText(vo.getAddSignFromUserId())) {
+            userIds.add(vo.getAddSignFromUserId());
+        }
         List<ProcessHandleInfoVO> records = vo.getProcessTrack() == null
                 ? Collections.emptyList()
                 : vo.getProcessTrack().getProcessHandleInfoList();
@@ -552,6 +590,9 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
         }
         if (StringUtils.hasText(vo.getAssignee())) {
             vo.setAssigneeName(nameMap.getOrDefault(vo.getAssignee(), vo.getAssignee()));
+        }
+        if (StringUtils.hasText(vo.getAddSignFromUserId())) {
+            vo.setAddSignFromUserName(nameMap.getOrDefault(vo.getAddSignFromUserId(), vo.getAddSignFromUserId()));
         }
         if (!CollectionUtils.isEmpty(records)) {
             for (ProcessHandleInfoVO r : records) {

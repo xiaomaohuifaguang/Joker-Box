@@ -59,6 +59,7 @@ public class DelegateTaskHandler extends AbstractTaskActionHandler<ProcessTaskDe
         if (taskService == null) {
             throw new BaseBusinessException("Flowable 任务服务未启用");
         }
+        guard.assertNotInAddSign(ctx.task(), "委派");
         ApprovalContext approvalCtx = flowableFacade.getApprovalContext(ctx.task());
         UserSelectorVO target = scopeResolver.validateAndResolveTarget(
                 ctx.task(), approvalCtx, ProcessConstants.ACTION_BUTTON_DELEGATE,

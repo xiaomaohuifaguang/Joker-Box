@@ -4,6 +4,7 @@ import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
+import com.cat.simple.process.model.dto.ProcessTaskAddSignDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
 import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
@@ -66,10 +67,10 @@ public class ProcessTaskController {
     }
 
     @GetMapping("/actionCandidates")
-    @Operation(summary = "弹窗懒加载转办/委派/抄送候选人列表（仅 candidate_pool / specified 范围）")
+    @Operation(summary = "弹窗懒加载转办/委派/抄送/加签候选人列表（仅 candidate_pool / specified 范围）")
     public HttpResult<List<UserSelectorVO>> actionCandidates(
             @Parameter(description = "Flowable 任务 ID", required = true) @RequestParam String taskId,
-            @Parameter(description = "操作类型（transfer / delegate / copy）", required = true) @RequestParam String action) {
+            @Parameter(description = "操作类型（transfer / delegate / copy / add_sign）", required = true) @RequestParam String action) {
         return HttpResult.back(processTaskService.getActionCandidates(taskId, action));
     }
 
@@ -126,6 +127,13 @@ public class ProcessTaskController {
     @Operation(summary = "任务办理页手动抄送（含申请中心驳回重提页，不改变任务状态与表单数据）")
     public HttpResult<Void> copy(@Valid @RequestBody ProcessTaskCopyDTO dto) {
         processTaskService.copy(dto);
+        return HttpResult.back();
+    }
+
+    @PostMapping("/addSign")
+    @Operation(summary = "任务办理页加签（支持前加签、后加签与多实例并加签）")
+    public HttpResult<Void> addSign(@Valid @RequestBody ProcessTaskAddSignDTO dto) {
+        processTaskService.addSign(dto);
         return HttpResult.back();
     }
 

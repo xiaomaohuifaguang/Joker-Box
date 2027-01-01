@@ -59,6 +59,7 @@ public class TransferTaskHandler extends AbstractTaskActionHandler<ProcessTaskTr
         if (taskService == null) {
             throw new BaseBusinessException("Flowable 任务服务未启用");
         }
+        guard.assertNotInAddSign(ctx.task(), "转办");
         ApprovalContext approvalCtx = flowableFacade.getApprovalContext(ctx.task());
         UserSelectorVO target = scopeResolver.validateAndResolveTarget(
                 ctx.task(), approvalCtx, ProcessConstants.ACTION_BUTTON_TRANSFER,

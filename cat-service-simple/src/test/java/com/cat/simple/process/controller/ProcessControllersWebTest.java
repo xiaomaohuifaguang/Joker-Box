@@ -348,6 +348,25 @@ class ProcessControllersWebTest {
     }
 
     @Test
+    @DisplayName("二阶段 C 加签接口：POST /processTask/addSign 参数校验与路由")
+    void stage2CAddSignEndpointValidatesAndRoutesCorrectly() throws Exception {
+        mockMvc.perform(post("/processTask/addSign")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verifyNoInteractions(processTaskService);
+
+        mockMvc.perform(post("/processTask/addSign")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\",\"addSignType\":\"before\",\"targetUserIds\":[12,15],\"remark\":\"请先审核\"}"))
+                .andExpect(status().isOk());
+        verify(processTaskService).addSign(any());
+    }
+
+    @Test
     @DisplayName("POST /processInstance/start 同步返回新建实例 VO")
     void startProcessReturnsInstance() throws Exception {
         when(processInstanceService.start(any()))

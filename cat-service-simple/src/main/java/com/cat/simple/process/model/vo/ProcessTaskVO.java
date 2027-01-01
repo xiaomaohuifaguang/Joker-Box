@@ -43,6 +43,15 @@ public class ProcessTaskVO {
     @Schema(description = "当前办理人/受托人昵称")
     private String assigneeName;
 
+    @Schema(description = "临时加签类型（before-前加签 / after-后加签；非临时加签任务为空）")
+    private String addSignType;
+
+    @Schema(description = "加签发起人用户 ID")
+    private String addSignFromUserId;
+
+    @Schema(description = "加签发起人昵称")
+    private String addSignFromUserName;
+
     @Schema(description = "所属流程实例业务 ID")
     private Integer instanceId;
 
