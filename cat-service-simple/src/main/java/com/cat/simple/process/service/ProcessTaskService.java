@@ -5,6 +5,7 @@ import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
 import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
@@ -34,12 +35,12 @@ public interface ProcessTaskService {
     PageResult<ProcessTaskVO> queryApprovalTaskPage(ApprovalTaskQueryDTO query);
 
     /**
-     * 审批中心·Tab 角标计数（待审批 / 待认领 / 我委派的）
+     * 审批中心·Tab 角标计数（待审批 / 待认领 / 我委派的 / 未读抄送）
      */
     ApprovalTaskCountsVO getApprovalCounts(String processCategory);
 
     /**
-     * 弹窗按需加载转办/委派候选人列表（仅 {@code candidate_pool / specified} 范围）
+     * 弹窗按需加载转办/委派/抄送候选人列表（仅 {@code candidate_pool / specified} 范围）
      */
     List<UserSelectorVO> getActionCandidates(String taskId, String action);
 
@@ -77,6 +78,11 @@ public interface ProcessTaskService {
      * 受托人回复委派，将任务归还原委派人
      */
     void resolveDelegate(ProcessTaskResolveDelegateDTO dto);
+
+    /**
+     * 任务办理页手动抄送（不改变任务状态与表单数据）
+     */
+    void copy(ProcessTaskCopyDTO dto);
 
     /**
      * 查询当前任务可驳回的历史目标节点列表

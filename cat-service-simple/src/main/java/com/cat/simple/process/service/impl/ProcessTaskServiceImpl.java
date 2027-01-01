@@ -15,12 +15,14 @@ import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.guard.TaskExecutionContext;
 import com.cat.simple.process.enums.ApprovalTaskTabEnum;
 import com.cat.simple.process.enums.ProcessCategoryEnum;
+import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.convert.ProcessConvert;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
 import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
@@ -56,6 +58,7 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
     private final TaskAssigneeScopeResolver scopeResolver;
     private final BackEngine backEngine;
     private final ProcessTaskMapper processTaskMapper;
+    private final ProcessCcMapper processCcMapper;
     private final ProcessUserNameHelper userNameHelper;
     private final PermissionService permissionService;
 
@@ -96,7 +99,8 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
         long todo = processTaskMapper.countApprovalTodoTasks(category.getCode(), currentUserId);
         long toClaim = processTaskMapper.countApprovalToClaimTasks(category.getCode(), currentUserId);
         long delegated = processTaskMapper.countApprovalDelegatedTasks(category.getCode(), currentUserId);
-        return new ApprovalTaskCountsVO(todo, toClaim, delegated);
+        long unreadCc = processCcMapper.countUnreadCc(category.getCode(), currentUserId);
+        return new ApprovalTaskCountsVO(todo, toClaim, delegated, unreadCc);
     }
 
     @Override
@@ -139,6 +143,11 @@ public class ProcessTaskServiceImpl implements ProcessTaskService {
 
     @Override
     public void resolveDelegate(ProcessTaskResolveDelegateDTO dto) {
+        actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
+    }
+
+    @Override
+    public void copy(ProcessTaskCopyDTO dto) {
         actionDispatcher.dispatch(dto, String.valueOf(SecurityUtils.getUserId()));
     }
 

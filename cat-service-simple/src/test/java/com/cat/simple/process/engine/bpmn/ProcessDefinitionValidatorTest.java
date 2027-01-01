@@ -715,6 +715,99 @@ class ProcessDefinitionValidatorTest {
         assertFalse(res.getErrors().stream().anyMatch(i -> "uncheckedButtons".equals(i.getTargetId())));
     }
 
+    @Test
+    @DisplayName("二阶段 B：ccNode 自动抄送节点与 startEvent / applyNode / userTask 手动抄送各自强校验")
+    void validateStage2BCcNodeAndManualCopyScopes() {
+        // 1. 合法全链路：startEvent(allowCopy=true, specified) + applyNode(copy, all) + u1(copy, candidate_pool) + cc1(valid)
+        RawData validRaw = new RawData();
+        validRaw.setNodes(List.of(
+                node("start", "startEvent", Map.of(
+                        "label", "开始",
+                        "allowCopy", true,
+                        "copyScope", "specified",
+                        "copyUsers", "12"
+                )),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
+                        "actionButtons", "pass,copy",
+                        "copyScope", "same_org"
+                )),
+                node("u1", "userTask", Map.of(
+                        "label", "经理审批",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "single",
+                        "candidateUsers", "2",
+                        "actionButtons", "pass,copy",
+                        "copyScope", "candidate_pool"
+                )),
+                node("ccOk", "ccNode", Map.of(
+                        "label", "抄送财务",
+                        "ccUsers", "12"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        validRaw.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "u1", null),
+                edge("e2", "u1", "ccOk", null),
+                edge("e3", "ccOk", "end", null)
+        ));
+        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(2)));
+        when(candidateResolver.resolveCandidatePool(eq(List.of("12")), any(), any()))
+                .thenReturn(List.of(new UserSelectorVO().setId(12)));
+
+        ProcessValidationResultVO okRes = validator.validate("p_2b_ok", "抄送合规", "oa", null, validRaw, null).result();
+        assertTrue(okRes.isValid(), () -> "预期无错，实际错误: " + okRes.getErrors());
+        assertTrue(okRes.getWarnings().isEmpty());
+
+        // 2. 错误场景：startEvent 选 candidate_pool、applyNode 选 candidate_pool、ccNode 无名称且配置了 ccGroups 与空人池、u2 关 copy 跳过校验
+        RawData badRaw = new RawData();
+        badRaw.setNodes(List.of(
+                node("start", "startEvent", Map.of(
+                        "label", "开始",
+                        "allowCopy", true,
+                        "copyScope", "candidate_pool"
+                )),
+                node("applyNode", "userTask", Map.of(
+                        "label", "申请人",
+                        "assigneeStrategy", "applicant_self",
+                        "approvalMode", "single",
+                        "actionButtons", "pass,copy",
+                        "copyScope", "candidate_pool"
+                )),
+                node("uSkip", "userTask", Map.of(
+                        "label", "未开抄送",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "single",
+                        "candidateUsers", "2",
+                        "actionButtons", "pass",
+                        "copyScope", "invalid_unused"
+                )),
+                node("ccBad", "ccNode", Map.of(
+                        "ccGroups", "7"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        badRaw.setEdges(List.of(
+                edge("e0", "start", "applyNode", null),
+                edge("e1", "applyNode", "uSkip", null),
+                edge("e2", "uSkip", "ccBad", null),
+                edge("e3", "ccBad", "end", null)
+        ));
+
+        ProcessValidationResultVO badRes = validator.validate("p_2b_bad", "抄送异常", "oa", null, badRaw, null).result();
+        assertFalse(badRes.isValid());
+        assertTrue(hasIssue(badRes.getErrors(), "NODE", "start", "copyScope"));
+        assertTrue(hasIssue(badRes.getErrors(), "NODE", "applyNode", "copyScope"));
+        assertFalse(hasIssue(badRes.getErrors(), "NODE", "applyNode", "actionButtons"));
+        assertFalse(badRes.getErrors().stream().anyMatch(i -> "uSkip".equals(i.getTargetId())));
+        assertTrue(hasIssue(badRes.getWarnings(), "NODE", "ccBad", "label"));
+        assertTrue(hasIssue(badRes.getErrors(), "NODE", "ccBad", "ccUsers"));
+    }
+
     private boolean hasIssue(List<ProcessValidationIssueVO> issues, String scope, String targetId, String field) {
         return issues.stream().anyMatch(i ->
                 scope.equals(i.getScope())

@@ -12,6 +12,7 @@ import com.cat.simple.process.model.vo.ProcessDefinitionVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 
 import java.util.List;
 
@@ -76,9 +77,14 @@ public interface ProcessDefinitionService {
     List<ProcessDefinitionVersionVO> versionList(Integer id);
 
     /**
-     * 获取流程发起页渲染信息（起始节点表单结构 + 下一跳候选审批人列表）
+     * 获取流程发起页渲染信息（起始节点表单结构 + 下一跳候选审批人列表 + 发起抄送配置）
      */
     ProcessStartInfoVO startInfo(Integer id, String version);
+
+    /**
+     * 懒加载发起阶段/草稿页手动抄送候选人列表（仅 {@code startEvent.copyScope == specified}，自动剔除当前用户）
+     */
+    List<UserSelectorVO> startCopyCandidates(Integer id, String version);
 
     /**
      * 查询可选的 ServiceTask 委托表达式列表

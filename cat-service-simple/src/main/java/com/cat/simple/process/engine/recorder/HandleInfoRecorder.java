@@ -85,6 +85,29 @@ public class HandleInfoRecorder {
     }
 
     /**
+     * 记录非任务节点的抄送操作（自动抄送节点 {@code ccNode} 或发起阶段 {@code startEvent} 手动抄送）
+     */
+    public void recordNodeCopy(Integer processInstanceId,
+                               String nodeId,
+                               String nodeName,
+                               Integer round,
+                               String operatorUserId,
+                               String remark,
+                               Map<String, Object> extraMap) {
+        String finalRemark = StringUtils.hasText(remark) ? remark.trim() : HandleTypeEnum.COPY.getName();
+        insert(new ProcessHandleInfoDO()
+                .setProcessInstanceId(processInstanceId)
+                .setTaskName(nodeName)
+                .setTaskDefinitionKey(nodeId)
+                .setHandleUser(operatorUserId)
+                .setHandleType(HandleTypeEnum.COPY.getCode())
+                .setRemark(finalRemark)
+                .setRound(round)
+                .setExtra(serializeExtra(extraMap))
+                .setHandleTime(LocalDateTime.now()));
+    }
+
+    /**
      * 计算任务归属轮次：优先采用引擎轮次变量，否则基于历史最大轮次与任务创建时间推算
      */
     public Integer resolveRound(Integer processInstanceId, Task task, Integer engineRound) {

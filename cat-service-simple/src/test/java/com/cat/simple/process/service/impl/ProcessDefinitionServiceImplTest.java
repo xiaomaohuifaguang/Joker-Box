@@ -6,6 +6,7 @@ import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
+import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
 import com.cat.simple.process.engine.bpmn.ProcessDefinitionValidator;
 import com.cat.simple.process.engine.gateway.GatewayConditionEngine;
@@ -28,12 +29,16 @@ import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionDO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
+import com.cat.simple.process.model.vo.ProcessStartInfoVO;
 import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessFormService;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.service.PermissionService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.ExtensionElement;
+import org.flowable.bpmn.model.StartEvent;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.DeploymentBuilder;
@@ -77,6 +82,7 @@ class ProcessDefinitionServiceImplTest {
     @Mock private GatewayConditionEngine gatewayConditionEngine;
     @Mock private ProcessFormService processFormService;
     @Mock private ProcessGuard guard;
+    @Mock private TaskAssigneeScopeResolver scopeResolver;
     @Mock private ProcessUserNameHelper userNameHelper;
     @Mock private PermissionService permissionService;
 
@@ -95,7 +101,7 @@ class ProcessDefinitionServiceImplTest {
                 definitionMapper, versionMapper, contentMapper, definitionFormMapper, fieldPermissionMapper,
                 gatewayConditionMapper, gatewayConditionNodeMapper, repositoryServiceProvider,
                 flowableFacade, processDefinitionValidator, gatewayConditionEngine,
-                processFormService, guard, userNameHelper, permissionService);
+                processFormService, guard, scopeResolver, userNameHelper, permissionService);
         LoginUser user = new LoginUser().setUserId(10).setUsername("tester").setAdmin(false);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -367,6 +373,32 @@ class ProcessDefinitionServiceImplTest {
         when(permissionService.hasCode("process:application:default")).thenReturn(true);
         when(definitionMapper.selectList(any())).thenReturn(List.of());
         assertTrue(service.deployList("default").isEmpty());
+
+        // startInfo 返回发起抄送配置，startCopyCandidates 校验分类权并懒加载候选人
+        when(guard.assertDefinitionPublished(2, "1")).thenReturn(new ProcessDefinitionDO()
+                .setId(2).setProcessKey("p2").setVersion("1").setProcessCategory("default"));
+        StartEvent startEvent = new StartEvent();
+        startEvent.setId("start1");
+        ExtensionElement allowEl = new ExtensionElement();
+        allowEl.setName("allowCopy");
+        allowEl.setElementText("true");
+        ExtensionElement scopeEl = new ExtensionElement();
+        scopeEl.setName("copyScope");
+        scopeEl.setElementText("specified");
+        startEvent.addExtensionElement(allowEl);
+        startEvent.addExtensionElement(scopeEl);
+        when(flowableFacade.getStartEvent("p2", "1")).thenReturn(startEvent);
+        when(flowableFacade.findStartNextUserTaskInfos("p2", "1")).thenReturn(List.of());
+
+        ProcessStartInfoVO startInfo = service.startInfo(2, "1");
+        assertEquals(Boolean.TRUE, startInfo.getAllowCopy());
+        assertEquals("specified", startInfo.getCopyScope());
+
+        when(scopeResolver.listStartCopyCandidates(any(), eq("10")))
+                .thenReturn(List.of(new UserSelectorVO().setId(15).setNickname("王五")));
+        List<UserSelectorVO> startCands = service.startCopyCandidates(2, "1");
+        assertEquals(1, startCands.size());
+        assertEquals(15, startCands.get(0).getId());
     }
 
 }

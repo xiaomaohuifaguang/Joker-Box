@@ -65,6 +65,7 @@
             SELECT process_instance_id, MAX(handle_time) AS last_handle_time
             FROM cat_process_handle_info
             WHERE handle_user = #{userId}
+              AND handle_type &lt;&gt; 'copy'
               AND task_definition_key IS NOT NULL
               AND task_definition_key &lt;&gt; 'applyNode'
               AND task_definition_key &lt;&gt; 'start'

@@ -5,6 +5,7 @@ import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.exception.ProcessValidationException;
 import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.ApprovalTaskCountsVO;
+import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessTaskVO;
@@ -227,7 +228,7 @@ class ProcessControllersWebTest {
         when(processTaskService.queryApplicationTaskPage(any())).thenReturn(
                 PageResult.of(List.of(new ProcessTaskVO().setTaskId("t-1").setInstanceId(10)), 1L, 1L, 10L));
         when(processTaskService.queryApprovalTaskPage(any())).thenReturn(PageResult.of(List.of(), 0L, 1L, 10L));
-        when(processTaskService.getApprovalCounts("oa")).thenReturn(new ApprovalTaskCountsVO(4, 5, 6));
+        when(processTaskService.getApprovalCounts("oa")).thenReturn(new ApprovalTaskCountsVO(4, 5, 6, 7));
 
         mockMvc.perform(post("/processInstance/application/page")
                         .with(authentication(authUser()))
@@ -273,7 +274,77 @@ class ProcessControllersWebTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.todo").value(4))
                 .andExpect(jsonPath("$.data.toClaim").value(5))
-                .andExpect(jsonPath("$.data.delegated").value(6));
+                .andExpect(jsonPath("$.data.delegated").value(6))
+                .andExpect(jsonPath("$.data.unreadCc").value(7));
+    }
+
+    @Test
+    @DisplayName("二阶段 B 抄送接口：startCopyCandidates / copy / ccPage / ccRead / ccReadAll 参数校验与路由")
+    void stage2BCcEndpointsValidateAndRouteCorrectly() throws Exception {
+        // 参数缺失统一返回 400
+        mockMvc.perform(post("/processTask/copy")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(post("/processInstance/approval/ccPage")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(post("/processInstance/approval/ccRead")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(post("/processInstance/approval/ccReadAll")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verifyNoInteractions(processDefinitionService, processInstanceService, processTaskService);
+
+        // 正常路由
+        when(processDefinitionService.startCopyCandidates(2, "1"))
+                .thenReturn(List.of(new UserSelectorVO().setId(12).setNickname("李四")));
+        when(processInstanceService.queryApprovalCcPage(any()))
+                .thenReturn(PageResult.of(List.of(new ProcessCcVO().setCcId(101).setInstanceId(58).setReadStatus("0")), 1L, 1L, 10L));
+
+        mockMvc.perform(get("/processDefinition/startCopyCandidates")
+                        .with(authentication(authUser()))
+                        .param("id", "2")
+                        .param("version", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(12));
+
+        mockMvc.perform(post("/processTask/copy")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"t-1\",\"targetUserIds\":[12,15],\"remark\":\"请知悉\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/processInstance/approval/ccPage")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processCategory\":\"oa\",\"readStatus\":\"0\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].ccId").value(101));
+
+        mockMvc.perform(post("/processInstance/approval/ccRead")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"instanceId\":58}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/processInstance/approval/ccReadAll")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"processCategory\":\"oa\"}"))
+                .andExpect(status().isOk());
     }
 
     @Test

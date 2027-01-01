@@ -17,15 +17,20 @@ import com.cat.simple.process.enums.ApplicationInstanceTabEnum;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessCategoryEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
+import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.convert.ProcessConvert;
 import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadAllDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
+import com.cat.simple.process.model.entity.ProcessCcRow;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessHandleInfoDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
@@ -33,6 +38,7 @@ import com.cat.simple.process.model.entity.ProcessInstanceRow;
 import com.cat.simple.process.model.entity.ProcessStatusCountRow;
 import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.PendingDirectReturnVO;
+import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessHandleInfoVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
@@ -74,6 +80,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     private final ProcessTaskMapper processTaskMapper;
     private final ProcessDefinitionMapper processDefinitionMapper;
     private final ProcessHandleInfoMapper processHandleInfoMapper;
+    private final ProcessCcMapper processCcMapper;
     private final FlowableFacade flowableFacade;
     private final BackEngine backEngine;
     private final ProcessFormService processFormService;
@@ -219,6 +226,63 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
     }
 
     @Override
+    public PageResult<ProcessCcVO> queryApprovalCcPage(ProcessCcQueryDTO query) {
+        if (query == null) {
+            throw new BaseBusinessException("流程分类不能为空");
+        }
+        ProcessCategoryEnum category = requireCategoryAccess(query.getProcessCategory(), true);
+        query.setProcessCategory(category.getCode());
+        if (StringUtils.hasText(query.getReadStatus())) {
+            String trimmed = query.getReadStatus().trim();
+            if (!ProcessConstants.CC_READ_UNREAD.equals(trimmed)
+                    && !ProcessConstants.CC_READ_READ.equals(trimmed)) {
+                throw new BaseBusinessException("阅读状态参数不合法: " + query.getReadStatus());
+            }
+            query.setReadStatus(trimmed);
+        } else {
+            query.setReadStatus(null);
+        }
+        String currentUserId = String.valueOf(SecurityUtils.getUserId());
+        IPage<ProcessCcRow> mpPage = processCcMapper.selectCcPage(PageUtils.toPage(query), query, currentUserId);
+        List<ProcessCcVO> records = ProcessConvert.INSTANCE.toCcVOList(mpPage.getRecords());
+        if (!records.isEmpty()) {
+            Set<String> userIds = new LinkedHashSet<>();
+            for (ProcessCcVO vo : records) {
+                if (StringUtils.hasText(vo.getCreateBy())) {
+                    userIds.add(vo.getCreateBy());
+                }
+                if (StringUtils.hasText(vo.getLastFromUserId())) {
+                    userIds.add(vo.getLastFromUserId());
+                }
+            }
+            Map<String, String> nameMap = userNameHelper.resolveUserNames(userIds);
+            for (ProcessCcVO vo : records) {
+                if (StringUtils.hasText(vo.getCreateBy())) {
+                    vo.setCreateByName(nameMap.getOrDefault(vo.getCreateBy(), vo.getCreateBy()));
+                }
+                if (StringUtils.hasText(vo.getLastFromUserId())) {
+                    vo.setLastFromUserName(nameMap.getOrDefault(vo.getLastFromUserId(), vo.getLastFromUserId()));
+                }
+                vo.setProcessCategoryName(ProcessCategoryEnum.nameOf(vo.getProcessCategory()));
+            }
+        }
+        return PageResult.of(records, mpPage.getTotal(), mpPage.getCurrent(), mpPage.getSize());
+    }
+
+    @Override
+    public void markCcRead(ProcessCcReadDTO dto) {
+        String currentUserId = String.valueOf(SecurityUtils.getUserId());
+        processCcMapper.markRead(dto.getInstanceId(), currentUserId, LocalDateTime.now());
+    }
+
+    @Override
+    public void markAllCcRead(ProcessCcReadAllDTO dto) {
+        ProcessCategoryEnum category = requireCategoryAccess(dto.getProcessCategory(), true);
+        String currentUserId = String.valueOf(SecurityUtils.getUserId());
+        processCcMapper.markAllRead(category.getCode(), currentUserId, LocalDateTime.now());
+    }
+
+    @Override
     public ProcessInstanceDetailVO info(Integer id, String taskId) {
         ProcessInstanceRow row = processInstanceMapper.selectInstanceById(id);
         if (row == null) {
@@ -312,7 +376,7 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
         }
         List<ProcessHandleInfoDO> history = processHandleInfoMapper.selectByProcessInstanceId(row.getId());
         boolean participated = history.stream().anyMatch(h -> currentUserId.equals(h.getHandleUser()));
-        if (participated) {
+        if (participated || processCcMapper.existsByInstanceAndUser(row.getId(), currentUserId)) {
             return history;
         }
         throw new BaseBusinessException(HttpResultStatus.FORBIDDEN, "无权查看该流程实例");
@@ -373,6 +437,9 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
                     if (buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE)) {
                         vo.setDelegateScope(approvalCtx.delegateConfig().resolvedScope().getCode());
                     }
+                    if (buttons.contains(ProcessConstants.ACTION_BUTTON_COPY)) {
+                        vo.setCopyScope(approvalCtx.copyConfig().resolvedScope().getCode());
+                    }
                 }
                 vo.setPendingDirectReturn(backEngine.getPendingDirectReturn(task, processVariables));
             }
@@ -409,6 +476,11 @@ public class ProcessInstanceServiceImpl implements ProcessInstanceService {
             return;
         }
         StartEvent startEvent = flowableFacade.getStartEvent(processKey, row.getProcessDefinitionVersion());
+        ApprovalContext.StartCopyConfig startCopy = ApprovalContext.StartCopyConfig.from(startEvent);
+        vo.setAllowCopy(startCopy.allowCopy());
+        if (startCopy.allowCopy()) {
+            vo.setCopyScope(startCopy.scopeConfig().resolvedScope().getCode());
+        }
         vo.setTaskForm(processFormService.renderTaskForm(
                 row.getId(), row.getProcessDefinitionId(), row.getProcessDefinitionVersion(), startEvent.getId()));
         vo.setNextUserTaskInfos(flowableFacade.findStartNextUserTaskInfos(

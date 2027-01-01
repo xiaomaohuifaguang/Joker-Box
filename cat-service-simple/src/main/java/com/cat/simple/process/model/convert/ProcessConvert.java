@@ -1,5 +1,6 @@
 package com.cat.simple.process.model.convert;
 
+import com.cat.simple.process.model.entity.ProcessCcRow;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
@@ -9,6 +10,7 @@ import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.model.entity.ProcessInstanceRow;
 import com.cat.simple.process.model.entity.ProcessNodeFieldPermissionDO;
 import com.cat.simple.process.model.entity.ProcessTaskRow;
+import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionFormVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
@@ -71,5 +73,9 @@ public interface ProcessConvert {
     ProcessHandleInfoVO toHandleInfoVO(ProcessHandleInfoDO entity);
 
     List<ProcessHandleInfoVO> toHandleInfoVOList(List<ProcessHandleInfoDO> entities);
+
+    ProcessCcVO toCcVO(ProcessCcRow row);
+
+    List<ProcessCcVO> toCcVOList(List<ProcessCcRow> rows);
 
 }

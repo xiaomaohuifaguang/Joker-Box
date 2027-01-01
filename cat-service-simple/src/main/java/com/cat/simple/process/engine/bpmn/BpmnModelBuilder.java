@@ -15,6 +15,7 @@ import com.cat.simple.process.model.vo.ProcessGatewayConditionVO;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.bpmn.converter.BpmnXMLConverter;
+import org.flowable.bpmn.model.BaseElement;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.ExclusiveGateway;
@@ -98,6 +99,7 @@ public class BpmnModelBuilder {
                         startEvent.setId(node.getId());
                         startEvent.setName(asString(data.get("label")));
                         startEvent.setDocumentation(asString(data.get("description")));
+                        setStartEventExtensionElements(startEvent, data);
                         process.addFlowElement(startEvent);
                         collectNodeFormAndPermissions(node.getId(), globalFormBinding, data, nodeFormBindings, nodeFieldPermissions);
                     }
@@ -117,6 +119,19 @@ public class BpmnModelBuilder {
                         serviceTask.setDocumentation(asString(data.get("description")));
                         setServiceTaskExtensionElements(serviceTask, data);
                         process.addFlowElement(serviceTask);
+                    }
+                    case "ccNode" -> {
+                        ServiceTask ccTask = new ServiceTask();
+                        ccTask.setId(node.getId());
+                        ccTask.setName(asString(data.get("label")));
+                        ccTask.setDocumentation(asString(data.get("description")));
+                        ccTask.setImplementationType(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION);
+                        ccTask.setImplementation("${" + ProcessConstants.DELEGATE_PROCESS_CC + "}");
+                        addExtensionIfPresent(ccTask, CC_USERS.getCode(), asCsvString(data.get(CC_USERS.getCode())), CC_USERS.getDescription());
+                        addExtensionIfPresent(ccTask, CC_ROLES.getCode(), asCsvString(data.get(CC_ROLES.getCode())), CC_ROLES.getDescription());
+                        addExtensionIfPresent(ccTask, CC_GROUPS.getCode(), asCsvString(data.get(CC_GROUPS.getCode())), CC_GROUPS.getDescription());
+                        addExtensionIfPresent(ccTask, CC_DEPTS.getCode(), asCsvString(data.get(CC_DEPTS.getCode())), CC_DEPTS.getDescription());
+                        process.addFlowElement(ccTask);
                     }
                     case "exclusiveGateway" -> {
                         ExclusiveGateway gateway = new ExclusiveGateway();
@@ -351,6 +366,20 @@ public class BpmnModelBuilder {
         addExtensionIfPresent(userTask, DELEGATE_ROLES.getCode(), asCsvString(data.get(DELEGATE_ROLES.getCode())), DELEGATE_ROLES.getDescription());
         addExtensionIfPresent(userTask, DELEGATE_GROUPS.getCode(), asCsvString(data.get(DELEGATE_GROUPS.getCode())), DELEGATE_GROUPS.getDescription());
         addExtensionIfPresent(userTask, DELEGATE_DEPTS.getCode(), asCsvString(data.get(DELEGATE_DEPTS.getCode())), DELEGATE_DEPTS.getDescription());
+        addCopyScopeExtensions(userTask, data);
+    }
+
+    private void setStartEventExtensionElements(StartEvent startEvent, Map<String, Object> data) {
+        addExtensionIfPresent(startEvent, ALLOW_COPY.getCode(), asFlexibleBooleanString(data.get(ALLOW_COPY.getCode())), ALLOW_COPY.getDescription());
+        addCopyScopeExtensions(startEvent, data);
+    }
+
+    private void addCopyScopeExtensions(BaseElement element, Map<String, Object> data) {
+        addExtensionIfPresent(element, COPY_SCOPE.getCode(), asString(data.get(COPY_SCOPE.getCode())), COPY_SCOPE.getDescription());
+        addExtensionIfPresent(element, COPY_USERS.getCode(), asCsvString(data.get(COPY_USERS.getCode())), COPY_USERS.getDescription());
+        addExtensionIfPresent(element, COPY_ROLES.getCode(), asCsvString(data.get(COPY_ROLES.getCode())), COPY_ROLES.getDescription());
+        addExtensionIfPresent(element, COPY_GROUPS.getCode(), asCsvString(data.get(COPY_GROUPS.getCode())), COPY_GROUPS.getDescription());
+        addExtensionIfPresent(element, COPY_DEPTS.getCode(), asCsvString(data.get(COPY_DEPTS.getCode())), COPY_DEPTS.getDescription());
     }
 
     private void setServiceTaskExtensionElements(ServiceTask serviceTask, Map<String, Object> data) {
@@ -367,17 +396,17 @@ public class BpmnModelBuilder {
         }
     }
 
-    private void addExtensionIfPresent(UserTask userTask, String name, String value, String desc) {
+    private void addExtensionIfPresent(BaseElement element, String name, String value, String desc) {
         if (!StringUtils.hasText(value) || "null".equals(value)) {
             return;
         }
-        ExtensionElement element = new ExtensionElement();
-        element.setNamespacePrefix(ProcessConstants.FLOWABLE_PREFIX);
-        element.setNamespace(ProcessConstants.FLOWABLE_NAMESPACE);
-        element.setName(name);
-        element.setElementText(value);
-        element.addAttribute(new ExtensionAttribute("desc", desc));
-        userTask.addExtensionElement(element);
+        ExtensionElement ext = new ExtensionElement();
+        ext.setNamespacePrefix(ProcessConstants.FLOWABLE_PREFIX);
+        ext.setNamespace(ProcessConstants.FLOWABLE_NAMESPACE);
+        ext.setName(name);
+        ext.setElementText(value);
+        ext.addAttribute(new ExtensionAttribute("desc", desc));
+        element.addExtensionElement(ext);
     }
 
     private String asString(Object value) {

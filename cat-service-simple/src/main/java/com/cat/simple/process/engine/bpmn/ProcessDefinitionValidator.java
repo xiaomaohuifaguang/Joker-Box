@@ -168,8 +168,11 @@ public class ProcessDefinitionValidator {
             Map<String, Object> data = node.getData() == null ? Collections.emptyMap() : node.getData();
             String nodeName = nodeNames.getOrDefault(node.getId(), node.getId());
             switch (node.getType()) {
-                case "startEvent" -> validateNodeFormAndPermissions(
-                        node.getId(), nodeName, data, hasGlobalForm, globalFormValid, validFormFieldKeys, errors);
+                case "startEvent" -> {
+                    validateStartCopy(node.getId(), nodeName, data, errors);
+                    validateNodeFormAndPermissions(
+                            node.getId(), nodeName, data, hasGlobalForm, globalFormValid, validFormFieldKeys, errors);
+                }
                 case "userTask" -> {
                     validateUserTask(node.getId(), nodeName, data, nodeNames, userTaskIds,
                             irreversibleNodeIds, compiledModel, errors, warnings);
@@ -177,6 +180,7 @@ public class ProcessDefinitionValidator {
                             node.getId(), nodeName, data, hasGlobalForm, globalFormValid, validFormFieldKeys, errors);
                 }
                 case "serviceTask" -> validateServiceTask(node.getId(), nodeName, data, errors);
+                case "ccNode" -> validateCcNode(node.getId(), nodeName, data, errors, warnings);
                 default -> {
                 }
             }
@@ -336,7 +340,7 @@ public class ProcessDefinitionValidator {
                     "申请人节点 [" + nodeName + "] 禁止配置转办或委派按钮"));
         }
 
-        // 6.1 转办 / 委派选人范围与独立候选池校验（仅开启对应按钮时校验）
+        // 6.1 转办 / 委派 / 抄送选人范围与独立候选池校验（仅开启对应按钮时校验）
         if (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)) {
             validateActionScope(nodeId, nodeName, strategy, data, "转办",
                     TRANSFER_SCOPE.getCode(), TRANSFER_USERS.getCode(), TRANSFER_ROLES.getCode(),
@@ -346,6 +350,11 @@ public class ProcessDefinitionValidator {
             validateActionScope(nodeId, nodeName, strategy, data, "委派",
                     DELEGATE_SCOPE.getCode(), DELEGATE_USERS.getCode(), DELEGATE_ROLES.getCode(),
                     DELEGATE_GROUPS.getCode(), DELEGATE_DEPTS.getCode(), errors);
+        }
+        if (buttons.contains(ProcessConstants.ACTION_BUTTON_COPY)) {
+            validateActionScope(nodeId, nodeName, strategy, data, "抄送",
+                    COPY_SCOPE.getCode(), COPY_USERS.getCode(), COPY_ROLES.getCode(),
+                    COPY_GROUPS.getCode(), COPY_DEPTS.getCode(), errors);
         }
 
         // 7. 驳回与增强配置校验
@@ -448,6 +457,33 @@ public class ProcessDefinitionValidator {
         }
     }
 
+    private void validateStartCopy(String nodeId,
+                                   String nodeName,
+                                   Map<String, Object> data,
+                                   List<ProcessValidationIssueVO> errors) {
+        Object rawAllowCopy = data.get(ALLOW_COPY.getCode());
+        validateFlexibleBooleanField(nodeId, nodeName, ALLOW_COPY.getCode(), "发起抄送开关", rawAllowCopy, errors);
+        if (!Boolean.TRUE.equals(ApprovalContext.parseFlexibleBoolean(rawAllowCopy))) {
+            return;
+        }
+        validateActionScope(nodeId, nodeName, null, data, "抄送",
+                COPY_SCOPE.getCode(), COPY_USERS.getCode(), COPY_ROLES.getCode(),
+                COPY_GROUPS.getCode(), COPY_DEPTS.getCode(), errors);
+    }
+
+    private void validateCcNode(String nodeId,
+                                String nodeName,
+                                Map<String, Object> data,
+                                List<ProcessValidationIssueVO> errors,
+                                List<ProcessValidationIssueVO> warnings) {
+        if (!StringUtils.hasText(asString(data.get("label")))) {
+            warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, "label",
+                    "抄送节点 [" + nodeName + "] 未填写节点名称"));
+        }
+        validateSpecifiedUserPool(nodeId, nodeName, data, "抄送节点",
+                CC_USERS.getCode(), CC_ROLES.getCode(), CC_GROUPS.getCode(), CC_DEPTS.getCode(), errors);
+    }
+
     private void validateActionScope(String nodeId,
                                      String nodeName,
                                      AssigneeStrategyEnum strategy,
@@ -470,18 +506,38 @@ public class ProcessDefinitionValidator {
             }
             scope = parsed;
         }
-        if (scope == TaskAssigneeScopeEnum.CANDIDATE_POOL && strategy == AssigneeStrategyEnum.APPLICANT_SELF) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, scopeField,
-                    "节点 [" + nodeName + "] 分配策略为申请人本人时，" + actionLabel + "范围不能选择当前节点候选范围"));
-            return;
+        if (scope == TaskAssigneeScopeEnum.CANDIDATE_POOL) {
+            if (strategy == null) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, scopeField,
+                        "开始节点 [" + nodeName + "] " + actionLabel + "范围不能选择当前节点候选范围"));
+                return;
+            }
+            if (strategy == AssigneeStrategyEnum.APPLICANT_SELF) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, scopeField,
+                        "节点 [" + nodeName + "] 分配策略为申请人本人时，" + actionLabel + "范围不能选择当前节点候选范围"));
+                return;
+            }
         }
         if (scope != TaskAssigneeScopeEnum.SPECIFIED) {
             return;
         }
+        validateSpecifiedUserPool(nodeId, nodeName, data, actionLabel + "指定范围",
+                usersField, rolesField, groupsField, deptsField, errors);
+    }
+
+    private void validateSpecifiedUserPool(String nodeId,
+                                           String nodeName,
+                                           Map<String, Object> data,
+                                           String poolDesc,
+                                           String usersField,
+                                           String rolesField,
+                                           String groupsField,
+                                           String deptsField,
+                                           List<ProcessValidationIssueVO> errors) {
         List<String> groups = parseIdList(data.get(groupsField));
         if (!groups.isEmpty()) {
             errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                    "节点 [" + nodeName + "] " + actionLabel + "暂未启用用户组功能，请改用指定用户、角色或部门"));
+                    "节点 [" + nodeName + "] " + poolDesc + "暂未启用用户组功能，请改用指定用户、角色或部门"));
         }
         List<String> users = parseIdList(data.get(usersField));
         List<String> roles = parseIdList(data.get(rolesField));
@@ -489,14 +545,14 @@ public class ProcessDefinitionValidator {
         if (users.isEmpty() && roles.isEmpty() && depts.isEmpty()) {
             if (groups.isEmpty()) {
                 errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                        "节点 [" + nodeName + "] " + actionLabel + "范围为指定范围时，必须配置用户、角色或部门"));
+                        "节点 [" + nodeName + "] " + poolDesc + "必须配置用户、角色或部门"));
             }
         } else if (!allPositiveIntegers(users) || !allPositiveIntegers(roles) || !allPositiveIntegers(depts)) {
             errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                    "节点 [" + nodeName + "] " + actionLabel + "指定用户/角色/部门 ID 必须为正整数"));
+                    "节点 [" + nodeName + "] " + poolDesc + "用户/角色/部门 ID 必须为正整数"));
         } else if (candidateResolver.resolveCandidatePool(users, roles, depts).isEmpty()) {
             errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                    "节点 [" + nodeName + "] " + actionLabel + "指定范围解析后无有效用户"));
+                    "节点 [" + nodeName + "] " + poolDesc + "解析后无有效用户"));
         }
     }
 

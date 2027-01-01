@@ -2,10 +2,14 @@ package com.cat.simple.process.service;
 
 import com.cat.common.model.page.PageResult;
 import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadAllDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
 import com.cat.simple.process.model.vo.ApplicationCountsVO;
+import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 
@@ -40,7 +44,22 @@ public interface ProcessInstanceService {
     PageResult<ProcessInstanceVO> queryApprovalDonePage(ProcessQueryBaseDTO query);
 
     /**
-     * 查询流程实例或待办任务详情（仅发起人 / 当前待办或候选人 / 历史参与人 / 管理员可查看）
+     * 审批中心·抄送我的分页（每人每实例唯一，按最近抄送时间倒序）
+     */
+    PageResult<ProcessCcVO> queryApprovalCcPage(ProcessCcQueryDTO query);
+
+    /**
+     * 标记当前用户指定流程实例的抄送记录为已读（幂等）
+     */
+    void markCcRead(ProcessCcReadDTO dto);
+
+    /**
+     * 按流程分类一键将当前用户的全部未读抄送标记为已读
+     */
+    void markAllCcRead(ProcessCcReadAllDTO dto);
+
+    /**
+     * 查询流程实例或待办任务详情（纯只读；仅发起人 / 当前待办或候选人 / 历史参与人 / 被抄送人 / 管理员可查看）
      */
     ProcessInstanceDetailVO info(Integer id, String taskId);
 

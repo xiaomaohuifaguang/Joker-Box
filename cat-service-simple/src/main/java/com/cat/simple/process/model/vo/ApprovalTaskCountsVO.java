@@ -23,4 +23,7 @@ public class ApprovalTaskCountsVO {
     @Schema(description = "我委派的待回复任务数")
     private long delegated;
 
+    @Schema(description = "未读抄送数")
+    private long unreadCc;
+
 }

@@ -19,7 +19,7 @@ public class DesignerNode {
     @Schema(description = "节点 ID")
     private String id;
 
-    @Schema(description = "节点类型（startEvent / endEvent / userTask / serviceTask / exclusiveGateway / parallelGateway / inclusiveGateway）")
+    @Schema(description = "节点类型（startEvent / endEvent / userTask / serviceTask / ccNode / exclusiveGateway / parallelGateway / inclusiveGateway）")
     private String type;
 
     @Schema(description = "节点坐标")

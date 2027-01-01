@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cat.simple.process.mapper.ProcessCcMapper">
+
+    <!-- 批量 Upsert：每人每流程实例唯一，再次抄送原地刷新最新节点/附言、累加次数并重置未读 -->
+    <insert id="batchUpsert">
+        INSERT INTO cat_process_cc (
+            process_instance_id,
+            cc_user_id,
+            last_node_id,
+            last_node_name,
+            last_source_type,
+            last_from_user_id,
+            last_remark,
+            cc_count,
+            read_status,
+            read_time,
+            last_cc_time,
+            create_time,
+            update_time
+        ) VALUES
+        <foreach collection="list" item="item" separator=",">
+            (
+                #{item.processInstanceId},
+                #{item.ccUserId},
+                #{item.lastNodeId},
+                #{item.lastNodeName},
+                #{item.lastSourceType},
+                #{item.lastFromUserId},
+                #{item.lastRemark},
+                1,
+                '0',
+                NULL,
+                #{item.lastCcTime},
+                #{item.createTime},
+                #{item.updateTime}
+            )
+        </foreach>
+        ON DUPLICATE KEY UPDATE
+            last_node_id      = VALUES(last_node_id),
+            last_node_name    = VALUES(last_node_name),
+            last_source_type  = VALUES(last_source_type),
+            last_from_user_id = VALUES(last_from_user_id),
+            last_remark       = VALUES(last_remark),
+            cc_count          = cc_count + 1,
+            read_status       = '0',
+            read_time         = NULL,
+            last_cc_time      = VALUES(last_cc_time),
+            update_time       = VALUES(update_time)
+    </insert>
+
+    <!-- 审批中心·抄送我的分页列表（按最近抄送时间倒序） -->
+    <select id="selectCcPage" resultType="com.cat.simple.process.model.entity.ProcessCcRow">
+        SELECT
+            cc.id AS cc_id,
+            cpi.id AS instance_id,
+            cpi.process_instance_id,
+            cpi.process_definition_id,
+            cpi.process_definition_version,
+            cpd.process_name AS process_definition_name,
+            cpd.process_category,
+            cpi.title,
+            cpi.code,
+            cpi.process_status,
+            cpi.create_by,
+            cpi.create_time,
+            cc.last_node_id,
+            cc.last_node_name,
+            cc.last_source_type,
+            cc.last_from_user_id,
+            cc.last_remark,
+            cc.cc_count,
+            cc.read_status,
+            cc.read_time,
+            cc.last_cc_time
+        FROM cat_process_cc cc
+        INNER JOIN cat_process_instance cpi ON cc.process_instance_id = cpi.id
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE cc.cc_user_id = #{userId}
+          AND cpi.deleted = '0'
+          AND cpd.process_category = #{param.processCategory}
+        <if test="param.readStatus != null and param.readStatus != ''">
+            AND cc.read_status = #{param.readStatus}
+        </if>
+        <if test="param.processStatus != null and param.processStatus != ''">
+            AND cpi.process_status = #{param.processStatus}
+        </if>
+        <if test="param.search != null and param.search != ''">
+            AND (
+                cpi.title LIKE CONCAT('%', #{param.search}, '%')
+                OR cpi.code LIKE CONCAT('%', #{param.search}, '%')
+            )
+        </if>
+        <if test="param.processDefinitionId != null">
+            AND cpi.process_definition_id = #{param.processDefinitionId}
+        </if>
+        <if test="param.startTime != null and param.startTime != ''">
+            AND cpi.create_time &gt;= #{param.startTime}
+        </if>
+        <if test="param.endTime != null and param.endTime != ''">
+            AND cpi.create_time &lt;= #{param.endTime}
+        </if>
+        ORDER BY cc.last_cc_time DESC, cc.id DESC
+    </select>
+
+    <!-- 审批中心·未读抄送角标计数 -->
+    <select id="countUnreadCc" resultType="long">
+        SELECT COUNT(1)
+        FROM cat_process_cc cc
+        INNER JOIN cat_process_instance cpi ON cc.process_instance_id = cpi.id
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        WHERE cc.cc_user_id = #{userId}
+          AND cc.read_status = '0'
+          AND cpi.deleted = '0'
+          AND cpd.process_category = #{processCategory}
+    </select>
+
+    <!-- 标记单条抄送已读（唯一索引点更，幂等） -->
+    <update id="markRead">
+        UPDATE cat_process_cc
+        SET read_status = '1',
+            read_time   = #{readTime},
+            update_time = #{readTime}
+        WHERE process_instance_id = #{instanceId}
+          AND cc_user_id = #{userId}
+          AND read_status = '0'
+    </update>
+
+    <!-- 按分类一键全部标记抄送已读 -->
+    <update id="markAllRead">
+        UPDATE cat_process_cc cc
+        INNER JOIN cat_process_instance cpi ON cc.process_instance_id = cpi.id
+        INNER JOIN cat_process_definition cpd ON cpi.process_definition_id = cpd.id
+        SET cc.read_status = '1',
+            cc.read_time   = #{readTime},
+            cc.update_time = #{readTime}
+        WHERE cc.cc_user_id = #{userId}
+          AND cc.read_status = '0'
+          AND cpi.deleted = '0'
+          AND cpd.process_category = #{processCategory}
+    </update>
+
+    <!-- 唯一索引点查当前用户是否为被抄送人 -->
+    <select id="existsByInstanceAndUser" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1
+            FROM cat_process_cc
+            WHERE process_instance_id = #{instanceId}
+              AND cc_user_id = #{userId}
+        )
+    </select>
+
+</mapper>

@@ -45,6 +45,12 @@ public class ProcessInstanceDetailVO extends ProcessInstanceVO {
     @Schema(description = "当前任务委派选人范围（all / same_org / candidate_pool / specified）")
     private String delegateScope;
 
+    @Schema(description = "草稿态是否允许发起时手动抄送")
+    private Boolean allowCopy;
+
+    @Schema(description = "当前抄送选人范围（草稿态：all / same_org / specified；任务办理态：all / same_org / candidate_pool / specified）")
+    private String copyScope;
+
     @Schema(description = "当前任务允许的操作按钮列表")
     private List<String> buttonActions;
 

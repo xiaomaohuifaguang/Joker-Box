@@ -2,13 +2,19 @@ package com.cat.simple.process.engine.bpmn;
 
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
+import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.enums.ExtensionElementEnum;
+import com.cat.simple.process.enums.TaskAssigneeScopeEnum;
 import com.cat.simple.process.model.designer.DesignerEdge;
 import com.cat.simple.process.model.designer.DesignerNode;
 import com.cat.simple.process.model.designer.RawData;
 import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
+import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.ExclusiveGateway;
 import org.flowable.bpmn.model.SequenceFlow;
 import org.flowable.bpmn.model.ServiceTask;
+import org.flowable.bpmn.model.StartEvent;
+import org.flowable.bpmn.model.UserTask;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -131,6 +137,65 @@ class BpmnModelBuilderAndValidatorTest {
         dangling.setEdges(List.of(edge("e1", "start1", "missing", null)));
         BpmnBuildResult r2 = builder.build("p2", "测试", null, dangling, null);
         assertThrows(BaseBusinessException.class, () -> validator.validate(r2.bpmnModel()));
+    }
+
+    @Test
+    @DisplayName("ccNode 自动抄送节点与 startEvent/userTask 手动抄送扩展属性完整编译并通过 XML 往返校验")
+    void buildAndRoundTripCcNodeAndManualCopyConfig() {
+        RawData rawData = new RawData();
+        rawData.setNodes(List.of(
+                node("start1", "startEvent", Map.of(
+                        "label", "发起",
+                        "allowCopy", true,
+                        "copyScope", "specified",
+                        "copyUsers", List.of(12, 15),
+                        "copyRoles", "3"
+                )),
+                node("u1", "userTask", Map.of(
+                        "label", "审批",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "single",
+                        "candidateUsers", "2",
+                        "actionButtons", "pass,copy",
+                        "copyScope", "same_org"
+                )),
+                node("cc1", "ccNode", Map.of(
+                        "label", "抄送财务",
+                        "ccUsers", List.of(20, 21),
+                        "ccRoles", List.of(5),
+                        "ccDepts", "9"
+                )),
+                node("end1", "endEvent", Map.of("label", "结束"))
+        ));
+        rawData.setEdges(List.of(
+                edge("e1", "start1", "u1", null),
+                edge("e2", "u1", "cc1", null),
+                edge("e3", "cc1", "end1", null)
+        ));
+
+        BpmnBuildResult result = builder.build("process_cc", "抄送流程", null, rawData, null);
+        assertDoesNotThrow(() -> validator.validate(result.bpmnModel()));
+        BpmnModel roundTripped = validator.validateXml(result.xmlStr());
+
+        StartEvent startEvent = (StartEvent) roundTripped.getMainProcess().getFlowElement("start1");
+        ApprovalContext.StartCopyConfig startCopy = ApprovalContext.StartCopyConfig.from(startEvent);
+        assertTrue(startCopy.allowCopy());
+        assertEquals(TaskAssigneeScopeEnum.SPECIFIED, startCopy.scopeConfig().resolvedScope());
+        assertEquals(List.of("12", "15"), startCopy.scopeConfig().users());
+        assertEquals(List.of("3"), startCopy.scopeConfig().roles());
+
+        UserTask ut = (UserTask) roundTripped.getMainProcess().getFlowElement("u1");
+        ApprovalContext ctx = ApprovalContext.from(ut);
+        assertNotNull(ctx);
+        assertTrue(ctx.actionButtons().contains(ProcessConstants.ACTION_BUTTON_COPY));
+        assertEquals(TaskAssigneeScopeEnum.SAME_ORG, ctx.copyConfig().resolvedScope());
+
+        ServiceTask ccTask = (ServiceTask) roundTripped.getMainProcess().getFlowElement("cc1");
+        assertEquals(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION, ccTask.getImplementationType());
+        assertEquals("${" + ProcessConstants.DELEGATE_PROCESS_CC + "}", ccTask.getImplementation());
+        assertEquals(List.of("20", "21"), ApprovalContext.readExtensionCsv(ccTask, ExtensionElementEnum.CC_USERS));
+        assertEquals(List.of("5"), ApprovalContext.readExtensionCsv(ccTask, ExtensionElementEnum.CC_ROLES));
+        assertEquals(List.of("9"), ApprovalContext.readExtensionCsv(ccTask, ExtensionElementEnum.CC_DEPTS));
     }
 
     private DesignerNode node(String id, String type, Map<String, Object> data) {

@@ -11,11 +11,13 @@ import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.guard.TaskExecutionContext;
+import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.dto.ApprovalTaskQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
 import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
@@ -59,6 +61,7 @@ class ProcessTaskServiceImplTest {
     @Mock private TaskAssigneeScopeResolver scopeResolver;
     @Mock private BackEngine backEngine;
     @Mock private ProcessTaskMapper processTaskMapper;
+    @Mock private ProcessCcMapper processCcMapper;
     @Mock private ProcessUserNameHelper userNameHelper;
     @Mock private PermissionService permissionService;
 
@@ -68,7 +71,7 @@ class ProcessTaskServiceImplTest {
     void setUp() {
         service = new ProcessTaskServiceImpl(
                 actionDispatcher, guard, flowableFacade, scopeResolver, backEngine,
-                processTaskMapper, userNameHelper, permissionService);
+                processTaskMapper, processCcMapper, userNameHelper, permissionService);
         LoginUser user = new LoginUser().setUserId(10).setUsername("u10").setAdmin(false);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -153,10 +156,12 @@ class ProcessTaskServiceImplTest {
         when(processTaskMapper.countApprovalTodoTasks("oa", "10")).thenReturn(3L);
         when(processTaskMapper.countApprovalToClaimTasks("oa", "10")).thenReturn(4L);
         when(processTaskMapper.countApprovalDelegatedTasks("oa", "10")).thenReturn(2L);
+        when(processCcMapper.countUnreadCc("oa", "10")).thenReturn(5L);
         ApprovalTaskCountsVO counts = service.getApprovalCounts("oa");
         assertEquals(3L, counts.getTodo());
         assertEquals(4L, counts.getToClaim());
         assertEquals(2L, counts.getDelegated());
+        assertEquals(5L, counts.getUnreadCc());
 
         when(permissionService.hasCode("process:approval:default")).thenReturn(false);
         BaseBusinessException ex = assertThrows(BaseBusinessException.class,
@@ -174,6 +179,7 @@ class ProcessTaskServiceImplTest {
         ProcessTaskTransferDTO transfer = new ProcessTaskTransferDTO();
         ProcessTaskDelegateDTO delegate = new ProcessTaskDelegateDTO();
         ProcessTaskResolveDelegateDTO resolveDelegate = new ProcessTaskResolveDelegateDTO();
+        ProcessTaskCopyDTO copy = new ProcessTaskCopyDTO();
 
         service.claim(claim);
         service.pass(pass);
@@ -182,6 +188,7 @@ class ProcessTaskServiceImplTest {
         service.transfer(transfer);
         service.delegate(delegate);
         service.resolveDelegate(resolveDelegate);
+        service.copy(copy);
 
         verify(actionDispatcher).dispatch(claim, "10");
         verify(actionDispatcher).dispatch(pass, "10");
@@ -190,6 +197,7 @@ class ProcessTaskServiceImplTest {
         verify(actionDispatcher).dispatch(transfer, "10");
         verify(actionDispatcher).dispatch(delegate, "10");
         verify(actionDispatcher).dispatch(resolveDelegate, "10");
+        verify(actionDispatcher).dispatch(copy, "10");
 
         Task task = mock(Task.class);
         ApprovalContext approvalCtx = mock(ApprovalContext.class);

@@ -16,6 +16,7 @@ import com.cat.simple.system.service.UserService;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.ExtensionElement;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.StartEvent;
 import org.flowable.bpmn.model.UserTask;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
@@ -306,6 +307,54 @@ class CandidateResolverAndApprovalTest {
 
         assertThrows(BaseBusinessException.class, () -> SecurityUtils.runWithLoginUser(multiOrgUser,
                 () -> scopeResolver.validateAndResolveTarget(task, ctx, "delegate", 61, "10")));
+
+        // 抄送 action="copy"：仅剔除本人（不剔除同会签审批人 20/30），且允许 applyNode
+        ut.getExtensionElements().remove("actionButtons");
+        addExt(ut, "actionButtons", "pass,transfer,delegate,copy");
+        addExt(ut, "copyScope", "specified");
+        addExt(ut, "copyUsers", "10,20,30,40,50");
+        ApprovalContext copyCtx = ApprovalContext.from(ut);
+        List<UserSelectorVO> copyCandidates = scopeResolver.listActionCandidates(task, copyCtx, "copy", "10");
+        assertEquals(List.of(20, 30, 40, 50), copyCandidates.stream().map(UserSelectorVO::getId).toList());
+
+        when(userService.selectorInitByIds(List.of(20, 40))).thenReturn(List.of(selector(20, "u20"), selector(40, "u40")));
+        List<UserSelectorVO> copyTargets = scopeResolver.validateAndResolveCopyTargets(task, copyCtx, List.of(20, 40, 20), "10");
+        assertEquals(List.of(20, 40), copyTargets.stream().map(UserSelectorVO::getId).toList());
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.validateAndResolveCopyTargets(task, copyCtx, List.of(10), "10"));
+
+        // applyNode 允许执行 copy，但仍禁止执行 transfer
+        Task applyTask = mock(Task.class);
+        when(applyTask.getTaskDefinitionKey()).thenReturn(ProcessConstants.SPECIAL_NODE_APPLY);
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.validateAndResolveTarget(applyTask, copyCtx, "transfer", 40, "10"));
+        assertEquals(2, scopeResolver.validateAndResolveCopyTargets(applyTask, copyCtx, List.of(20, 40), "10").size());
+
+        // startEvent 发起抄送：懒加载排除本人、校验多目标与关闭拦截
+        StartEvent startEvent = new StartEvent();
+        startEvent.setId("start1");
+        ExtensionElement allowEl = new ExtensionElement();
+        allowEl.setName("allowCopy");
+        allowEl.setElementText("true");
+        ExtensionElement scopeEl = new ExtensionElement();
+        scopeEl.setName("copyScope");
+        scopeEl.setElementText("specified");
+        ExtensionElement usersEl = new ExtensionElement();
+        usersEl.setName("copyUsers");
+        usersEl.setElementText("10,20,40");
+        startEvent.addExtensionElement(allowEl);
+        startEvent.addExtensionElement(scopeEl);
+        startEvent.addExtensionElement(usersEl);
+        ApprovalContext.StartCopyConfig startCfg = ApprovalContext.StartCopyConfig.from(startEvent);
+
+        when(userService.selectorInitByIds(List.of(10, 20, 40)))
+                .thenReturn(List.of(selector(10, "u10"), selector(20, "u20"), selector(40, "u40")));
+        List<UserSelectorVO> startCands = scopeResolver.listStartCopyCandidates(startCfg, "10");
+        assertEquals(List.of(20, 40), startCands.stream().map(UserSelectorVO::getId).toList());
+        assertEquals(List.of(20, 40), scopeResolver.validateAndResolveStartCopyTargets(startCfg, List.of(20, 40), "10")
+                .stream().map(UserSelectorVO::getId).toList());
+        assertThrows(BaseBusinessException.class,
+                () -> scopeResolver.validateAndResolveStartCopyTargets(ApprovalContext.StartCopyConfig.DISABLED, List.of(20), "10"));
     }
 
     @Test

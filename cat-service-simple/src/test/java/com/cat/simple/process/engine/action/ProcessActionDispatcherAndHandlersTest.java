@@ -9,6 +9,7 @@ import com.cat.simple.process.engine.ProcessCodeGenerator;
 import com.cat.simple.process.engine.action.handler.AutoPassTaskHandler;
 import com.cat.simple.process.engine.action.handler.BackTaskHandler;
 import com.cat.simple.process.engine.action.handler.ClaimTaskHandler;
+import com.cat.simple.process.engine.action.handler.CopyTaskHandler;
 import com.cat.simple.process.engine.action.handler.DelegateTaskHandler;
 import com.cat.simple.process.engine.action.handler.PassTaskHandler;
 import com.cat.simple.process.engine.action.handler.RejectTaskHandler;
@@ -20,6 +21,7 @@ import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.back.BackResult;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
+import com.cat.simple.process.engine.delegate.ProcessCcDelegate;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.guard.TaskExecutionContext;
 import com.cat.simple.process.engine.hook.LoggingProcessLifecycleHook;
@@ -27,26 +29,34 @@ import com.cat.simple.process.engine.hook.ProcessHookContext;
 import com.cat.simple.process.engine.hook.ProcessHookDispatcher;
 import com.cat.simple.process.engine.hook.ProcessLifecycleHook;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
+import com.cat.simple.process.engine.recorder.ProcessCcRecorder;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
+import com.cat.simple.process.mapper.ProcessCcMapper;
+import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
 import com.cat.simple.process.model.dto.ProcessTaskBackDTO;
 import com.cat.simple.process.model.dto.ProcessTaskClaimDTO;
+import com.cat.simple.process.model.dto.ProcessTaskCopyDTO;
 import com.cat.simple.process.model.dto.ProcessTaskDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskPassDTO;
 import com.cat.simple.process.model.dto.ProcessTaskRejectDTO;
 import com.cat.simple.process.model.dto.ProcessTaskResolveDelegateDTO;
 import com.cat.simple.process.model.dto.ProcessTaskTransferDTO;
+import com.cat.simple.process.model.entity.ProcessCcDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.service.ProcessFormService;
 import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.flowable.bpmn.model.ExtensionElement;
+import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
+import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
@@ -82,6 +92,8 @@ class ProcessActionDispatcherAndHandlersTest {
     @Mock private ProcessInstanceMapper processInstanceMapper;
     @Mock private ProcessGuard guard;
     @Mock private HandleInfoRecorder recorder;
+    @Mock private ProcessCcRecorder ccRecorder;
+    @Mock private ProcessHandleInfoMapper processHandleInfoMapper;
     @Mock private ProcessHookDispatcher hookDispatcher;
     @Mock private FlowableFacade flowableFacade;
     @Mock private BpmnModelGetter bpmnModelGetter;
@@ -100,7 +112,9 @@ class ProcessActionDispatcherAndHandlersTest {
     private TransferTaskHandler transferHandler;
     private DelegateTaskHandler delegateHandler;
     private ResolveDelegateTaskHandler resolveDelegateHandler;
+    private CopyTaskHandler copyHandler;
     private AutoPassTaskHandler autoPassHandler;
+    private ProcessCcDelegate ccDelegate;
     private ProcessActionDispatcher dispatcher;
 
     @BeforeAll
@@ -117,7 +131,7 @@ class ProcessActionDispatcherAndHandlersTest {
         startHandler = new StartProcessHandler(
                 runtimeServiceProvider, taskServiceProvider, processInstanceMapper, guard,
                 recorder, hookDispatcher, flowableFacade, bpmnModelGetter,
-                candidateResolver, codeGenerator, processFormService);
+                candidateResolver, scopeResolver, ccRecorder, codeGenerator, processFormService);
         claimHandler = new ClaimTaskHandler(guard, recorder, hookDispatcher, taskServiceProvider);
         passHandler = new PassTaskHandler(
                 guard, recorder, hookDispatcher, taskServiceProvider,
@@ -130,11 +144,13 @@ class ProcessActionDispatcherAndHandlersTest {
                 guard, recorder, hookDispatcher, taskServiceProvider, flowableFacade, scopeResolver);
         resolveDelegateHandler = new ResolveDelegateTaskHandler(
                 guard, recorder, hookDispatcher, taskServiceProvider, processFormService, userService);
+        copyHandler = new CopyTaskHandler(guard, recorder, hookDispatcher, flowableFacade, scopeResolver, ccRecorder);
         autoPassHandler = new AutoPassTaskHandler(taskServiceProvider, guard, recorder, hookDispatcher);
+        ccDelegate = new ProcessCcDelegate(candidateResolver, guard, processHandleInfoMapper, ccRecorder, recorder);
 
         dispatcher = new ProcessActionDispatcher(List.of(
                 startHandler, claimHandler, passHandler, rejectHandler, backHandler,
-                transferHandler, delegateHandler, resolveDelegateHandler));
+                transferHandler, delegateHandler, resolveDelegateHandler, copyHandler));
     }
 
     @Test
@@ -198,6 +214,8 @@ class ProcessActionDispatcherAndHandlersTest {
         dto.setId(7);
         dto.setTitle("采购申请");
         dto.setGlobalFormData(Map.of("amount", 100));
+        dto.setCcUserIds(List.of(12, 15));
+        dto.setCcRemark("请知悉");
 
         ProcessInstanceDO draft = new ProcessInstanceDO()
                 .setId(7).setProcessDefinitionId(1).setProcessDefinitionVersion("2")
@@ -206,6 +224,17 @@ class ProcessActionDispatcherAndHandlersTest {
                 .setId(1).setProcessKey("process_buy").setVersion("2").setStatus("1");
         StartEvent startEvent = new StartEvent();
         startEvent.setId("start1");
+        startEvent.setName("发起申请");
+
+        List<UserSelectorVO> ccTargets = List.of(
+                new UserSelectorVO().setId(12).setNickname("李四"),
+                new UserSelectorVO().setId(15).setNickname("王五"));
+        Map<String, Object> ccExtra = Map.of("sourceType", "MANUAL",
+                "ccUserIds", List.of("12", "15"), "ccUserNames", List.of("李四", "王五"));
+        when(scopeResolver.validateAndResolveStartCopyTargets(any(), eq(List.of(12, 15)), eq("10")))
+                .thenReturn(ccTargets);
+        when(ccRecorder.upsertInboxAndBuildExtra(7, "start1", "发起申请", "MANUAL", "10", "请知悉", ccTargets))
+                .thenReturn(ccExtra);
 
         ProcessDefinition deployedDef = mock(ProcessDefinition.class);
         when(deployedDef.getId()).thenReturn("process_buy:2:999");
@@ -240,8 +269,90 @@ class ProcessActionDispatcherAndHandlersTest {
         assertEquals(ProcessStatusEnum.ACTIVE.getStatus(), started.getProcessStatus());
         verify(taskService).complete("t-apply");
         verify(recorder).recordApply(started, "10");
+        verify(recorder).recordNodeCopy(7, "start1", "发起申请", 1, "10", "请知悉", ccExtra);
         verify(hookDispatcher).before(any());
         verify(hookDispatcher).after(any());
+    }
+
+    @Test
+    @DisplayName("CopyTaskHandler 与 ProcessCcDelegate：手动抄送零任务/表单副作用，自动抄送节点按 businessKey 落库并自增轮次")
+    void copyTaskHandlerAndAutoCcDelegateRecordInboxAndHistory() {
+        ProcessInstanceDO inst = new ProcessInstanceDO()
+                .setId(88).setProcessDefinitionId(1).setProcessDefinitionVersion("1").setProcessInstanceId("fi-88");
+        Task task = mock(Task.class);
+        when(task.getId()).thenReturn("t-copy");
+        when(task.getName()).thenReturn("财务审批");
+        when(task.getTaskDefinitionKey()).thenReturn("u_finance");
+        TaskExecutionContext ctx = new TaskExecutionContext(inst, task, 2);
+
+        List<UserSelectorVO> targets = List.of(new UserSelectorVO().setId(20).setNickname("赵六"));
+        Map<String, Object> manualExtra = Map.of("sourceType", "MANUAL",
+                "ccUserIds", List.of("20"), "ccUserNames", List.of("赵六"));
+        when(guard.resolveAssigneeTaskContext("t-copy", "10")).thenReturn(ctx);
+        when(scopeResolver.validateAndResolveCopyTargets(eq(task), any(), eq(List.of(20)), eq("10")))
+                .thenReturn(targets);
+        when(ccRecorder.upsertInboxAndBuildExtra(88, "u_finance", "财务审批", "MANUAL", "10", "请知悉预算", targets))
+                .thenReturn(manualExtra);
+
+        ProcessTaskCopyDTO copyDTO = new ProcessTaskCopyDTO().setTargetUserIds(List.of(20));
+        copyDTO.setTaskId("t-copy");
+        copyDTO.setRemark("请知悉预算");
+        dispatcher.dispatch(copyDTO, "10");
+
+        verify(recorder).recordTaskHandle(inst, task, 2, "10", HandleTypeEnum.COPY, "请知悉预算", manualExtra);
+        verifyNoInteractions(taskService, processFormService);
+
+        // ProcessCcDelegate 自动抄送节点（退回后第 2 次进入，round 自增为 2）
+        ServiceTask ccTask = new ServiceTask();
+        ccTask.setId("cc_fin");
+        ccTask.setName("抄送财务");
+        ExtensionElement usersEl = new ExtensionElement();
+        usersEl.setName("ccUsers");
+        usersEl.setElementText("20");
+        ccTask.addExtensionElement(usersEl);
+
+        DelegateExecution exec = mock(DelegateExecution.class);
+        when(exec.getCurrentFlowElement()).thenReturn(ccTask);
+        when(exec.getProcessInstanceBusinessKey()).thenReturn("88");
+        when(candidateResolver.resolveCandidatePool(List.of("20"), List.of(), List.of())).thenReturn(targets);
+        when(processHandleInfoMapper.selectMaxRound(88, "cc_fin")).thenReturn(1);
+        Map<String, Object> autoExtra = Map.of("sourceType", "AUTO",
+                "ccUserIds", List.of("20"), "ccUserNames", List.of("赵六"));
+        when(ccRecorder.upsertInboxAndBuildExtra(88, "cc_fin", "抄送财务", "AUTO", null, null, targets))
+                .thenReturn(autoExtra);
+
+        ccDelegate.execute(exec);
+
+        verify(recorder).recordNodeCopy(88, "cc_fin", "抄送财务", 2, null, null, autoExtra);
+        verify(guard, never()).selectByFlowableId(any());
+    }
+
+    @Test
+    @DisplayName("ProcessCcRecorder：自动按用户 ID 去重、归一化空白附言并输出标准轨迹 extra")
+    @SuppressWarnings("unchecked")
+    void processCcRecorderDeduplicatesAndFormatsExtra() {
+        ProcessCcMapper ccMapper = mock(ProcessCcMapper.class);
+        ProcessCcRecorder realRecorder = new ProcessCcRecorder(ccMapper);
+
+        assertTrue(realRecorder.upsertInboxAndBuildExtra(88, "n1", "审批", "MANUAL", "10", null, List.of()).isEmpty());
+        verifyNoInteractions(ccMapper);
+
+        List<UserSelectorVO> rawTargets = List.of(
+                new UserSelectorVO().setId(12).setUsername("u12").setNickname("李四"),
+                new UserSelectorVO().setId(12).setUsername("u12").setNickname("李四"),
+                new UserSelectorVO().setId(15).setUsername("u15"));
+        Map<String, Object> extra = realRecorder.upsertInboxAndBuildExtra(
+                88, "n1", "审批", ProcessConstants.CC_SOURCE_MANUAL, "10", "   ", rawTargets);
+
+        assertEquals("MANUAL", extra.get("sourceType"));
+        assertEquals(List.of("12", "15"), extra.get("ccUserIds"));
+        assertEquals(List.of("李四", "u15"), extra.get("ccUserNames"));
+
+        verify(ccMapper).batchUpsert(argThat(rows -> rows != null
+                && rows.size() == 2
+                && rows.stream().allMatch(r -> r.getLastRemark() == null
+                && ProcessConstants.CC_READ_UNREAD.equals(r.getReadStatus())
+                && Integer.valueOf(88).equals(r.getProcessInstanceId()))));
     }
 
     @Test

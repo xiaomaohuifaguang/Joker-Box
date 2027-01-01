@@ -50,7 +50,7 @@ public final class ProcessConstants {
 
     /** 支持的画布 BPMN 节点类型白名单 */
     public static final Set<String> SUPPORTED_NODE_TYPES = Set.of(
-            "startEvent", "endEvent", "userTask", "serviceTask",
+            "startEvent", "endEvent", "userTask", "serviceTask", "ccNode",
             "exclusiveGateway", "parallelGateway", "inclusiveGateway"
     );
 
@@ -60,12 +60,25 @@ public final class ProcessConstants {
     public static final String ACTION_BUTTON_REJECT = "reject";
     public static final String ACTION_BUTTON_TRANSFER = "transfer";
     public static final String ACTION_BUTTON_DELEGATE = "delegate";
+    public static final String ACTION_BUTTON_COPY = "copy";
     /** 运行态受托人回复委派虚拟按钮（非画布配置项，PENDING 委派态自动下发） */
     public static final String ACTION_BUTTON_RESOLVE_DELEGATE = "resolve_delegate";
     public static final Set<String> VALID_ACTION_BUTTONS = Set.of(
             ACTION_BUTTON_PASS, ACTION_BUTTON_BACK, ACTION_BUTTON_REJECT,
-            ACTION_BUTTON_TRANSFER, ACTION_BUTTON_DELEGATE
+            ACTION_BUTTON_TRANSFER, ACTION_BUTTON_DELEGATE, ACTION_BUTTON_COPY
     );
+
+    /** 自动抄送节点内部委托 Bean 名（不暴露给普通 ServiceTask 下拉白名单） */
+    public static final String DELEGATE_PROCESS_CC = "processCcDelegate";
+
+    /** 抄送来源：自动抄送节点 */
+    public static final String CC_SOURCE_AUTO = "AUTO";
+    /** 抄送来源：手动抄送（发起阶段或任务办理页） */
+    public static final String CC_SOURCE_MANUAL = "MANUAL";
+    /** 抄送阅读状态：未读 */
+    public static final String CC_READ_UNREAD = "0";
+    /** 抄送阅读状态：已读 */
+    public static final String CC_READ_READ = "1";
 
     /** 校验问题归属层级 */
     public static final String VALIDATION_SCOPE_GLOBAL = "GLOBAL";

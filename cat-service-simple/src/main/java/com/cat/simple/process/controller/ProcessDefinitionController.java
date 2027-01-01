@@ -14,6 +14,7 @@ import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -119,12 +120,21 @@ public class ProcessDefinitionController {
     }
 
     @GetMapping("/startInfo")
-    @Operation(summary = "获取流程发起页表单与候选审批人信息")
+    @Operation(summary = "获取流程发起页表单、候选审批人与发起抄送配置")
     public HttpResult<ProcessStartInfoVO> startInfo(
             @Parameter(description = "流程定义 ID", required = true) @RequestParam Integer id,
             @Parameter(description = "版本号（可选，留空读当前发布版本）")
             @RequestParam(required = false) String version) {
         return HttpResult.back(processDefinitionService.startInfo(id, version));
+    }
+
+    @GetMapping("/startCopyCandidates")
+    @Operation(summary = "弹窗懒加载发起阶段/草稿页手动抄送候选人（仅 specified 范围）")
+    public HttpResult<List<UserSelectorVO>> startCopyCandidates(
+            @Parameter(description = "流程定义 ID", required = true) @RequestParam Integer id,
+            @Parameter(description = "版本号（可选，留空读当前发布版本）")
+            @RequestParam(required = false) String version) {
+        return HttpResult.back(processDefinitionService.startCopyCandidates(id, version));
     }
 
     @GetMapping("/delegateExpressions")

@@ -10,6 +10,8 @@ import com.cat.common.mybatis.util.PageUtils;
 import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
+import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
 import com.cat.simple.process.engine.bpmn.ProcessDefinitionValidator;
 import com.cat.simple.process.engine.gateway.GatewayConditionEngine;
@@ -45,6 +47,7 @@ import com.cat.simple.process.model.vo.ProcessStartInfoVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
 import com.cat.simple.process.service.ProcessDefinitionService;
 import com.cat.simple.process.service.ProcessFormService;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.service.PermissionService;
 import lombok.RequiredArgsConstructor;
 import org.flowable.bpmn.model.StartEvent;
@@ -95,6 +98,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     private final GatewayConditionEngine gatewayConditionEngine;
     private final ProcessFormService processFormService;
     private final ProcessGuard guard;
+    private final TaskAssigneeScopeResolver scopeResolver;
     private final ProcessUserNameHelper userNameHelper;
     private final PermissionService permissionService;
 
@@ -481,10 +485,24 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
         requireApplicationCategoryAccess(definition.getProcessCategory());
         StartEvent startEvent = flowableFacade.getStartEvent(definition.getProcessKey(), definition.getVersion());
 
+        ApprovalContext.StartCopyConfig startCopy = ApprovalContext.StartCopyConfig.from(startEvent);
         ProcessStartInfoVO vo = ProcessConvert.INSTANCE.toStartInfoVO(definition);
         vo.setStartForm(processFormService.renderStartForm(definition.getId(), definition.getVersion(), startEvent.getId()));
         vo.setNextUserTaskInfos(flowableFacade.findStartNextUserTaskInfos(definition.getProcessKey(), definition.getVersion()));
+        vo.setAllowCopy(startCopy.allowCopy());
+        if (startCopy.allowCopy()) {
+            vo.setCopyScope(startCopy.scopeConfig().resolvedScope().getCode());
+        }
         return vo;
+    }
+
+    @Override
+    public List<UserSelectorVO> startCopyCandidates(Integer id, String version) {
+        ProcessDefinitionDO definition = guard.assertDefinitionPublished(id, version);
+        requireApplicationCategoryAccess(definition.getProcessCategory());
+        StartEvent startEvent = flowableFacade.getStartEvent(definition.getProcessKey(), definition.getVersion());
+        return scopeResolver.listStartCopyCandidates(
+                ApprovalContext.StartCopyConfig.from(startEvent), String.valueOf(SecurityUtils.getUserId()));
     }
 
     @Override

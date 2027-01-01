@@ -3,10 +3,14 @@ package com.cat.simple.process.controller;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
 import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadAllDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
 import com.cat.simple.process.model.vo.ApplicationCountsVO;
+import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.service.ProcessInstanceService;
@@ -67,8 +71,29 @@ public class ProcessInstanceController {
         return HttpResult.back(processInstanceService.queryApprovalDonePage(query));
     }
 
+    @PostMapping("/approval/ccPage")
+    @Operation(summary = "审批中心·抄送我的分页列表")
+    public HttpResult<PageResult<ProcessCcVO>> approvalCcPage(
+            @Valid @RequestBody ProcessCcQueryDTO query) {
+        return HttpResult.back(processInstanceService.queryApprovalCcPage(query));
+    }
+
+    @PostMapping("/approval/ccRead")
+    @Operation(summary = "标记单条抄送已读（幂等）")
+    public HttpResult<Void> approvalCcRead(@Valid @RequestBody ProcessCcReadDTO dto) {
+        processInstanceService.markCcRead(dto);
+        return HttpResult.back();
+    }
+
+    @PostMapping("/approval/ccReadAll")
+    @Operation(summary = "按流程分类一键全部标记抄送已读")
+    public HttpResult<Void> approvalCcReadAll(@Valid @RequestBody ProcessCcReadAllDTO dto) {
+        processInstanceService.markAllCcRead(dto);
+        return HttpResult.back();
+    }
+
     @GetMapping("/info")
-    @Operation(summary = "查询流程实例或任务详情")
+    @Operation(summary = "查询流程实例或任务详情（纯只读）")
     public HttpResult<ProcessInstanceDetailVO> info(
             @Parameter(description = "流程实例业务 ID", required = true) @RequestParam Integer id,
             @Parameter(description = "当前办理任务 ID（可选）") @RequestParam(required = false) String taskId) {

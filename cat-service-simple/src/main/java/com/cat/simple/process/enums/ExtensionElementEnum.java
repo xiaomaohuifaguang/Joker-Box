@@ -38,7 +38,17 @@ public enum ExtensionElementEnum {
     DELEGATE_USERS("delegateUsers", "委派指定用户"),
     DELEGATE_ROLES("delegateRoles", "委派指定角色"),
     DELEGATE_GROUPS("delegateGroups", "委派指定用户组"),
-    DELEGATE_DEPTS("delegateDepts", "委派指定部门");
+    DELEGATE_DEPTS("delegateDepts", "委派指定部门"),
+    CC_USERS("ccUsers", "自动抄送指定用户"),
+    CC_ROLES("ccRoles", "自动抄送指定角色"),
+    CC_GROUPS("ccGroups", "自动抄送指定用户组"),
+    CC_DEPTS("ccDepts", "自动抄送指定部门"),
+    ALLOW_COPY("allowCopy", "是否允许发起时手动抄送"),
+    COPY_SCOPE("copyScope", "抄送选人范围"),
+    COPY_USERS("copyUsers", "抄送指定用户"),
+    COPY_ROLES("copyRoles", "抄送指定角色"),
+    COPY_GROUPS("copyGroups", "抄送指定用户组"),
+    COPY_DEPTS("copyDepts", "抄送指定部门");
 
     private final String code;
     private final String description;

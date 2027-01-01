@@ -2,6 +2,7 @@ package com.cat.simple.process.mapper;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cat.simple.process.model.dto.ProcessCcQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 
@@ -35,6 +37,9 @@ class ProcessMapperIT {
 
     @Autowired
     private ProcessHandleInfoMapper processHandleInfoMapper;
+
+    @Autowired
+    private ProcessCcMapper processCcMapper;
 
     @Autowired
     private UserMapper userMapper;
@@ -66,6 +71,13 @@ class ProcessMapperIT {
         processTaskMapper.countApprovalDelegatedTasks("default", "1");
 
         assertNotNull(processHandleInfoMapper.selectByProcessInstanceId(-1));
+        ProcessCcQueryDTO ccQuery = new ProcessCcQueryDTO().setReadStatus("0");
+        ccQuery.setProcessCategory("default");
+        assertNotNull(processCcMapper.selectCcPage(new Page<>(1, 5), ccQuery, "1"));
+        processCcMapper.countUnreadCc("default", "1");
+        processCcMapper.existsByInstanceAndUser(-1, "1");
+        processCcMapper.markRead(-1, "1", LocalDateTime.now());
+        processCcMapper.markAllRead("default", "1", LocalDateTime.now());
         assertNotNull(userMapper.selectUsersByRoleIds(List.of(1)));
         assertNotNull(userMapper.selectUsersByOrgIds(List.of(-1)));
     }

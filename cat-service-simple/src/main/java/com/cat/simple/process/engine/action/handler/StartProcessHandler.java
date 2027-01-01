@@ -6,12 +6,15 @@ import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.ProcessCodeGenerator;
 import com.cat.simple.process.engine.action.ProcessActionHandler;
+import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.CandidateResolver;
+import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.hook.ProcessHookContext;
 import com.cat.simple.process.engine.hook.ProcessHookDispatcher;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
+import com.cat.simple.process.engine.recorder.ProcessCcRecorder;
 import com.cat.simple.process.enums.HandleTypeEnum;
 import com.cat.simple.process.enums.ProcessStatusEnum;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
@@ -19,6 +22,7 @@ import com.cat.simple.process.model.dto.ProcessStartDTO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
 import com.cat.simple.process.service.ProcessFormService;
+import com.cat.simple.system.model.vo.UserSelectorVO;
 import lombok.RequiredArgsConstructor;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.bpmn.model.UserTask;
@@ -30,6 +34,8 @@ import org.flowable.task.api.Task;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -51,6 +57,8 @@ public class StartProcessHandler implements ProcessActionHandler<ProcessStartDTO
     private final FlowableFacade flowableFacade;
     private final BpmnModelGetter bpmnModelGetter;
     private final CandidateResolver candidateResolver;
+    private final TaskAssigneeScopeResolver scopeResolver;
+    private final ProcessCcRecorder ccRecorder;
     private final ProcessCodeGenerator codeGenerator;
     private final ProcessFormService processFormService;
 
@@ -98,6 +106,12 @@ public class StartProcessHandler implements ProcessActionHandler<ProcessStartDTO
         hookDispatcher.before(beforeCtx);
 
         StartEvent startEvent = flowableFacade.getStartEvent(definition.getProcessKey(), instance.getProcessDefinitionVersion());
+        // 发起手动抄送在推进引擎前完成强校验（快速失败）
+        List<UserSelectorVO> startCcTargets = CollectionUtils.isEmpty(dto.getCcUserIds())
+                ? List.of()
+                : scopeResolver.validateAndResolveStartCopyTargets(
+                        ApprovalContext.StartCopyConfig.from(startEvent), dto.getCcUserIds(), userId);
+
         processFormService.saveGlobalFormData(
                 instance.getId(),
                 definition.getId(),
@@ -110,6 +124,17 @@ public class StartProcessHandler implements ProcessActionHandler<ProcessStartDTO
                 definition.getProcessKey(), instance.getProcessDefinitionVersion());
         Map<String, Object> variables = candidateResolver.resolveAndValidateChooseVariables(
                 nextUserTasks, dto.getNodeCandidateUsersChoose());
+
+        // 发起申请与发起抄送先于引擎推进落库，确保下游同步 ccNode 的时间线与收件箱顺序严格正确（异常由外层事务整体回滚）
+        recorder.recordApply(instance, userId);
+        if (!startCcTargets.isEmpty()) {
+            String startNodeName = StringUtils.hasText(startEvent.getName()) ? startEvent.getName() : "发起申请";
+            Map<String, Object> ccExtra = ccRecorder.upsertInboxAndBuildExtra(
+                    instance.getId(), startEvent.getId(), startNodeName,
+                    ProcessConstants.CC_SOURCE_MANUAL, userId, dto.getCcRemark(), startCcTargets);
+            recorder.recordNodeCopy(instance.getId(), startEvent.getId(), startNodeName,
+                    1, userId, dto.getCcRemark(), ccExtra);
+        }
 
         RuntimeService runtimeService = requireRuntimeService();
         ProcessDefinition deployedDef = bpmnModelGetter.getDeployedDefinition(
@@ -127,8 +152,6 @@ public class StartProcessHandler implements ProcessActionHandler<ProcessStartDTO
                 .set(ProcessInstanceDO::getProcessInstanceId, instance.getProcessInstanceId())
                 .set(ProcessInstanceDO::getProcessStatus, ProcessStatusEnum.ACTIVE.getStatus())
                 .set(ProcessInstanceDO::getUpdateTime, now));
-
-        recorder.recordApply(instance, userId);
 
         boolean stillRunning = runtimeService.createProcessInstanceQuery()
                 .processInstanceId(instance.getProcessInstanceId())

@@ -24,4 +24,10 @@ public class ProcessStartInfoVO extends ProcessDefinitionVO {
     @Schema(description = "下一跳用户任务候选信息")
     private List<NextUserTaskInfoVO> nextUserTaskInfos;
 
+    @Schema(description = "是否允许发起阶段手动抄送")
+    private Boolean allowCopy;
+
+    @Schema(description = "发起阶段抄送选人范围（all / same_org / specified，仅 allowCopy 为 true 时返回）")
+    private String copyScope;
+
 }

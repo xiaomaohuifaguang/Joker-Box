@@ -9,14 +9,19 @@ import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.enums.ProcessStatusEnum;
+import com.cat.simple.process.mapper.ProcessCcMapper;
 import com.cat.simple.process.mapper.ProcessDefinitionMapper;
 import com.cat.simple.process.mapper.ProcessHandleInfoMapper;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.mapper.ProcessTaskMapper;
 import com.cat.simple.process.model.dto.ApplicationInstanceQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcQueryDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadAllDTO;
+import com.cat.simple.process.model.dto.ProcessCcReadDTO;
 import com.cat.simple.process.model.dto.ProcessDraftSaveDTO;
 import com.cat.simple.process.model.dto.ProcessQueryBaseDTO;
 import com.cat.simple.process.model.dto.ProcessStartDTO;
+import com.cat.simple.process.model.entity.ProcessCcRow;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessHandleInfoDO;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
@@ -25,11 +30,14 @@ import com.cat.simple.process.model.entity.ProcessStatusCountRow;
 import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.NextUserTaskInfoVO;
 import com.cat.simple.process.model.vo.PendingDirectReturnVO;
+import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessInstanceDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
 import com.cat.simple.process.model.vo.ProcessTrackVO;
 import com.cat.simple.process.service.ProcessFormService;
 import com.cat.simple.system.service.PermissionService;
+import org.flowable.bpmn.model.ExtensionElement;
+import org.flowable.bpmn.model.StartEvent;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.DelegationState;
@@ -63,6 +71,7 @@ class ProcessInstanceServiceImplTest {
     @Mock private ProcessTaskMapper processTaskMapper;
     @Mock private ProcessDefinitionMapper processDefinitionMapper;
     @Mock private ProcessHandleInfoMapper processHandleInfoMapper;
+    @Mock private ProcessCcMapper processCcMapper;
     @Mock private FlowableFacade flowableFacade;
     @Mock private BackEngine backEngine;
     @Mock private ProcessFormService processFormService;
@@ -77,7 +86,7 @@ class ProcessInstanceServiceImplTest {
     void setUp() {
         service = new ProcessInstanceServiceImpl(
                 actionDispatcher, guard, processInstanceMapper, processTaskMapper, processDefinitionMapper,
-                processHandleInfoMapper, flowableFacade, backEngine, processFormService,
+                processHandleInfoMapper, processCcMapper, flowableFacade, backEngine, processFormService,
                 userNameHelper, permissionService, taskServiceProvider, runtimeServiceProvider);
         loginAs(10, false);
     }
@@ -398,6 +407,89 @@ class ProcessInstanceServiceImplTest {
         assertEquals(List.of("resolve_delegate"), delegateeView.getButtonActions());
         assertTrue(delegateeView.getNextUserTaskInfos().isEmpty());
         assertNull(delegateeView.getBackConfig());
+    }
+
+    @Test
+    @DisplayName("info：纯被抄送人凭 cat_process_cc 放行只读查看且绝不触发写库更新已读")
+    void infoAllowsCcRecipientPureReadOnly() {
+        ProcessInstanceRow row = new ProcessInstanceRow()
+                .setId(58)
+                .setProcessDefinitionId(1)
+                .setProcessDefinitionVersion("1")
+                .setProcessInstanceId("fi-58")
+                .setProcessStatus(ProcessStatusEnum.COMPLETED.getStatus())
+                .setCreateBy("20");
+        when(processInstanceMapper.selectInstanceById(58)).thenReturn(row);
+        when(processHandleInfoMapper.selectByProcessInstanceId(58)).thenReturn(List.of());
+        when(processCcMapper.existsByInstanceAndUser(58, "10")).thenReturn(true);
+        when(flowableFacade.listHistoricActivities("fi-58")).thenReturn(List.of());
+        when(flowableFacade.buildProcessTrack(List.of())).thenReturn(new ProcessTrackVO());
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("20", "李四"));
+
+        ProcessInstanceDetailVO vo = service.info(58, null);
+        assertEquals("李四", vo.getCreateByName());
+        verify(processCcMapper, never()).markRead(any(), any(), any());
+
+        // 草稿态 info 透出 startEvent 发起抄送配置（allowCopy + copyScope）
+        ProcessInstanceRow draftRow = new ProcessInstanceRow()
+                .setId(59).setProcessDefinitionId(1).setProcessDefinitionVersion("1")
+                .setProcessKey("proc_draft").setProcessStatus(ProcessStatusEnum.DRAFT.getStatus()).setCreateBy("10");
+        StartEvent draftStart = new StartEvent();
+        draftStart.setId("start1");
+        ExtensionElement allowEl = new ExtensionElement();
+        allowEl.setName("allowCopy");
+        allowEl.setElementText("true");
+        ExtensionElement scopeEl = new ExtensionElement();
+        scopeEl.setName("copyScope");
+        scopeEl.setElementText("same_org");
+        draftStart.addExtensionElement(allowEl);
+        draftStart.addExtensionElement(scopeEl);
+        when(processInstanceMapper.selectInstanceById(59)).thenReturn(draftRow);
+        when(flowableFacade.getStartEvent("proc_draft", "1")).thenReturn(draftStart);
+        when(flowableFacade.findStartNextUserTaskInfos("proc_draft", "1")).thenReturn(List.of());
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("10", "张三"));
+
+        ProcessInstanceDetailVO draftVo = service.info(59, null);
+        assertEquals(Boolean.TRUE, draftVo.getAllowCopy());
+        assertEquals("same_org", draftVo.getCopyScope());
+    }
+
+    @Test
+    @DisplayName("抄送收件箱分页、单条已读与按分类全部已读：校验分类权限、过滤 readStatus 并单次批量回填姓名")
+    void ccPageAndReadOperationsWorkCleanly() {
+        when(permissionService.hasCode("process:approval:oa")).thenReturn(true);
+        Page<ProcessCcRow> ccPage = new Page<>(1, 10, 1);
+        ccPage.setRecords(List.of(new ProcessCcRow()
+                .setCcId(101).setInstanceId(58).setProcessCategory("oa")
+                .setTitle("报销单").setCreateBy("20").setLastFromUserId("30")
+                .setLastSourceType("MANUAL").setCcCount(2).setReadStatus("0")));
+        when(processCcMapper.selectCcPage(any(), any(), eq("10"))).thenReturn(ccPage);
+        when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("20", "李四", "30", "王五"));
+
+        ProcessCcQueryDTO query = new ProcessCcQueryDTO().setReadStatus("0");
+        query.setProcessCategory("oa");
+        PageResult<ProcessCcVO> result = service.queryApprovalCcPage(query);
+        assertEquals(1, result.getRecords().size());
+        ProcessCcVO vo = result.getRecords().get(0);
+        assertEquals("OA", vo.getProcessCategoryName());
+        assertEquals("李四", vo.getCreateByName());
+        assertEquals("王五", vo.getLastFromUserName());
+        assertEquals(2, vo.getCcCount());
+
+        ProcessCcQueryDTO badStatus = new ProcessCcQueryDTO().setReadStatus("9");
+        badStatus.setProcessCategory("oa");
+        assertThrows(BaseBusinessException.class, () -> service.queryApprovalCcPage(badStatus));
+
+        service.markCcRead(new ProcessCcReadDTO().setInstanceId(58));
+        verify(processCcMapper).markRead(eq(58), eq("10"), any());
+
+        service.markAllCcRead(new ProcessCcReadAllDTO().setProcessCategory("oa"));
+        verify(processCcMapper).markAllRead(eq("oa"), eq("10"), any());
+
+        when(permissionService.hasCode("process:approval:default")).thenReturn(false);
+        BaseBusinessException ex = assertThrows(BaseBusinessException.class,
+                () -> service.markAllCcRead(new ProcessCcReadAllDTO().setProcessCategory("default")));
+        assertEquals(403, ex.getCode());
     }
 
     private void loginAs(int userId, boolean admin) {
