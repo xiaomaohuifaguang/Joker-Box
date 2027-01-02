@@ -4,12 +4,12 @@
 
 ## 职责与架构分层
 
-- **路由前缀**：`/processDefinition`（14 个接口，定义设计/松规则保存/画布预校验/强校验发布/停用/回滚/历史版本/发起配置与发起抄送候选人）、`/processInstance`（9 个接口，草稿/同步发起/纯只读实例详情轨迹/申请中心流程分页与角标/审批中心已办与抄送我的分页及已读标记）、`/processTask`（15 个接口，申请中心待重提任务分页/审批中心待办·待认领·我委派的任务分页与角标含未读抄送/转办·委派·抄送·加签候选人懒加载/认领/通过/拒绝/驳回/转办/委派/回复委派/手动抄送/加签/驳回配置与可选目标）；OpenAPI 分组 **`12-流程管理`**。
+- **路由前缀**：`/processDefinition`（15 个接口，定义设计/松规则保存/画布预校验/强校验发布/停用/回滚/历史版本/发起配置/发起抄送候选人与选人策略组实时预览）、`/processInstance`（9 个接口，草稿/同步发起/纯只读实例详情轨迹/申请中心流程分页与角标/审批中心已办与抄送我的分页及已读标记）、`/processTask`（15 个接口，申请中心待重提任务分页/审批中心待办·待认领·我委派的任务分页与角标含未读抄送/转办·委派·抄送·加签候选人懒加载/认领/通过/拒绝/驳回/转办/委派/回复委派/手动抄送/加签/驳回配置与可选目标）；OpenAPI 分组 **`12-流程管理`**。
 - **核心包结构**：
   - `config/`：`FlowableEngineConfigurer`（仅 `flowable.process.enabled=true` 时生效，注册 Pre-parse 处理器与合并事件监听器）
   - `controller/`：`ProcessDefinitionController`、`ProcessInstanceController`、`ProcessTaskController`、`ProcessExceptionHandler`（将 `ProcessValidationException` 转为 HTTP `400` + 结构化 `data.errors`/`data.warnings`）
   - `engine/bpmn/`：`BpmnModelBuilder`（纯 Jackson 编译画布 `RawData`，仅对出线 `>= 2` 的分叉排他/包容网关生成条件，并将画布 `ccNode` 透明编译为 `ServiceTask(${processCcDelegate})`）、`BpmnValidator`（全量收集拓扑/双向 BFS 连通性与 Flowable 原生 `ProcessValidator` 校验）、`ProcessDefinitionValidator`（`POST /processDefinition/validate` 与 `deploy` 同源全量强校验，覆盖拓扑、`startEvent` 发起抄送、UserTask 含加签与多前置 `chooseMultiPolicy`、ServiceTask、`ccNode` 自动抄送、表单与字段权限、网关条件）、`BpmnModelGetter`
-  - `engine/approval/`：`ApprovalContext`（`AssigneeStrategyEnum` × `ApprovalModeEnum` 双正交维度，含 `sequential_countersign` 顺序会签、转办/委派/抄送/加签 4 档范围配置、`chooseMultiPolicy` 多前置 `last/union` 聚合策略与 `StartCopyConfig`）、`AddSignState`（任务本地变量 `addSignState` 前/后加签依次审批链状态）、`ApprovalUserTaskParseHandler`（按办理模式 5 分支转译）、`CandidateResolver`（按「指定用户 → 指定角色 → 指定部门」保序去重展开，含 `willLeaveNodeOnThisPass` 终签判定与 `prev_choose` `last/union` 聚合）、`TaskAssigneeScopeResolver`（收口转办/委派/抄送/加签 4 档范围校验与弹窗候选人懒加载）
+  - `engine/approval/`：`CandidatePoolRule`（全流程 6 处选人池统一策略组规则：组内交集 `AND`、组间保序并集 `OR`、部门 `includeSubDept` 子部门展开、顶层 `excludes` 人级集合差集）、`ApprovalContext`（`AssigneeStrategyEnum` × `ApprovalModeEnum` 双正交维度，含 `sequential_countersign` 顺序会签、转办/委派/抄送/加签 4 档范围配置、`chooseMultiPolicy` 多前置 `last/union` 聚合策略与 `StartCopyConfig`）、`AddSignState`（任务本地变量 `addSignState` 前/后加签依次审批链状态）、`ApprovalUserTaskParseHandler`（按办理模式 5 分支转译）、`CandidateResolver`（批量 ID 映射预加载 + 内存人级交并差求值与实时预览，含 `willLeaveNodeOnThisPass` 终签判定与 `prev_choose` `last/union` 聚合）、`TaskAssigneeScopeResolver`（收口转办/委派/抄送/加签 4 档范围校验与弹窗候选人懒加载）
   - `engine/delegate/`：`ProcessCcDelegate`（`ccNode` 自动抄送节点内部 Flowable `JavaDelegate`，Bean 名 `processCcDelegate`，不加入普通 ServiceTask 白名单）
   - `engine/gateway/`：独立于 `form` 域的网关条件引擎（`ConditionCompareSupport` + `ConditionOperatorRegistry` 11 种互逆运算符 + `ConditionValueResolver` 支持 `fieldId` 与复合字段子维度 `fieldId.subKey` 取值 + `GatewayConditionValidator` + `GatewayConditionEngine` + `GatewayConditionEvaluator`；绑定全局表单时对 `FORM_FIELD` 节点经由 `DynamicFormService` 委托字段处理器执行校验与比较，支持 `UNDER_ORG` / `NOT_UNDER_ORG` / `CONTAINS_ALL`）
   - `engine/back/`：`BackEngine`、`BackReturnStackManager`、`BackGatewayGuardSupport`（支持 `prev`/`specific`/`choose`、不可逆节点截断与白名单、`normal`/`direct_return`/`choose_on_back` 栈式直返与网关防绕过降级、会签 `re_approve_all`/`skip_approved` 重审粒度、并行 `collapse_all`/`current_branch_only`/`forbid_in_parallel` 退回粒度及 `auto`/`last_handler`/`reassign` 办理人策略，退回时同步清理 `chooseUnion_*` 累选变量）
@@ -48,7 +48,7 @@
 
 1. **严格域间解耦**：
    - 动态表单全部经由 `DynamicFormService` 读写、校验、发起态动态默认值解析（`info(..., true)`）及网关表单字段条件求值，严禁直连 `form` 域 Mapper；
-   - 用户昵称与候选人展开全部经由 `UserService`（`selectorInitByIds` / `listUsersByRoleIds` / `listUsersByOrgIds`），严禁 `INNER JOIN cat_user` 或直连 `UserMapper`。
+   - 用户昵称与选人策略组求值全部经由 `UserService`（`selectorInitByIds` / `getDisplayNamesByIds` / `mapActiveUserIdsByRoleIds` / `mapActiveUserIdsByOrgIds`）与 `OrgService`（`listSubTreeOrgIds` / `mapSubTreeOrgIds`），严禁 `INNER JOIN cat_user` 或直连 `UserMapper`。
 2. **操作类入参统一规范**：
    - 运行态任务操作抽象基类 `ProcessTaskActionDTO(taskId, remark)`，所有动作各自定义独立具名子类（`ProcessTaskClaimDTO` / `ProcessTaskRejectDTO` / `ProcessTaskPassDTO` / `ProcessTaskBackDTO`），Controller 严禁裸用基类；
    - 任务操作不再接收冗余的 `processInstanceId`，统一由服务端凭 `taskId` 校验权限并反查绑定所属实例。

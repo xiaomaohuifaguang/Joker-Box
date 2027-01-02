@@ -25,6 +25,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -179,25 +180,42 @@ public class OrgServiceImpl implements OrgService {
         if (CollectionUtils.isEmpty(rootOrgIds)) {
             return Collections.emptyList();
         }
-        OrgTreeVO root = getOrgTree();
-        if (root == null) {
-            return rootOrgIds.stream().filter(Objects::nonNull).distinct().toList();
-        }
-        Map<Integer, OrgTreeVO> nodeMap = new HashMap<>();
-        indexOrgNode(root, nodeMap);
+        Map<Integer, List<Integer>> subTreeMap = mapSubTreeOrgIds(rootOrgIds);
         Set<Integer> collected = new LinkedHashSet<>();
         for (Integer rootId : rootOrgIds) {
-            if (rootId == null) {
-                continue;
-            }
-            OrgTreeVO node = nodeMap.get(rootId);
-            if (node != null) {
-                collectSubTreeIds(node, collected);
-            } else {
-                collected.add(rootId);
+            if (rootId != null) {
+                collected.addAll(subTreeMap.getOrDefault(rootId, List.of(rootId)));
             }
         }
         return new ArrayList<>(collected);
+    }
+
+    @Override
+    public Map<Integer, List<Integer>> mapSubTreeOrgIds(Collection<Integer> rootOrgIds) {
+        if (CollectionUtils.isEmpty(rootOrgIds)) {
+            return Collections.emptyMap();
+        }
+        List<Integer> uniqueRoots = rootOrgIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (uniqueRoots.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        OrgTreeVO root = getOrgTree();
+        Map<Integer, OrgTreeVO> nodeMap = new HashMap<>();
+        if (root != null) {
+            indexOrgNode(root, nodeMap);
+        }
+        Map<Integer, List<Integer>> result = new HashMap<>(uniqueRoots.size());
+        for (Integer rootId : uniqueRoots) {
+            OrgTreeVO node = nodeMap.get(rootId);
+            if (node != null) {
+                Set<Integer> subIds = new LinkedHashSet<>();
+                collectSubTreeIds(node, subIds);
+                result.put(rootId, new ArrayList<>(subIds));
+            } else {
+                result.put(rootId, List.of(rootId));
+            }
+        }
+        return result;
     }
 
     private void indexOrgDisplay(OrgTreeVO node, String prefix, Map<Integer, OrgDisplayVO> indexMap) {

@@ -4,6 +4,7 @@ import com.cat.common.cache.CacheService;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.back.BackGatewayGuardSupport;
@@ -64,7 +65,7 @@ class BackEngineAndGuardTest {
                 stackManager, gatewayGuardSupport, handleInfoMapper);
         Task task = mock(Task.class);
         ApprovalContext ctx = new ApprovalContext(AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null,
-                java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(),
+                CandidatePoolRule.EMPTY,
                 java.math.BigDecimal.ONE, java.math.BigDecimal.ONE, java.util.List.of(), null, null, null);
         when(flowableFacade.getApprovalContext(task)).thenReturn(ctx);
         when(flowableFacade.toBackConfig(ctx)).thenReturn(new BackConfigVO().setAllowBack(false));

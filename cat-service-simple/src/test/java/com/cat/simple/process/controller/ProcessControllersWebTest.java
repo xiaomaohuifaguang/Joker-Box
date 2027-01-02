@@ -5,6 +5,7 @@ import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.exception.ProcessValidationException;
 import com.cat.simple.process.model.vo.ApplicationCountsVO;
 import com.cat.simple.process.model.vo.ApprovalTaskCountsVO;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.process.model.vo.ProcessCcVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessInstanceVO;
@@ -80,7 +81,7 @@ class ProcessControllersWebTest {
     @DisplayName("POST /processDefinition/validate 返回 HTTP 200 与结构化 valid/errors/warnings")
     void validateDefinitionReturnsStructuredResult() throws Exception {
         ProcessValidationResultVO result = ProcessValidationResultVO.of(
-                List.of(ProcessValidationIssueVO.node("u1", "经理审批", "candidateUsers", "未配置候选审批人")),
+                List.of(ProcessValidationIssueVO.node("u1", "经理审批", "candidatePool", "未配置候选审批人")),
                 List.of(ProcessValidationIssueVO.node("gw1", "判断", "defaultFlow", "未配置默认分支")));
         when(processDefinitionService.validate(any())).thenReturn(result);
 
@@ -93,7 +94,7 @@ class ProcessControllersWebTest {
                 .andExpect(jsonPath("$.data.valid").value(false))
                 .andExpect(jsonPath("$.data.errors[0].scope").value("NODE"))
                 .andExpect(jsonPath("$.data.errors[0].targetId").value("u1"))
-                .andExpect(jsonPath("$.data.errors[0].field").value("candidateUsers"))
+                .andExpect(jsonPath("$.data.errors[0].field").value("candidatePool"))
                 .andExpect(jsonPath("$.data.warnings[0].field").value("defaultFlow"));
     }
 
@@ -102,7 +103,7 @@ class ProcessControllersWebTest {
     void deployValidationFailureReturns400WithStructuredIssues() throws Exception {
         when(processDefinitionService.deploy(1, null)).thenThrow(new ProcessValidationException(
                 List.of(
-                        ProcessValidationIssueVO.node("u1", "经理审批", "candidateUsers", "节点 [经理审批] 未配置候选人"),
+                        ProcessValidationIssueVO.node("u1", "经理审批", "candidatePool", "节点 [经理审批] 未配置候选人"),
                         ProcessValidationIssueVO.edge("e1", "分支1", "ruleTree", "连线 [分支1] 未配置条件")
                 ),
                 List.of(ProcessValidationIssueVO.node("gw1", "分叉", "defaultFlow", "未配置默认分支"))));
@@ -364,6 +365,34 @@ class ProcessControllersWebTest {
                         .content("{\"taskId\":\"t-1\",\"addSignType\":\"before\",\"targetUserIds\":[12,15],\"remark\":\"请先审核\"}"))
                 .andExpect(status().isOk());
         verify(processTaskService).addSign(any());
+    }
+
+    @Test
+    @DisplayName("POST /processDefinition/previewCandidatePool 参数校验与实时预览返回结构")
+    void previewCandidatePoolEndpointValidatesAndReturnsPreview() throws Exception {
+        mockMvc.perform(post("/processDefinition/previewCandidatePool")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verifyNoInteractions(processDefinitionService);
+
+        when(processDefinitionService.previewCandidatePool(any())).thenReturn(
+                new CandidatePoolPreviewVO(
+                        1, List.of(2), 1, false,
+                        List.of(new UserSelectorVO().setId(101).setUsername("u101").setNickname("张三"))));
+
+        mockMvc.perform(post("/processDefinition/previewCandidatePool")
+                        .with(authentication(authUser()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"groups\":[{\"rules\":[{\"type\":\"dept\",\"ids\":[10],\"includeSubDept\":true}]}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.groupCounts[0]").value(2))
+                .andExpect(jsonPath("$.data.excludedCount").value(1))
+                .andExpect(jsonPath("$.data.truncated").value(false))
+                .andExpect(jsonPath("$.data.users[0].id").value(101));
     }
 
     @Test

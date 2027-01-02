@@ -8,7 +8,9 @@ import com.cat.simple.system.model.vo.OrgDisplayVO;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 组织机构服务接口
@@ -54,5 +56,10 @@ public interface OrgService {
      * 从机构树缓存展开指定机构集合及其全部下级子孙机构 ID（0 SQL）
      */
     List<Integer> listSubTreeOrgIds(List<Integer> rootOrgIds);
+
+    /**
+     * 批量按根机构 ID 映射其自身及全部子孙机构 ID（单次机构树缓存读取，0 SQL）
+     */
+    Map<Integer, List<Integer>> mapSubTreeOrgIds(Collection<Integer> rootOrgIds);
 
 }

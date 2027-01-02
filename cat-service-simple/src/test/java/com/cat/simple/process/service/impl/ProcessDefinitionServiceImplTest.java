@@ -6,6 +6,8 @@ import com.cat.common.exception.BaseBusinessException;
 import com.cat.common.security.model.LoginUser;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
+import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
 import com.cat.simple.process.engine.bpmn.ProcessDefinitionValidator;
@@ -20,6 +22,7 @@ import com.cat.simple.process.mapper.ProcessGatewayConditionMapper;
 import com.cat.simple.process.mapper.ProcessGatewayConditionNodeMapper;
 import com.cat.simple.process.mapper.ProcessNodeFieldPermissionMapper;
 import com.cat.simple.process.model.designer.RawData;
+import com.cat.simple.process.model.dto.CandidatePoolPreviewDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
@@ -27,6 +30,7 @@ import com.cat.simple.process.model.entity.ProcessDefinitionContentDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionDO;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
 import com.cat.simple.process.model.vo.ProcessStartInfoVO;
@@ -82,6 +86,7 @@ class ProcessDefinitionServiceImplTest {
     @Mock private GatewayConditionEngine gatewayConditionEngine;
     @Mock private ProcessFormService processFormService;
     @Mock private ProcessGuard guard;
+    @Mock private CandidateResolver candidateResolver;
     @Mock private TaskAssigneeScopeResolver scopeResolver;
     @Mock private ProcessUserNameHelper userNameHelper;
     @Mock private PermissionService permissionService;
@@ -101,7 +106,7 @@ class ProcessDefinitionServiceImplTest {
                 definitionMapper, versionMapper, contentMapper, definitionFormMapper, fieldPermissionMapper,
                 gatewayConditionMapper, gatewayConditionNodeMapper, repositoryServiceProvider,
                 flowableFacade, processDefinitionValidator, gatewayConditionEngine,
-                processFormService, guard, scopeResolver, userNameHelper, permissionService);
+                processFormService, guard, candidateResolver, scopeResolver, userNameHelper, permissionService);
         LoginUser user = new LoginUser().setUserId(10).setUsername("tester").setAdmin(false);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -192,7 +197,7 @@ class ProcessDefinitionServiceImplTest {
                 .setVersionId(10L).setProcessDefinitionId(1).setRawData(rawData));
 
         ProcessValidationResultVO invalid = ProcessValidationResultVO.of(
-                List.of(ProcessValidationIssueVO.node("u1", "审批", "candidateUsers", "未配置候选人")),
+                List.of(ProcessValidationIssueVO.node("u1", "审批", "candidatePool", "未配置候选人")),
                 List.of(ProcessValidationIssueVO.node("gw1", "分叉", "defaultFlow", "未配置默认分支")));
         when(processDefinitionValidator.validate(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new ProcessDefinitionValidator.ValidationOutcome(invalid, null));
@@ -399,6 +404,30 @@ class ProcessDefinitionServiceImplTest {
         List<UserSelectorVO> startCands = service.startCopyCandidates(2, "1");
         assertEquals(1, startCands.size());
         assertEquals(15, startCands.get(0).getId());
+    }
+
+    @Test
+    @DisplayName("previewCandidatePool：拦截非法结构（空组/禁用组/非正整数），合法规则含 0 人交集正常返回")
+    void previewCandidatePoolValidatesStructureAndDelegatesToResolver() {
+        assertThrows(BaseBusinessException.class, () -> service.previewCandidatePool(null));
+        assertThrows(BaseBusinessException.class, () -> service.previewCandidatePool(
+                new CandidatePoolPreviewDTO().setGroups(List.of())));
+        assertThrows(BaseBusinessException.class, () -> service.previewCandidatePool(
+                new CandidatePoolPreviewDTO().setGroups(List.of(
+                        new CandidatePoolPreviewDTO.RuleGroupDTO().setRules(List.of(
+                                new CandidatePoolPreviewDTO.RuleItemDTO().setType("dept").setIds(List.of(-1))))))));
+
+        CandidatePoolPreviewDTO validDto = new CandidatePoolPreviewDTO()
+                .setGroups(List.of(new CandidatePoolPreviewDTO.RuleGroupDTO().setRules(List.of(
+                        new CandidatePoolPreviewDTO.RuleItemDTO().setType("dept").setIds(List.of(10)).setIncludeSubDept(true),
+                        new CandidatePoolPreviewDTO.RuleItemDTO().setType("role").setIds(List.of(3))
+                ))));
+        CandidatePoolPreviewVO expected = new CandidatePoolPreviewVO(0, List.of(0), 0, false, List.of());
+        when(candidateResolver.previewPool(any(CandidatePoolRule.class))).thenReturn(expected);
+
+        CandidatePoolPreviewVO actual = service.previewCandidatePool(validDto);
+        assertSame(expected, actual);
+        assertEquals(0, actual.getTotal());
     }
 
 }

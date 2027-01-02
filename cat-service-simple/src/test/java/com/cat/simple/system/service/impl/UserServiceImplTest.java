@@ -19,6 +19,8 @@ import com.cat.simple.system.model.dto.UserQueryDTO;
 import com.cat.simple.system.model.entity.OrgDO;
 import com.cat.simple.system.model.entity.RoleDO;
 import com.cat.simple.system.model.entity.UserDO;
+import com.cat.simple.system.model.entity.UserOrgPair;
+import com.cat.simple.system.model.entity.UserRolePair;
 import com.cat.simple.system.model.entity.UserExtendDO;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
@@ -453,6 +455,40 @@ class UserServiceImplTest {
             assertThat(loginUser).isNotNull();
             assertThat(loginUser.isAdmin()).isTrue();
             assertThat(loginUser.getRoleIds()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("mapActiveUserIdsByRoleIds 与 mapActiveUserIdsByOrgIds 批量分组去重且空集合短路")
+        void mapActiveUserIdsByRoleAndOrgIdsGroupsAndDeduplicates() {
+            assertThat(userService.mapActiveUserIdsByRoleIds(List.of())).isEmpty();
+            assertThat(userService.mapActiveUserIdsByOrgIds(null)).isEmpty();
+            verifyNoInteractions(userMapper);
+
+            UserRolePair r1 = new UserRolePair();
+            r1.setRoleId(2);
+            r1.setUserId(10);
+            UserRolePair r2 = new UserRolePair();
+            r2.setRoleId(2);
+            r2.setUserId(20);
+            UserRolePair rDup = new UserRolePair();
+            rDup.setRoleId(2);
+            rDup.setUserId(10);
+            when(userMapper.selectActiveRoleUserPairs(List.of(2, 3))).thenReturn(List.of(r1, r2, rDup));
+
+            UserOrgPair o1 = new UserOrgPair();
+            o1.setOrgId(100);
+            o1.setUserId(10);
+            UserOrgPair o2 = new UserOrgPair();
+            o2.setOrgId(101);
+            o2.setUserId(30);
+            when(userMapper.selectActiveOrgUserPairs(List.of(100, 101))).thenReturn(List.of(o1, o2));
+
+            assertThat(userService.mapActiveUserIdsByRoleIds(List.of(2, 3, 2)))
+                    .containsEntry(2, List.of(10, 20))
+                    .doesNotContainKey(3);
+            assertThat(userService.mapActiveUserIdsByOrgIds(List.of(100, 101)))
+                    .containsEntry(100, List.of(10))
+                    .containsEntry(101, List.of(30));
         }
     }
 

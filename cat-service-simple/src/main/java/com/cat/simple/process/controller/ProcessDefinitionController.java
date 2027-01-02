@@ -3,11 +3,13 @@ package com.cat.simple.process.controller;
 import com.cat.common.model.SelectOption;
 import com.cat.common.model.page.PageResult;
 import com.cat.common.model.response.HttpResult;
+import com.cat.simple.process.model.dto.CandidatePoolPreviewDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionUpdateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
@@ -141,6 +143,12 @@ public class ProcessDefinitionController {
     @Operation(summary = "查询可选的 ServiceTask 委托表达式列表")
     public HttpResult<List<SelectOption>> delegateExpressions() {
         return HttpResult.back(processDefinitionService.delegateExpressions());
+    }
+
+    @PostMapping("/previewCandidatePool")
+    @Operation(summary = "画布选人策略组实时预览（纯静态求值，返回命中总数、各组命中数、排除数与前 50 名人员）")
+    public HttpResult<CandidatePoolPreviewVO> previewCandidatePool(@Valid @RequestBody CandidatePoolPreviewDTO dto) {
+        return HttpResult.back(processDefinitionService.previewCandidatePool(dto));
     }
 
 }

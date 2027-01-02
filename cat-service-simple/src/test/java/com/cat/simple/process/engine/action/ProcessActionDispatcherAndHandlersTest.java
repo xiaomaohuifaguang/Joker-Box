@@ -20,6 +20,7 @@ import com.cat.simple.process.engine.action.handler.TransferTaskHandler;
 import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.engine.approval.ApprovalContext;
 import com.cat.simple.process.engine.approval.ApprovalUserTaskParseHandler;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.back.BackEngine;
@@ -321,15 +322,16 @@ class ProcessActionDispatcherAndHandlersTest {
         ServiceTask ccTask = new ServiceTask();
         ccTask.setId("cc_fin");
         ccTask.setName("抄送财务");
-        ExtensionElement usersEl = new ExtensionElement();
-        usersEl.setName("ccUsers");
-        usersEl.setElementText("20");
-        ccTask.addExtensionElement(usersEl);
+        CandidatePoolRule ccPoolRule = CandidatePoolRule.ofUsers(20);
+        ExtensionElement poolEl = new ExtensionElement();
+        poolEl.setName("ccPool");
+        poolEl.setElementText(ccPoolRule.toJson());
+        ccTask.addExtensionElement(poolEl);
 
         DelegateExecution exec = mock(DelegateExecution.class);
         when(exec.getCurrentFlowElement()).thenReturn(ccTask);
         when(exec.getProcessInstanceBusinessKey()).thenReturn("88");
-        when(candidateResolver.resolveCandidatePool(List.of("20"), List.of(), List.of())).thenReturn(targets);
+        when(candidateResolver.resolvePoolUsers(ccPoolRule)).thenReturn(targets);
         when(processHandleInfoMapper.selectMaxRound(88, "cc_fin")).thenReturn(1);
         Map<String, Object> autoExtra = Map.of("sourceType", "AUTO",
                 "ccUserIds", List.of("20"), "ccUserNames", List.of("赵六"));
@@ -384,7 +386,7 @@ class ProcessActionDispatcherAndHandlersTest {
 
         ApprovalContext singleCtx = new ApprovalContext(
                 AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.SINGLE, null,
-                List.of("10"), List.of(), List.of(), List.of(),
+                CandidatePoolRule.ofUsers(10),
                 BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "add_sign"), null, null, null);
         when(guard.resolveAssigneeTaskContext("t-as", "10")).thenReturn(ctx);
         when(flowableFacade.getApprovalContext(task)).thenReturn(singleCtx);
@@ -471,7 +473,7 @@ class ProcessActionDispatcherAndHandlersTest {
         // 4. 并加签：并行会签调用 addMultiInstanceExecution；顺序会签插队并递增 nrOfInstances
         ApprovalContext parallelCtx = new ApprovalContext(
                 AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null,
-                List.of("10", "20"), List.of(), List.of(), List.of(),
+                CandidatePoolRule.ofUsers(10, 20),
                 BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "add_sign"), null, null, null);
         when(flowableFacade.getApprovalContext(task)).thenReturn(parallelCtx);
         when(scopeResolver.validateAndResolveAddSignTargets(task, parallelCtx, List.of(12), "10"))
@@ -491,7 +493,7 @@ class ProcessActionDispatcherAndHandlersTest {
         // 顺序会签插队
         ApprovalContext seqCtx = new ApprovalContext(
                 AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.SEQUENTIAL_COUNTERSIGN, null,
-                List.of("10", "20"), List.of(), List.of(), List.of(),
+                CandidatePoolRule.ofUsers(10, 20),
                 BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "add_sign"), null, null, null);
         when(flowableFacade.getApprovalContext(task)).thenReturn(seqCtx);
         when(scopeResolver.validateAndResolveAddSignTargets(task, seqCtx, List.of(12), "10"))

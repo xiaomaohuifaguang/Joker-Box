@@ -101,6 +101,16 @@ public interface UserService {
     List<UserSelectorVO> listUsersByOrgIds(List<Integer> orgIds);
 
     /**
+     * 按角色 ID 集合批量映射未删除活跃用户 ID（roleId -> 按 userId 升序去重的列表，无冗余机构/扩展信息查询）
+     */
+    Map<Integer, List<Integer>> mapActiveUserIdsByRoleIds(Collection<Integer> roleIds);
+
+    /**
+     * 按机构 ID 集合批量映射未删除活跃用户 ID（orgId -> 按 userId 升序去重的列表，无冗余机构/扩展信息查询）
+     */
+    Map<Integer, List<Integer>> mapActiveUserIdsByOrgIds(Collection<Integer> orgIds);
+
+    /**
      * 按用户名查询用户实体（内部/auth 模块使用）
      */
     UserDO getByUsername(String username);

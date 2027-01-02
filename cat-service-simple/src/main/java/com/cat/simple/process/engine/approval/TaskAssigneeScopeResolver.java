@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 任务转办/委派/抄送/加签选人范围解析与强校验组件
@@ -87,8 +86,7 @@ public class TaskAssigneeScopeResolver {
         if (scopeCfg.resolvedScope() != TaskAssigneeScopeEnum.SPECIFIED) {
             throw new BaseBusinessException("当前范围配置不支持候选池列表查询，请使用人员选择器");
         }
-        List<UserSelectorVO> pool = candidateResolver.resolveCandidatePool(
-                scopeCfg.users(), scopeCfg.roles(), scopeCfg.depts());
+        List<UserSelectorVO> pool = candidateResolver.resolvePoolUsers(scopeCfg.pool());
         return pool.stream()
                 .filter(u -> u != null && u.getId() != null && !String.valueOf(u.getId()).equals(operatorUserId))
                 .toList();
@@ -222,10 +220,10 @@ public class TaskAssigneeScopeResolver {
             }
             case SAME_ORG -> assertSameOrgWithSub(resolved, actionName);
             case CANDIDATE_POOL, SPECIFIED -> {
-                Set<Integer> allowedIds = resolvePoolByScope(ctx, scopeCfg, scope).stream()
-                        .filter(u -> u != null && u.getId() != null)
-                        .map(UserSelectorVO::getId)
-                        .collect(Collectors.toSet());
+                CandidatePoolRule rule = scope == TaskAssigneeScopeEnum.CANDIDATE_POOL
+                        ? (ctx == null ? CandidatePoolRule.EMPTY : ctx.candidatePool())
+                        : scopeCfg.pool();
+                Set<Integer> allowedIds = new HashSet<>(candidateResolver.resolvePoolIds(rule));
                 for (Integer uid : dedupIds) {
                     if (!allowedIds.contains(uid)) {
                         throw new BaseBusinessException("目标用户不在允许的" + actionName + "范围内: " + uid);
@@ -276,7 +274,7 @@ public class TaskAssigneeScopeResolver {
         if (scope == TaskAssigneeScopeEnum.CANDIDATE_POOL) {
             return candidateResolver.listCandidateUsersWithoutApplicant(ctx);
         }
-        return candidateResolver.resolveCandidatePool(scopeCfg.users(), scopeCfg.roles(), scopeCfg.depts());
+        return candidateResolver.resolvePoolUsers(scopeCfg.pool());
     }
 
     private Set<String> collectExcludedUserIds(Task task, ApprovalContext ctx, String operatorUserId) {

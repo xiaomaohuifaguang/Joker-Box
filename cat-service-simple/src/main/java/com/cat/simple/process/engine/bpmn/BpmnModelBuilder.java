@@ -3,6 +3,7 @@ package com.cat.simple.process.engine.bpmn;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.enums.BackAssigneePolicyEnum;
 import com.cat.simple.process.enums.ExtensionElementEnum;
 import com.cat.simple.process.mapper.handler.ProcessJsonCodec;
@@ -128,10 +129,7 @@ public class BpmnModelBuilder {
                         ccTask.setDocumentation(asString(data.get("description")));
                         ccTask.setImplementationType(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION);
                         ccTask.setImplementation("${" + ProcessConstants.DELEGATE_PROCESS_CC + "}");
-                        addExtensionIfPresent(ccTask, CC_USERS.getCode(), asCsvString(data.get(CC_USERS.getCode())), CC_USERS.getDescription());
-                        addExtensionIfPresent(ccTask, CC_ROLES.getCode(), asCsvString(data.get(CC_ROLES.getCode())), CC_ROLES.getDescription());
-                        addExtensionIfPresent(ccTask, CC_GROUPS.getCode(), asCsvString(data.get(CC_GROUPS.getCode())), CC_GROUPS.getDescription());
-                        addExtensionIfPresent(ccTask, CC_DEPTS.getCode(), asCsvString(data.get(CC_DEPTS.getCode())), CC_DEPTS.getDescription());
+                        addPoolExtensionIfPresent(ccTask, CC_POOL, data.get(CC_POOL.getCode()));
                         process.addFlowElement(ccTask);
                     }
                     case "exclusiveGateway" -> {
@@ -334,10 +332,7 @@ public class BpmnModelBuilder {
         addExtensionIfPresent(userTask, ASSIGNEE_STRATEGY.getCode(), asString(data.get(ASSIGNEE_STRATEGY.getCode())), ASSIGNEE_STRATEGY.getDescription());
         addExtensionIfPresent(userTask, APPROVAL_MODE.getCode(), asString(data.get(APPROVAL_MODE.getCode())), APPROVAL_MODE.getDescription());
         addExtensionIfPresent(userTask, AUTO_APPROVE_IF_SELF.getCode(), asString(data.get(AUTO_APPROVE_IF_SELF.getCode())), AUTO_APPROVE_IF_SELF.getDescription());
-        addExtensionIfPresent(userTask, CANDIDATE_USERS.getCode(), asString(data.get(CANDIDATE_USERS.getCode())), CANDIDATE_USERS.getDescription());
-        addExtensionIfPresent(userTask, CANDIDATE_ROLES.getCode(), asString(data.get(CANDIDATE_ROLES.getCode())), CANDIDATE_ROLES.getDescription());
-        addExtensionIfPresent(userTask, CANDIDATE_GROUPS.getCode(), asString(data.get(CANDIDATE_GROUPS.getCode())), CANDIDATE_GROUPS.getDescription());
-        addExtensionIfPresent(userTask, CANDIDATE_DEPTS.getCode(), asString(data.get(CANDIDATE_DEPTS.getCode())), CANDIDATE_DEPTS.getDescription());
+        addPoolExtensionIfPresent(userTask, CANDIDATE_POOL, data.get(CANDIDATE_POOL.getCode()));
         addExtensionIfPresent(userTask, PASS_RATE.getCode(), asString(data.get(PASS_RATE.getCode())), PASS_RATE.getDescription());
         addExtensionIfPresent(userTask, RANDOM_COUNT.getCode(), asString(data.get(RANDOM_COUNT.getCode())), RANDOM_COUNT.getDescription());
         addExtensionIfPresent(userTask, ACTION_BUTTONS.getCode(), asString(data.get(ACTION_BUTTONS.getCode())), ACTION_BUTTONS.getDescription());
@@ -357,30 +352,31 @@ public class BpmnModelBuilder {
         addExtensionIfPresent(userTask, BACK_CANDIDATE_NODE_IDS.getCode(), asCsvString(data.get(BACK_CANDIDATE_NODE_IDS.getCode())), BACK_CANDIDATE_NODE_IDS.getDescription());
         addExtensionIfPresent(userTask, BACK_MULTI_INSTANCE_POLICY.getCode(), asString(data.get(BACK_MULTI_INSTANCE_POLICY.getCode())), BACK_MULTI_INSTANCE_POLICY.getDescription());
         addExtensionIfPresent(userTask, BACK_PARALLEL_POLICY.getCode(), asString(data.get(BACK_PARALLEL_POLICY.getCode())), BACK_PARALLEL_POLICY.getDescription());
-        addActionScopeExtensions(userTask, data, TRANSFER_SCOPE, TRANSFER_USERS, TRANSFER_ROLES, TRANSFER_GROUPS, TRANSFER_DEPTS);
-        addActionScopeExtensions(userTask, data, DELEGATE_SCOPE, DELEGATE_USERS, DELEGATE_ROLES, DELEGATE_GROUPS, DELEGATE_DEPTS);
-        addActionScopeExtensions(userTask, data, COPY_SCOPE, COPY_USERS, COPY_ROLES, COPY_GROUPS, COPY_DEPTS);
-        addActionScopeExtensions(userTask, data, ADD_SIGN_SCOPE, ADD_SIGN_USERS, ADD_SIGN_ROLES, ADD_SIGN_GROUPS, ADD_SIGN_DEPTS);
+        addActionScopeExtensions(userTask, data, TRANSFER_SCOPE, TRANSFER_POOL);
+        addActionScopeExtensions(userTask, data, DELEGATE_SCOPE, DELEGATE_POOL);
+        addActionScopeExtensions(userTask, data, COPY_SCOPE, COPY_POOL);
+        addActionScopeExtensions(userTask, data, ADD_SIGN_SCOPE, ADD_SIGN_POOL);
         addExtensionIfPresent(userTask, CHOOSE_MULTI_POLICY.getCode(), asString(data.get(CHOOSE_MULTI_POLICY.getCode())), CHOOSE_MULTI_POLICY.getDescription());
     }
 
     private void setStartEventExtensionElements(StartEvent startEvent, Map<String, Object> data) {
         addExtensionIfPresent(startEvent, ALLOW_COPY.getCode(), asFlexibleBooleanString(data.get(ALLOW_COPY.getCode())), ALLOW_COPY.getDescription());
-        addActionScopeExtensions(startEvent, data, COPY_SCOPE, COPY_USERS, COPY_ROLES, COPY_GROUPS, COPY_DEPTS);
+        addActionScopeExtensions(startEvent, data, COPY_SCOPE, COPY_POOL);
     }
 
     private void addActionScopeExtensions(BaseElement element,
                                           Map<String, Object> data,
                                           ExtensionElementEnum scopeExt,
-                                          ExtensionElementEnum usersExt,
-                                          ExtensionElementEnum rolesExt,
-                                          ExtensionElementEnum groupsExt,
-                                          ExtensionElementEnum deptsExt) {
+                                          ExtensionElementEnum poolExt) {
         addExtensionIfPresent(element, scopeExt.getCode(), asString(data.get(scopeExt.getCode())), scopeExt.getDescription());
-        addExtensionIfPresent(element, usersExt.getCode(), asCsvString(data.get(usersExt.getCode())), usersExt.getDescription());
-        addExtensionIfPresent(element, rolesExt.getCode(), asCsvString(data.get(rolesExt.getCode())), rolesExt.getDescription());
-        addExtensionIfPresent(element, groupsExt.getCode(), asCsvString(data.get(groupsExt.getCode())), groupsExt.getDescription());
-        addExtensionIfPresent(element, deptsExt.getCode(), asCsvString(data.get(deptsExt.getCode())), deptsExt.getDescription());
+        addPoolExtensionIfPresent(element, poolExt, data.get(poolExt.getCode()));
+    }
+
+    private void addPoolExtensionIfPresent(BaseElement element, ExtensionElementEnum poolExt, Object raw) {
+        CandidatePoolRule rule = CandidatePoolRule.fromRawLenient(raw);
+        if (rule != null) {
+            addExtensionIfPresent(element, poolExt.getCode(), rule.toJson(), poolExt.getDescription());
+        }
     }
 
     private void setServiceTaskExtensionElements(ServiceTask serviceTask, Map<String, Object> data) {

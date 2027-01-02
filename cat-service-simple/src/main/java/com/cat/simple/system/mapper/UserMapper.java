@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.cat.simple.system.model.dto.UserQueryDTO;
 import com.cat.simple.system.model.entity.UserDO;
 import com.cat.simple.system.model.entity.UserOrgPair;
+import com.cat.simple.system.model.entity.UserRolePair;
 import com.cat.simple.system.model.vo.UserSelectorVO;
 import com.cat.simple.system.model.vo.UserVO;
 import org.apache.ibatis.annotations.Param;
@@ -29,6 +30,10 @@ public interface UserMapper extends BaseMapper<UserDO> {
                                             @Param("limit") int limit);
 
     List<UserOrgPair> selectUserOrgPairs(@Param("userIds") List<Integer> userIds);
+
+    List<UserRolePair> selectActiveRoleUserPairs(@Param("roleIds") List<Integer> roleIds);
+
+    List<UserOrgPair> selectActiveOrgUserPairs(@Param("orgIds") List<Integer> orgIds);
 
     int insertUserAndRole(@Param("userId") Integer userId,
                           @Param("roleId") Integer roleId,

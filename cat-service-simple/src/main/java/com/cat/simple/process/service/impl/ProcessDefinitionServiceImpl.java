@@ -11,6 +11,8 @@ import com.cat.common.security.util.SecurityUtils;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
+import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.approval.TaskAssigneeScopeResolver;
 import com.cat.simple.process.engine.bpmn.BpmnBuildResult;
 import com.cat.simple.process.engine.bpmn.ProcessDefinitionValidator;
@@ -26,6 +28,7 @@ import com.cat.simple.process.mapper.ProcessGatewayConditionMapper;
 import com.cat.simple.process.mapper.ProcessGatewayConditionNodeMapper;
 import com.cat.simple.process.mapper.ProcessNodeFieldPermissionMapper;
 import com.cat.simple.process.model.convert.ProcessConvert;
+import com.cat.simple.process.model.dto.CandidatePoolPreviewDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionFormBindingDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
@@ -38,6 +41,7 @@ import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
 import com.cat.simple.process.model.entity.ProcessDefinitionVersionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionDO;
 import com.cat.simple.process.model.entity.ProcessGatewayConditionNodeDO;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
@@ -98,6 +102,7 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     private final GatewayConditionEngine gatewayConditionEngine;
     private final ProcessFormService processFormService;
     private final ProcessGuard guard;
+    private final CandidateResolver candidateResolver;
     private final TaskAssigneeScopeResolver scopeResolver;
     private final ProcessUserNameHelper userNameHelper;
     private final PermissionService permissionService;
@@ -508,6 +513,19 @@ public class ProcessDefinitionServiceImpl implements ProcessDefinitionService {
     @Override
     public List<SelectOption> delegateExpressions() {
         return ProcessConstants.DELEGATE_EXPRESSION_OPTIONS;
+    }
+
+    @Override
+    public CandidatePoolPreviewVO previewCandidatePool(CandidatePoolPreviewDTO dto) {
+        if (dto == null) {
+            throw new BaseBusinessException("选人策略组配置不能为空");
+        }
+        CandidatePoolRule rule = dto.toRule();
+        List<String> errors = rule.validateStructure("");
+        if (!errors.isEmpty()) {
+            throw new BaseBusinessException(errors.get(0));
+        }
+        return candidateResolver.previewPool(rule);
     }
 
     /* ========== 私有收敛辅助方法 ========== */

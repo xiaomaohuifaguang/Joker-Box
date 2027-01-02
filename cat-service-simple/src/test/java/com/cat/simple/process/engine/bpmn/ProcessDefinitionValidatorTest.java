@@ -4,7 +4,7 @@ import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import com.cat.simple.form.service.DynamicFormService;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.delegate.DemoServiceTask;
-import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.gateway.ConditionOperatorRegistry;
 import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
@@ -14,7 +14,6 @@ import com.cat.simple.process.model.designer.RawData;
 import com.cat.simple.process.model.entity.ProcessDefinitionFormDO;
 import com.cat.simple.process.model.vo.ProcessValidationIssueVO;
 import com.cat.simple.process.model.vo.ProcessValidationResultVO;
-import com.cat.simple.system.model.vo.UserSelectorVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -75,7 +74,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "经理审批",
                         "assigneeStrategy", "specified",
                         "approvalMode", "countersign",
-                        "candidateUsers", "2,3",
+                        "candidatePool", userPool(2, 3),
                         "passRate", "0.50",
                         "autoApproveIfSelf", "1",
                         "actionButtons", "pass,back,reject",
@@ -119,8 +118,8 @@ class ProcessDefinitionValidatorTest {
 
         when(dynamicFormService.listFieldsByVersion("form-1", "1"))
                 .thenReturn(List.of(new DynamicFormFieldVO().setFieldId("amount")));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2), new UserSelectorVO().setId(3)));
+        when(candidateResolver.evaluatePool(any()))
+                .thenReturn(poolEval(List.of(2, 3)));
         when(applicationContext.containsBean("delegateDemoService")).thenReturn(true);
         when(applicationContext.getBean("delegateDemoService")).thenReturn(new DemoServiceTask());
 
@@ -148,7 +147,6 @@ class ProcessDefinitionValidatorTest {
                         Map.entry("label", "问题审批"),
                         Map.entry("assigneeStrategy", "random"),
                         Map.entry("approvalMode", "countersign"),
-                        Map.entry("candidateUsers", ""),
                         Map.entry("passRate", "0"),
                         Map.entry("randomCount", 0),
                         Map.entry("autoApproveIfSelf", "yes"),
@@ -209,7 +207,7 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(errors, "GLOBAL", null, "topology"));
         assertTrue(hasIssue(errors, "NODE", "badType", "topology"));
         assertTrue(hasIssue(errors, "NODE", "start1", "inheritMainForm"));
-        assertTrue(hasIssue(errors, "NODE", "uBad", "candidateUsers"));
+        assertTrue(hasIssue(errors, "NODE", "uBad", "candidatePool"));
         assertTrue(hasIssue(errors, "NODE", "uBad", "passRate"));
         assertTrue(hasIssue(errors, "NODE", "uBad", "randomCount"));
         assertTrue(hasIssue(errors, "NODE", "uBad", "autoApproveIfSelf"));
@@ -274,7 +272,7 @@ class ProcessDefinitionValidatorTest {
                 node("u1", "userTask", Map.of(
                         "assigneeStrategy", "random",
                         "approvalMode", "or_sign",
-                        "candidateUsers", "10,11",
+                        "candidatePool", userPool(10, 11),
                         "randomCount", 5,
                         "actionButtons", "pass"
                 )),
@@ -308,8 +306,8 @@ class ProcessDefinitionValidatorTest {
                 edge("e4", "u2", "end", null)
         ));
 
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(10), new UserSelectorVO().setId(11)));
+        when(candidateResolver.evaluatePool(any()))
+                .thenReturn(poolEval(List.of(10, 11)));
 
         ProcessValidationResultVO res = validator.validate("p_warn", "警告流程", "default", null, rawData, null).result();
         assertTrue(res.isValid(), () -> "预期无 error，实际: " + res.getErrors());
@@ -328,7 +326,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "前置节点",
                         "assigneeStrategy", "specified",
                         "approvalMode", "or_sign",
-                        "candidateRoles", "99",
+                        "candidatePool", rulePool("role", List.of(99)),
                         "actionButtons", "pass,back",
                         "backType", "specific",
                         "backNodeId", "u2"
@@ -359,11 +357,11 @@ class ProcessDefinitionValidatorTest {
                 )),
                 edge("e5", "gw", "end", Map.of("isDefault", true))
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any())).thenReturn(List.of());
+        when(candidateResolver.evaluatePool(any())).thenReturn(CandidateResolver.PoolEvaluation.EMPTY);
 
         ProcessValidationResultVO res = validator.validate("p3", "测试", "oa", null, rawData, null).result();
         assertFalse(res.isValid());
-        assertTrue(hasIssue(res.getErrors(), "NODE", "u1", "candidateUsers"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "u1", "candidatePool"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "u1", "backNodeId"));
         assertTrue(hasIssue(res.getErrors(), "EDGE", "e4", "ruleTree"));
     }
@@ -385,7 +383,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "财务打款",
                         "assigneeStrategy", "random",
                         "approvalMode", "single",
-                        "candidateUsers", "2",
+                        "candidatePool", userPool(2),
                         "backTargetAllowed", false,
                         "actionButtons", "pass"
                 )),
@@ -393,7 +391,7 @@ class ProcessDefinitionValidatorTest {
                         Map.entry("label", "归档审核"),
                         Map.entry("assigneeStrategy", "specified"),
                         Map.entry("approvalMode", "countersign"),
-                        Map.entry("candidateUsers", "3"),
+                        Map.entry("candidatePool", userPool(3)),
                         Map.entry("actionButtons", "pass,back"),
                         Map.entry("backType", "specific"),
                         Map.entry("backNodeId", "applyNode"),
@@ -405,7 +403,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "终审",
                         "assigneeStrategy", "random",
                         "approvalMode", "single",
-                        "candidateUsers", "4",
+                        "candidatePool", userPool(4),
                         "actionButtons", "pass,back",
                         "backType", "choose",
                         "backCandidateNodeIds", "pay,missingNode",
@@ -420,8 +418,8 @@ class ProcessDefinitionValidatorTest {
                 edge("e3", "uBadSpecific", "uBadChoose", null),
                 edge("e4", "uBadChoose", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2)));
+        when(candidateResolver.evaluatePool(any()))
+                .thenReturn(poolEval(List.of(2)));
 
         ProcessValidationResultVO res = validator.validate("p_back_enh", "退回增强校验", "oa", null, rawData, null).result();
         assertFalse(res.isValid());
@@ -450,7 +448,7 @@ class ProcessDefinitionValidatorTest {
                         Map.entry("label", "部门会签"),
                         Map.entry("assigneeStrategy", "specified"),
                         Map.entry("approvalMode", "countersign"),
-                        Map.entry("candidateUsers", "2,3"),
+                        Map.entry("candidatePool", userPool(2, 3)),
                         Map.entry("passRate", "0.50"),
                         Map.entry("backMultiInstancePolicy", "skip_approved"),
                         Map.entry("backTargetAllowed", true),
@@ -468,8 +466,8 @@ class ProcessDefinitionValidatorTest {
                 edge("e1", "applyNode", "cs", null),
                 edge("e2", "cs", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2), new UserSelectorVO().setId(3)));
+        when(candidateResolver.evaluatePool(any()))
+                .thenReturn(poolEval(List.of(2, 3)));
 
         ProcessValidationResultVO res = validator.validate("p_back_ok", "合规退回", "oa", null, rawData, null).result();
         assertTrue(res.isValid(), () -> "意外校验失败: " + res.getErrors());
@@ -495,7 +493,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "分支B1",
                         "assigneeStrategy", "random",
                         "approvalMode", "single",
-                        "candidateUsers", "2",
+                        "candidatePool", userPool(2),
                         "actionButtons", "pass,back",
                         "backType", "prev",
                         "backParallelPolicy", "current_branch_only"
@@ -504,7 +502,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "分支B2",
                         "assigneeStrategy", "random",
                         "approvalMode", "single",
-                        "candidateUsers", "2",
+                        "candidatePool", userPool(2),
                         "actionButtons", "pass,back",
                         "backType", "specific",
                         "backNodeId", "applyNode",
@@ -514,7 +512,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "分支C1",
                         "assigneeStrategy", "random",
                         "approvalMode", "single",
-                        "candidateUsers", "3",
+                        "candidatePool", userPool(3),
                         "actionButtons", "pass"
                 )),
                 node("pgJoin", "parallelGateway", Map.of("label", "并行汇合")),
@@ -522,7 +520,7 @@ class ProcessDefinitionValidatorTest {
                         "label", "汇合后终审",
                         "assigneeStrategy", "random",
                         "approvalMode", "single",
-                        "candidateUsers", "4",
+                        "candidatePool", userPool(4),
                         "actionButtons", "pass,back",
                         "backType", "specific",
                         "backNodeId", "b2"
@@ -540,8 +538,8 @@ class ProcessDefinitionValidatorTest {
                 edge("e7", "pgJoin", "afterJoin", null),
                 edge("e8", "afterJoin", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2)));
+        when(candidateResolver.evaluatePool(any()))
+                .thenReturn(poolEval(List.of(2)));
 
         ProcessValidationResultVO parRes = validator.validate("p_par_chk", "并行强校验", "oa", null, parallelData, null).result();
         assertFalse(parRes.isValid());
@@ -560,10 +558,10 @@ class ProcessDefinitionValidatorTest {
                 node("start", "startEvent", Map.of("label", "开始")),
                 node("nodeA", "userTask", Map.of("label", "节点A", "assigneeStrategy", "applicant_self", "approvalMode", "single", "actionButtons", "pass")),
                 node("nodeB", "userTask", Map.of(
-                        "label", "节点B", "assigneeStrategy", "random", "approvalMode", "single", "candidateUsers", "2",
+                        "label", "节点B", "assigneeStrategy", "random", "approvalMode", "single", "candidatePool", userPool(2),
                         "actionButtons", "pass,back", "backType", "specific", "backNodeId", "nodeC"
                 )),
-                node("nodeC", "userTask", Map.of("label", "节点C", "assigneeStrategy", "random", "approvalMode", "single", "candidateUsers", "3", "actionButtons", "pass")),
+                node("nodeC", "userTask", Map.of("label", "节点C", "assigneeStrategy", "random", "approvalMode", "single", "candidatePool", userPool(3), "actionButtons", "pass")),
                 node("gwLoop", "exclusiveGateway", Map.of("label", "循环判断")),
                 node("end", "endEvent", Map.of("label", "结束"))
         ));
@@ -581,7 +579,7 @@ class ProcessDefinitionValidatorTest {
     }
 
     @Test
-    @DisplayName("正交审批模型强校验：拦截缺字段、非法组合、specified+single 多人与非空 candidateGroups")
+    @DisplayName("正交审批模型强校验：拦截缺字段、非法组合、specified+single 多人与禁用 group 类型")
     void validatesOrthogonalApprovalMatrixAndCandidateGroups() {
         RawData rawData = new RawData();
         rawData.setNodes(List.of(
@@ -592,19 +590,19 @@ class ProcessDefinitionValidatorTest {
                         "approvalMode", "countersign", "actionButtons", "pass")),
                 node("illegalRandomClaim", "userTask", Map.of(
                         "label", "随机认领非法", "assigneeStrategy", "random",
-                        "approvalMode", "claim", "candidateUsers", "2", "actionButtons", "pass")),
+                        "approvalMode", "claim", "candidatePool", userPool(2), "actionButtons", "pass")),
                 node("illegalChooseClaim", "userTask", Map.of(
                         "label", "自选认领非法", "assigneeStrategy", "prev_choose",
-                        "approvalMode", "claim", "candidateUsers", "2", "actionButtons", "pass")),
+                        "approvalMode", "claim", "candidatePool", userPool(2), "actionButtons", "pass")),
                 node("singleMultiUsers", "userTask", Map.of(
                         "label", "指定单人多候选", "assigneeStrategy", "specified",
-                        "approvalMode", "single", "candidateUsers", "2,3", "actionButtons", "pass")),
+                        "approvalMode", "single", "candidatePool", userPool(2, 3), "actionButtons", "pass")),
                 node("singleOneUser", "userTask", Map.of(
                         "label", "指定单人单候选", "assigneeStrategy", "specified",
-                        "approvalMode", "single", "candidateUsers", "2", "actionButtons", "pass")),
+                        "approvalMode", "single", "candidatePool", userPool(2), "actionButtons", "pass")),
                 node("withGroup", "userTask", Map.of(
                         "label", "用户组未启用", "assigneeStrategy", "specified",
-                        "approvalMode", "countersign", "candidateGroups", "7", "actionButtons", "pass")),
+                        "approvalMode", "countersign", "candidatePool", rulePool("group", List.of(7)), "actionButtons", "pass")),
                 node("end", "endEvent", Map.of("label", "结束"))
         ));
         rawData.setEdges(List.of(
@@ -617,12 +615,11 @@ class ProcessDefinitionValidatorTest {
                 edge("e6", "singleOneUser", "withGroup", null),
                 edge("e7", "withGroup", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
+        when(candidateResolver.evaluatePool(any()))
                 .thenAnswer(inv -> {
-                    ApprovalContext ctx = inv.getArgument(0);
-                    return ctx.candidateUsers().stream()
-                            .map(id -> new UserSelectorVO().setId(Integer.valueOf(id)))
-                            .toList();
+                    CandidatePoolRule rule = inv.getArgument(0);
+                    List<Integer> ids = rule.groups().get(0).rules().get(0).ids();
+                    return poolEval(ids);
                 });
 
         ProcessValidationResultVO res = validator.validate("p_matrix", "正交矩阵", "oa", null, rawData, null).result();
@@ -632,14 +629,18 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(res.getErrors(), "NODE", "illegalSelf", "approvalMode"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "illegalRandomClaim", "approvalMode"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "illegalChooseClaim", "approvalMode"));
-        assertTrue(hasIssue(res.getErrors(), "NODE", "singleMultiUsers", "candidateUsers"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "singleMultiUsers", "candidatePool"));
         assertFalse(res.getErrors().stream().anyMatch(i -> "singleOneUser".equals(i.getTargetId())));
-        assertTrue(hasIssue(res.getErrors(), "NODE", "withGroup", "candidateUsers"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "withGroup", "candidatePool"));
     }
 
     @Test
-    @DisplayName("二阶段A强校验：顺序会签角色/部门警告、applyNode 禁配转办委派、转办/委派 4 档范围与独立候选池校验")
+    @DisplayName("二阶段A强校验：顺序会签角色/部门警告、applyNode 禁配转办委派、转办/委派 4 档范围与策略组校验")
     void validatesSequentialCountersignAndTransferDelegateScopes() {
+        Map<String, Object> seqRolePool = Map.of("groups", List.of(
+                Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(2)))),
+                Map.of("rules", List.of(Map.of("type", "role", "ids", List.of(5))))
+        ));
         RawData rawData = new RawData();
         rawData.setNodes(List.of(
                 node("start", "startEvent", Map.of("label", "开始")),
@@ -655,31 +656,30 @@ class ProcessDefinitionValidatorTest {
                         "label", "顺序会签含角色",
                         "assigneeStrategy", "specified",
                         "approvalMode", "sequential_countersign",
-                        "candidateUsers", "2",
-                        "candidateRoles", "5",
+                        "candidatePool", seqRolePool,
                         "backMultiInstancePolicy", "skip_approved",
                         "actionButtons", "pass,transfer,delegate",
                         "transferScope", "specified",
-                        "transferUsers", "3",
+                        "transferPool", userPool(3),
                         "delegateScope", "same_org"
                 )),
                 node("badScopes", "userTask", Map.ofEntries(
                         Map.entry("label", "异常转办委派范围"),
                         Map.entry("assigneeStrategy", "random"),
                         Map.entry("approvalMode", "sequential_countersign"),
-                        Map.entry("candidateUsers", "2,3"),
+                        Map.entry("candidatePool", userPool(2, 3)),
                         Map.entry("randomCount", 0),
                         Map.entry("actionButtons", "pass,transfer,delegate"),
                         Map.entry("transferScope", "specified"),
-                        Map.entry("transferGroups", "8"),
+                        Map.entry("transferPool", rulePool("group", List.of(8))),
                         Map.entry("delegateScope", "specified"),
-                        Map.entry("delegateUsers", "")
+                        Map.entry("delegatePool", Map.of("groups", List.of()))
                 )),
                 node("uncheckedButtons", "userTask", Map.of(
                         "label", "未开按钮忽略脏范围",
                         "assigneeStrategy", "specified",
                         "approvalMode", "single",
-                        "candidateUsers", "2",
+                        "candidatePool", userPool(2),
                         "actionButtons", "pass",
                         "transferScope", "bad_unused",
                         "delegateScope", "bad_unused"
@@ -693,10 +693,7 @@ class ProcessDefinitionValidatorTest {
                 edge("e3", "badScopes", "uncheckedButtons", null),
                 edge("e4", "uncheckedButtons", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2)));
-        when(candidateResolver.resolveCandidatePool(eq(List.of("3")), any(), any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(3)));
+        when(candidateResolver.evaluatePool(any())).thenReturn(poolEval(List.of(2)));
 
         ProcessValidationResultVO res = validator.validate("p_2a", "二阶段A校验", "oa", null, rawData, null).result();
         assertFalse(res.isValid());
@@ -706,11 +703,11 @@ class ProcessDefinitionValidatorTest {
         assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "delegateScope"));
         // seqWarn 合规，仅产生顺序会签角色/部门 warning
         assertFalse(res.getErrors().stream().anyMatch(i -> "seqWarn".equals(i.getTargetId())));
-        assertTrue(hasIssue(res.getWarnings(), "NODE", "seqWarn", "candidateUsers"));
-        // badScopes：random+sequential_countersign 缺合法 randomCount、transferGroups 禁用、delegate 指定池空
+        assertTrue(hasIssue(res.getWarnings(), "NODE", "seqWarn", "candidatePool"));
+        // badScopes：random+sequential_countersign 缺合法 randomCount、transferPool group 禁用、delegatePool 空组
         assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "randomCount"));
-        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "transferUsers"));
-        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "delegateUsers"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "transferPool"));
+        assertTrue(hasIssue(res.getErrors(), "NODE", "badScopes", "delegatePool"));
         // 未勾选 transfer/delegate 时跳过范围校验
         assertFalse(res.getErrors().stream().anyMatch(i -> "uncheckedButtons".equals(i.getTargetId())));
     }
@@ -718,14 +715,13 @@ class ProcessDefinitionValidatorTest {
     @Test
     @DisplayName("二阶段 B：ccNode 自动抄送节点与 startEvent / applyNode / userTask 手动抄送各自强校验")
     void validateStage2BCcNodeAndManualCopyScopes() {
-        // 1. 合法全链路：startEvent(allowCopy=true, specified) + applyNode(copy, all) + u1(copy, candidate_pool) + cc1(valid)
         RawData validRaw = new RawData();
         validRaw.setNodes(List.of(
                 node("start", "startEvent", Map.of(
                         "label", "开始",
                         "allowCopy", true,
                         "copyScope", "specified",
-                        "copyUsers", "12"
+                        "copyPool", userPool(12)
                 )),
                 node("applyNode", "userTask", Map.of(
                         "label", "申请人",
@@ -738,13 +734,13 @@ class ProcessDefinitionValidatorTest {
                         "label", "经理审批",
                         "assigneeStrategy", "specified",
                         "approvalMode", "single",
-                        "candidateUsers", "2",
+                        "candidatePool", userPool(2),
                         "actionButtons", "pass,copy",
                         "copyScope", "candidate_pool"
                 )),
                 node("ccOk", "ccNode", Map.of(
                         "label", "抄送财务",
-                        "ccUsers", "12"
+                        "ccPool", userPool(12)
                 )),
                 node("end", "endEvent", Map.of("label", "结束"))
         ));
@@ -754,16 +750,12 @@ class ProcessDefinitionValidatorTest {
                 edge("e2", "u1", "ccOk", null),
                 edge("e3", "ccOk", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2)));
-        when(candidateResolver.resolveCandidatePool(eq(List.of("12")), any(), any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(12)));
+        when(candidateResolver.evaluatePool(any())).thenReturn(poolEval(List.of(2)));
 
         ProcessValidationResultVO okRes = validator.validate("p_2b_ok", "抄送合规", "oa", null, validRaw, null).result();
         assertTrue(okRes.isValid(), () -> "预期无错，实际错误: " + okRes.getErrors());
         assertTrue(okRes.getWarnings().isEmpty());
 
-        // 2. 错误场景：startEvent 选 candidate_pool、applyNode 选 candidate_pool、ccNode 无名称且配置了 ccGroups 与空人池、u2 关 copy 跳过校验
         RawData badRaw = new RawData();
         badRaw.setNodes(List.of(
                 node("start", "startEvent", Map.of(
@@ -782,12 +774,12 @@ class ProcessDefinitionValidatorTest {
                         "label", "未开抄送",
                         "assigneeStrategy", "specified",
                         "approvalMode", "single",
-                        "candidateUsers", "2",
+                        "candidatePool", userPool(2),
                         "actionButtons", "pass",
                         "copyScope", "invalid_unused"
                 )),
                 node("ccBad", "ccNode", Map.of(
-                        "ccGroups", "7"
+                        "ccPool", rulePool("group", List.of(7))
                 )),
                 node("end", "endEvent", Map.of("label", "结束"))
         ));
@@ -805,7 +797,7 @@ class ProcessDefinitionValidatorTest {
         assertFalse(hasIssue(badRes.getErrors(), "NODE", "applyNode", "actionButtons"));
         assertFalse(badRes.getErrors().stream().anyMatch(i -> "uSkip".equals(i.getTargetId())));
         assertTrue(hasIssue(badRes.getWarnings(), "NODE", "ccBad", "label"));
-        assertTrue(hasIssue(badRes.getErrors(), "NODE", "ccBad", "ccUsers"));
+        assertTrue(hasIssue(badRes.getErrors(), "NODE", "ccBad", "ccPool"));
     }
 
     @Test
@@ -825,27 +817,27 @@ class ProcessDefinitionValidatorTest {
                         "label", "多前置并集会签",
                         "assigneeStrategy", "prev_choose",
                         "approvalMode", "countersign",
-                        "candidateUsers", "2,3",
+                        "candidatePool", userPool(2, 3),
                         "chooseMultiPolicy", "union",
                         "actionButtons", "pass,add_sign",
                         "addSignScope", "specified",
-                        "addSignUsers", "12"
+                        "addSignPool", userPool(12)
                 )),
                 node("uBadSingleUnion", "userTask", Map.of(
                         "label", "单人错配并集",
                         "assigneeStrategy", "prev_choose",
                         "approvalMode", "single",
-                        "candidateUsers", "2,3",
+                        "candidatePool", userPool(2, 3),
                         "chooseMultiPolicy", "union",
                         "actionButtons", "pass,add_sign",
                         "addSignScope", "specified",
-                        "addSignGroups", "8"
+                        "addSignPool", rulePool("group", List.of(8))
                 )),
                 node("uBadPolicy", "userTask", Map.of(
                         "label", "非法聚合策略",
                         "assigneeStrategy", "prev_choose",
                         "approvalMode", "or_sign",
-                        "candidateUsers", "2,3",
+                        "candidatePool", userPool(2, 3),
                         "chooseMultiPolicy", "first",
                         "actionButtons", "pass"
                 )),
@@ -858,23 +850,103 @@ class ProcessDefinitionValidatorTest {
                 edge("e3", "uBadSingleUnion", "uBadPolicy", null),
                 edge("e4", "uBadPolicy", "end", null)
         ));
-        when(candidateResolver.listCandidateUsersWithoutApplicant(any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(2), new UserSelectorVO().setId(3)));
-        when(candidateResolver.resolveCandidatePool(eq(List.of("12")), any(), any()))
-                .thenReturn(List.of(new UserSelectorVO().setId(12)));
+        when(candidateResolver.evaluatePool(any())).thenReturn(poolEval(List.of(2, 3)));
 
         ProcessValidationResultVO res = validator.validate("p_2c", "二阶段C校验", "oa", null, raw, null).result();
         assertFalse(res.isValid());
-        // applyNode 禁配 add_sign + applicant_self 禁选 candidate_pool
         assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "actionButtons"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "applyNode", "addSignScope"));
-        // uValidUnion 合规无错
         assertFalse(res.getErrors().stream().anyMatch(i -> "uValidUnion".equals(i.getTargetId())));
-        // uBadSingleUnion：single 禁 union + addSignGroups 禁启用
         assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSingleUnion", "chooseMultiPolicy"));
-        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSingleUnion", "addSignUsers"));
-        // uBadPolicy：非法的 chooseMultiPolicy 值
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadSingleUnion", "addSignPool"));
         assertTrue(hasIssue(res.getErrors(), "NODE", "uBadPolicy", "chooseMultiPolicy"));
+    }
+
+    @Test
+    @DisplayName("统一策略组强校验：单组交集为空给 Warning、排除后全空给 Error、拦截虚拟根 -1 与空规则组")
+    void validateCandidatePoolStrategyGroupEdgeCases() {
+        Map<String, Object> twoGroupsWithOneEmpty = Map.of("groups", List.of(
+                Map.of("rules", List.of(Map.of("type", "dept", "ids", List.of(10), "includeSubDept", true),
+                        Map.of("type", "role", "ids", List.of(99)))),
+                Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(2))))
+        ));
+        Map<String, Object> allExcludedPool = Map.of(
+                "groups", List.of(Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(2))))),
+                "excludes", List.of(Map.of("type", "user", "ids", List.of(2)))
+        );
+        Map<String, Object> badRootDeptPool = Map.of("groups", List.of(
+                Map.of("rules", List.of(Map.of("type", "dept", "ids", List.of(-1))))
+        ));
+
+        RawData raw = new RawData();
+        raw.setNodes(List.of(
+                node("start", "startEvent", Map.of("label", "开始")),
+                node("uWarnOneEmpty", "userTask", Map.of(
+                        "label", "单组交空警告",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "countersign",
+                        "candidatePool", twoGroupsWithOneEmpty,
+                        "actionButtons", "pass"
+                )),
+                node("uAllExcluded", "userTask", Map.of(
+                        "label", "排除后全空",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "countersign",
+                        "candidatePool", allExcludedPool,
+                        "actionButtons", "pass"
+                )),
+                node("uBadRootDept", "userTask", Map.of(
+                        "label", "虚拟根部门非法",
+                        "assigneeStrategy", "specified",
+                        "approvalMode", "countersign",
+                        "candidatePool", badRootDeptPool,
+                        "actionButtons", "pass"
+                )),
+                node("end", "endEvent", Map.of("label", "结束"))
+        ));
+        raw.setEdges(List.of(
+                edge("e0", "start", "uWarnOneEmpty", null),
+                edge("e1", "uWarnOneEmpty", "uAllExcluded", null),
+                edge("e2", "uAllExcluded", "uBadRootDept", null),
+                edge("e3", "uBadRootDept", "end", null)
+        ));
+
+        when(candidateResolver.evaluatePool(any())).thenAnswer(inv -> {
+            CandidatePoolRule rule = inv.getArgument(0);
+            if (rule.groups().size() == 2) {
+                return new CandidateResolver.PoolEvaluation(List.of(2), List.of(0, 1), 0, false);
+            }
+            // 主体非空(1人)，但被 excludes 排空 -> rawUnionEmpty=false, userIds=[]
+            return new CandidateResolver.PoolEvaluation(List.of(), List.of(1), 1, false);
+        });
+
+        ProcessValidationResultVO res = validator.validate("p_pool", "策略组边界校验", "oa", null, raw, null).result();
+        assertFalse(res.isValid());
+        // uWarnOneEmpty 无 Error，且产生策略组 #1 交集为空 Warning，field 固定为 candidatePool
+        assertFalse(res.getErrors().stream().anyMatch(i -> "uWarnOneEmpty".equals(i.getTargetId())));
+        assertTrue(res.getWarnings().stream().anyMatch(i ->
+                "uWarnOneEmpty".equals(i.getTargetId())
+                        && "candidatePool".equals(i.getField())
+                        && i.getMessage().contains("#1")));
+        // uAllExcluded 产生排除后全空 Error
+        assertTrue(res.getErrors().stream().anyMatch(i ->
+                "uAllExcluded".equals(i.getTargetId())
+                        && "candidatePool".equals(i.getField())
+                        && i.getMessage().contains("排除条件")));
+        // uBadRootDept 拦截 -1 虚拟根部门
+        assertTrue(hasIssue(res.getErrors(), "NODE", "uBadRootDept", "candidatePool"));
+    }
+
+    private Map<String, Object> userPool(Integer... ids) {
+        return rulePool("user", List.of(ids));
+    }
+
+    private Map<String, Object> rulePool(String type, List<Integer> ids) {
+        return Map.of("groups", List.of(Map.of("rules", List.of(Map.of("type", type, "ids", ids)))));
+    }
+
+    private CandidateResolver.PoolEvaluation poolEval(List<Integer> ids) {
+        return new CandidateResolver.PoolEvaluation(ids, List.of(ids.size()), 0, ids.isEmpty());
     }
 
     private boolean hasIssue(List<ProcessValidationIssueVO> issues, String scope, String targetId, String field) {

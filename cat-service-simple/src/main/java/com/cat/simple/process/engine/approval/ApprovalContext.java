@@ -8,7 +8,6 @@ import com.cat.simple.process.enums.ExtensionElementEnum;
 import com.cat.simple.process.enums.MultiInstanceBackPolicyEnum;
 import com.cat.simple.process.enums.ParallelBackPolicyEnum;
 import com.cat.simple.process.enums.TaskAssigneeScopeEnum;
-import org.flowable.bpmn.model.BaseElement;
 import org.flowable.bpmn.model.ExtensionElement;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.bpmn.model.UserTask;
@@ -27,10 +26,7 @@ public record ApprovalContext(
         AssigneeStrategyEnum assigneeStrategy,
         ApprovalModeEnum approvalMode,
         String autoApproveIfSelf,
-        List<String> candidateUsers,
-        List<String> candidateRoles,
-        List<String> candidateGroups,
-        List<String> candidateDepts,
+        CandidatePoolRule candidatePool,
         BigDecimal passRate,
         BigDecimal randomCount,
         List<String> actionButtons,
@@ -51,6 +47,7 @@ public record ApprovalContext(
 ) {
 
     public ApprovalContext {
+        candidatePool = candidatePool == null ? CandidatePoolRule.EMPTY : candidatePool;
         transferConfig = transferConfig == null ? ActionScopeConfig.DEFAULT : transferConfig;
         delegateConfig = delegateConfig == null ? ActionScopeConfig.DEFAULT : delegateConfig;
         copyConfig = copyConfig == null ? ActionScopeConfig.DEFAULT : copyConfig;
@@ -58,24 +55,14 @@ public record ApprovalContext(
     }
 
     /**
-     * 转办/委派/抄送/加签选人范围与独立候选池配置
+     * 转办/委派/抄送/加签选人范围与独立策略组配置
      */
-    public record ActionScopeConfig(
-            String scope,
-            List<String> users,
-            List<String> roles,
-            List<String> groups,
-            List<String> depts
-    ) {
+    public record ActionScopeConfig(String scope, CandidatePoolRule pool) {
         public ActionScopeConfig {
-            users = users == null ? List.of() : users;
-            roles = roles == null ? List.of() : roles;
-            groups = groups == null ? List.of() : groups;
-            depts = depts == null ? List.of() : depts;
+            pool = pool == null ? CandidatePoolRule.EMPTY : pool;
         }
 
-        public static final ActionScopeConfig DEFAULT =
-                new ActionScopeConfig(null, List.of(), List.of(), List.of(), List.of());
+        public static final ActionScopeConfig DEFAULT = new ActionScopeConfig(null, CandidatePoolRule.EMPTY);
 
         public TaskAssigneeScopeEnum resolvedScope() {
             return TaskAssigneeScopeEnum.orDefault(scope);
@@ -103,21 +90,17 @@ public record ApprovalContext(
             if (!Boolean.TRUE.equals(parseFlexibleBoolean(readText(map, ALLOW_COPY.getCode())))) {
                 return DISABLED;
             }
-            return new StartCopyConfig(true,
-                    readScopeConfig(map, COPY_SCOPE, COPY_USERS, COPY_ROLES, COPY_GROUPS, COPY_DEPTS));
+            return new StartCopyConfig(true, readScopeConfig(map, COPY_SCOPE, COPY_POOL));
         }
     }
 
     /**
-     * 19 参便利构造器（不含转办/委派/抄送/加签与多前置选人扩展字段）
+     * 16 参便利构造器（不含转办/委派/抄送/加签与多前置选人扩展字段）
      */
     public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
                            ApprovalModeEnum approvalMode,
                            String autoApproveIfSelf,
-                           List<String> candidateUsers,
-                           List<String> candidateRoles,
-                           List<String> candidateGroups,
-                           List<String> candidateDepts,
+                           CandidatePoolRule candidatePool,
                            BigDecimal passRate,
                            BigDecimal randomCount,
                            List<String> actionButtons,
@@ -130,7 +113,7 @@ public record ApprovalContext(
                            List<String> backCandidateNodeIds,
                            String backMultiInstancePolicy,
                            String backParallelPolicy) {
-        this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
+        this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidatePool,
                 passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
                 backReturnStrategy, backGatewayGuard, backTargetAllowed, backCandidateNodeIds,
                 backMultiInstancePolicy, backParallelPolicy,
@@ -139,22 +122,19 @@ public record ApprovalContext(
     }
 
     /**
-     * 13 参便利构造器（退回增强与动作范围扩展字段使用默认行为）
+     * 10 参便利构造器（退回增强与动作范围扩展字段使用默认行为）
      */
     public ApprovalContext(AssigneeStrategyEnum assigneeStrategy,
                            ApprovalModeEnum approvalMode,
                            String autoApproveIfSelf,
-                           List<String> candidateUsers,
-                           List<String> candidateRoles,
-                           List<String> candidateGroups,
-                           List<String> candidateDepts,
+                           CandidatePoolRule candidatePool,
                            BigDecimal passRate,
                            BigDecimal randomCount,
                            List<String> actionButtons,
                            String backType,
                            String backNodeId,
                            String backAssigneePolicy) {
-        this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidateUsers, candidateRoles, candidateGroups, candidateDepts,
+        this(assigneeStrategy, approvalMode, autoApproveIfSelf, candidatePool,
                 passRate, randomCount, actionButtons, backType, backNodeId, backAssigneePolicy,
                 null, null, null, List.of(), null, null,
                 ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT, ActionScopeConfig.DEFAULT,
@@ -181,10 +161,7 @@ public record ApprovalContext(
                 strategy,
                 mode,
                 readText(map, AUTO_APPROVE_IF_SELF.getCode()),
-                splitCsv(readText(map, CANDIDATE_USERS.getCode())),
-                splitCsv(readText(map, CANDIDATE_ROLES.getCode())),
-                splitCsv(readText(map, CANDIDATE_GROUPS.getCode())),
-                splitCsv(readText(map, CANDIDATE_DEPTS.getCode())),
+                CandidatePoolRule.fromJson(readText(map, CANDIDATE_POOL.getCode())),
                 parseDecimalOrDefault(readText(map, PASS_RATE.getCode()), BigDecimal.ONE),
                 parseDecimalOrDefault(readText(map, RANDOM_COUNT.getCode()), BigDecimal.ONE),
                 splitCsv(readText(map, ACTION_BUTTONS.getCode())),
@@ -197,38 +174,20 @@ public record ApprovalContext(
                 splitCsv(readText(map, BACK_CANDIDATE_NODE_IDS.getCode())),
                 readText(map, BACK_MULTI_INSTANCE_POLICY.getCode()),
                 readText(map, BACK_PARALLEL_POLICY.getCode()),
-                readScopeConfig(map, TRANSFER_SCOPE, TRANSFER_USERS, TRANSFER_ROLES, TRANSFER_GROUPS, TRANSFER_DEPTS),
-                readScopeConfig(map, DELEGATE_SCOPE, DELEGATE_USERS, DELEGATE_ROLES, DELEGATE_GROUPS, DELEGATE_DEPTS),
-                readScopeConfig(map, COPY_SCOPE, COPY_USERS, COPY_ROLES, COPY_GROUPS, COPY_DEPTS),
-                readScopeConfig(map, ADD_SIGN_SCOPE, ADD_SIGN_USERS, ADD_SIGN_ROLES, ADD_SIGN_GROUPS, ADD_SIGN_DEPTS),
+                readScopeConfig(map, TRANSFER_SCOPE, TRANSFER_POOL),
+                readScopeConfig(map, DELEGATE_SCOPE, DELEGATE_POOL),
+                readScopeConfig(map, COPY_SCOPE, COPY_POOL),
+                readScopeConfig(map, ADD_SIGN_SCOPE, ADD_SIGN_POOL),
                 readText(map, CHOOSE_MULTI_POLICY.getCode())
         );
     }
 
-    /**
-     * 从任意 BPMN 元素扩展属性中读取逗号分隔列表（供自动抄送节点等读取配置）
-     */
-    public static List<String> readExtensionCsv(BaseElement element, ExtensionElementEnum ext) {
-        if (element == null || ext == null
-                || element.getExtensionElements() == null
-                || element.getExtensionElements().isEmpty()) {
-            return List.of();
-        }
-        return splitCsv(readText(element.getExtensionElements(), ext.getCode()));
-    }
-
     private static ActionScopeConfig readScopeConfig(Map<String, List<ExtensionElement>> map,
                                                      ExtensionElementEnum scopeExt,
-                                                     ExtensionElementEnum usersExt,
-                                                     ExtensionElementEnum rolesExt,
-                                                     ExtensionElementEnum groupsExt,
-                                                     ExtensionElementEnum deptsExt) {
+                                                     ExtensionElementEnum poolExt) {
         return new ActionScopeConfig(
                 readText(map, scopeExt.getCode()),
-                splitCsv(readText(map, usersExt.getCode())),
-                splitCsv(readText(map, rolesExt.getCode())),
-                splitCsv(readText(map, groupsExt.getCode())),
-                splitCsv(readText(map, deptsExt.getCode()))
+                CandidatePoolRule.fromJson(readText(map, poolExt.getCode()))
         );
     }
 

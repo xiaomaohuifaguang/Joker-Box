@@ -1,7 +1,7 @@
 package com.cat.simple.process.engine.delegate;
 
 import com.cat.simple.process.constant.ProcessConstants;
-import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.guard.ProcessGuard;
 import com.cat.simple.process.engine.recorder.HandleInfoRecorder;
@@ -48,10 +48,8 @@ public class ProcessCcDelegate implements JavaDelegate {
             log.warn("ProcessCcDelegate 绑定节点非 ServiceTask: activityId={}", execution.getCurrentActivityId());
             return;
         }
-        List<String> ccUsers = ApprovalContext.readExtensionCsv(serviceTask, ExtensionElementEnum.CC_USERS);
-        List<String> ccRoles = ApprovalContext.readExtensionCsv(serviceTask, ExtensionElementEnum.CC_ROLES);
-        List<String> ccDepts = ApprovalContext.readExtensionCsv(serviceTask, ExtensionElementEnum.CC_DEPTS);
-        List<UserSelectorVO> targets = candidateResolver.resolveCandidatePool(ccUsers, ccRoles, ccDepts);
+        CandidatePoolRule ccPool = CandidatePoolRule.readFrom(serviceTask, ExtensionElementEnum.CC_POOL);
+        List<UserSelectorVO> targets = candidateResolver.resolvePoolUsers(ccPool);
         if (CollectionUtils.isEmpty(targets)) {
             log.warn("自动抄送节点解析结果为空，跳过抄送: nodeId={}, procInstId={}",
                     serviceTask.getId(), execution.getProcessInstanceId());

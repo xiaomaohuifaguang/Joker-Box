@@ -4,7 +4,9 @@ import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
 import com.cat.simple.process.model.entity.ProcessInstanceDO;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.system.model.vo.UserSelectorVO;
+import com.cat.simple.system.service.OrgService;
 import com.cat.simple.system.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,14 +26,13 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.Collectors;
 
 /**
  * 候选审批人解析器（Bean 名 {@code candidateResolver}，供 Flowable JUEL 表达式与流程命令共用）
@@ -48,6 +49,19 @@ public class CandidateResolver {
     private final ObjectProvider<RuntimeService> runtimeServiceProvider;
     private final ProcessInstanceMapper processInstanceMapper;
     private final UserService userService;
+    private final OrgService orgService;
+
+    /**
+     * 选人策略组求值中间结果（供运行时选人、发布校验与画布实时预览同源复用）
+     */
+    public record PoolEvaluation(
+            List<Integer> userIds,
+            List<Integer> groupCounts,
+            int excludedCount,
+            boolean rawUnionEmpty
+    ) {
+        public static final PoolEvaluation EMPTY = new PoolEvaluation(List.of(), List.of(), 0, true);
+    }
 
     /**
      * 单实例节点办理人解析入口（{@code SINGLE} 办理模式）
@@ -200,12 +214,8 @@ public class CandidateResolver {
             return List.of(applicant);
         }
 
-        List<UserSelectorVO> users = listCandidateUsersWithoutApplicant(ctx);
-        List<String> ids = users.stream()
-                .map(UserSelectorVO::getId)
-                .filter(Objects::nonNull)
+        List<String> ids = resolvePoolIds(ctx.candidatePool()).stream()
                 .map(String::valueOf)
-                .distinct()
                 .toList();
         if (ids.isEmpty()) {
             throw new BaseBusinessException("候选人解析结果为空，请检查流程节点审批人配置");
@@ -217,54 +227,245 @@ public class CandidateResolver {
     }
 
     /**
-     * 展开节点的全部候选用户（不含申请人动态规则），固定按「指定用户(保序) → 指定角色(保序/组内ID升序) → 指定部门(保序/组内ID升序)」去重
+     * 展开节点的全部候选用户明细（不含申请人动态规则，按策略组确定性顺序去重）
      */
     public List<UserSelectorVO> listCandidateUsersWithoutApplicant(ApprovalContext ctx) {
         if (ctx == null) {
             return List.of();
         }
-        return resolveCandidatePool(ctx.candidateUsers(), ctx.candidateRoles(), ctx.candidateDepts());
+        return resolvePoolUsers(ctx.candidatePool());
     }
 
     /**
-     * 统一候选池展开管道（供审批人解析、转办/委派独立候选池共用；后续用户组直接追加于此即可全链路生效）
+     * 按统一选人策略组求值并返回最终命中活跃用户 ID 列表（仅走轻量 ID 映射查询，零多余用户详情/机构路径查询）
      */
-    public List<UserSelectorVO> resolveCandidatePool(List<String> rawUsers,
-                                                     List<String> rawRoles,
-                                                     List<String> rawDepts) {
-        Map<Integer, UserSelectorVO> merged = new LinkedHashMap<>();
-        List<Integer> userIds = parseIntegerIds(rawUsers);
-        if (!userIds.isEmpty()) {
-            Map<Integer, UserSelectorVO> byId = new HashMap<>();
-            for (UserSelectorVO u : userService.selectorInitByIds(userIds)) {
-                if (u != null && u.getId() != null) {
-                    byId.putIfAbsent(u.getId(), u);
+    public List<Integer> resolvePoolIds(CandidatePoolRule rule) {
+        return evaluatePool(rule).userIds();
+    }
+
+    /**
+     * 按统一选人策略组求值并返回按最终顺位排好序的用户展示列表（用于下拉选择、抄送留痕等）
+     */
+    public List<UserSelectorVO> resolvePoolUsers(CandidatePoolRule rule) {
+        return loadOrderedUserSelectors(resolvePoolIds(rule));
+    }
+
+    /**
+     * 画布选人策略组实时预览：返回总人数、各组命中人数、实际排除人数与前 50 名人员明细
+     */
+    public CandidatePoolPreviewVO previewPool(CandidatePoolRule rule) {
+        PoolEvaluation eval = evaluatePool(rule);
+        int total = eval.userIds().size();
+        boolean truncated = total > CandidatePoolRule.PREVIEW_LIMIT;
+        List<Integer> displayIds = truncated
+                ? eval.userIds().subList(0, CandidatePoolRule.PREVIEW_LIMIT)
+                : eval.userIds();
+        return new CandidatePoolPreviewVO(
+                total,
+                eval.groupCounts(),
+                eval.excludedCount(),
+                truncated,
+                loadOrderedUserSelectors(displayIds));
+    }
+
+    /**
+     * 统一选人策略组求值核心引擎：
+     * <ol>
+     *   <li>单次遍历收集全量涉及的用户/角色/部门（含子部门 0 SQL 缓存展开）；</li>
+     *   <li>各非空维度最多发起 1 次轻量批量 ID 映射查询（零笛卡尔积、零按组循环 SQL）；</li>
+     *   <li>内存按人级 {@code userId} 执行：组内交集（AND）→ 组间保序并集（OR）→ 顶层排除差集（MINUS）。</li>
+     * </ol>
+     */
+    public PoolEvaluation evaluatePool(CandidatePoolRule rule) {
+        if (rule == null || rule.isEmpty()) {
+            return PoolEvaluation.EMPTY;
+        }
+
+        // 1. 单次扫描收集所有待查维度 ID，并一次性批量展开需要含子部门的机构树（单次缓存读取，0 SQL）
+        Set<Integer> allUserIds = new LinkedHashSet<>();
+        Set<Integer> allRoleIds = new LinkedHashSet<>();
+        Set<Integer> allOrgIds = new LinkedHashSet<>();
+        Set<Integer> subDeptRoots = new LinkedHashSet<>();
+
+        for (CandidatePoolRule.RuleGroup group : rule.groups()) {
+            if (group != null) {
+                collectRuleIds(group.rules(), allUserIds, allRoleIds, allOrgIds, subDeptRoots);
+            }
+        }
+        collectRuleIds(rule.excludes(), allUserIds, allRoleIds, allOrgIds, subDeptRoots);
+
+        Map<Integer, List<Integer>> expandedDeptCache = (subDeptRoots.isEmpty() || orgService == null)
+                ? Map.of()
+                : orgService.mapSubTreeOrgIds(subDeptRoots);
+        for (Integer rootDeptId : subDeptRoots) {
+            allOrgIds.addAll(expandedDeptCache.getOrDefault(rootDeptId, List.of(rootDeptId)));
+        }
+
+        // 2. 各非空维度最多 1 次轻量批量查库（均已过滤已删除用户）
+        Set<Integer> activeUserIds = allUserIds.isEmpty()
+                ? Set.of()
+                : userService.getDisplayNamesByIds(allUserIds).keySet();
+        Map<Integer, List<Integer>> roleUserMap = allRoleIds.isEmpty()
+                ? Map.of()
+                : userService.mapActiveUserIdsByRoleIds(allRoleIds);
+        Map<Integer, List<Integer>> orgUserMap = allOrgIds.isEmpty()
+                ? Map.of()
+                : userService.mapActiveUserIdsByOrgIds(allOrgIds);
+
+        // 3. 组内交集 → 组间保序并集
+        LinkedHashSet<Integer> included = new LinkedHashSet<>();
+        List<Integer> groupCounts = new ArrayList<>(rule.groups().size());
+        for (CandidatePoolRule.RuleGroup group : rule.groups()) {
+            if (group == null || group.rules().isEmpty()) {
+                groupCounts.add(0);
+                continue;
+            }
+            List<CandidatePoolRule.RuleItem> rules = group.rules();
+            int anchorIdx = 0;
+            for (int i = 0; i < rules.size(); i++) {
+                CandidatePoolRule.RuleItem item = rules.get(i);
+                if (item != null && CandidatePoolRule.TYPE_USER.equals(item.type())) {
+                    anchorIdx = i;
+                    break;
                 }
             }
-            for (Integer userId : userIds) {
-                UserSelectorVO matched = byId.get(userId);
-                if (matched != null) {
-                    merged.putIfAbsent(userId, matched);
+            LinkedHashSet<Integer> groupSet = evalRuleItem(
+                    rules.get(anchorIdx), activeUserIds, roleUserMap, orgUserMap, expandedDeptCache);
+            for (int i = 0; i < rules.size() && !groupSet.isEmpty(); i++) {
+                if (i == anchorIdx) {
+                    continue;
+                }
+                groupSet.retainAll(evalRuleItem(
+                        rules.get(i), activeUserIds, roleUserMap, orgUserMap, expandedDeptCache));
+            }
+            groupCounts.add(groupSet.size());
+            included.addAll(groupSet);
+        }
+
+        // 4. 顶层排除做严格人级集合差集
+        boolean rawUnionEmpty = included.isEmpty();
+        int beforeExclude = included.size();
+        if (!included.isEmpty() && !rule.excludes().isEmpty()) {
+            Set<Integer> excludedIds = new HashSet<>();
+            for (CandidatePoolRule.RuleItem ex : rule.excludes()) {
+                excludedIds.addAll(evalRuleItem(ex, activeUserIds, roleUserMap, orgUserMap, expandedDeptCache));
+            }
+            included.removeAll(excludedIds);
+        }
+        int excludedCount = beforeExclude - included.size();
+        return new PoolEvaluation(new ArrayList<>(included), groupCounts, excludedCount, rawUnionEmpty);
+    }
+
+    private void collectRuleIds(List<CandidatePoolRule.RuleItem> items,
+                                Set<Integer> allUserIds,
+                                Set<Integer> allRoleIds,
+                                Set<Integer> allOrgIds,
+                                Set<Integer> subDeptRoots) {
+        for (CandidatePoolRule.RuleItem item : items) {
+            if (item == null || item.type() == null || item.ids().isEmpty()) {
+                continue;
+            }
+            switch (item.type()) {
+                case CandidatePoolRule.TYPE_USER -> {
+                    for (Integer id : item.ids()) {
+                        if (id != null && id > 0) {
+                            allUserIds.add(id);
+                        }
+                    }
+                }
+                case CandidatePoolRule.TYPE_ROLE -> {
+                    for (Integer id : item.ids()) {
+                        if (id != null && id > 0) {
+                            allRoleIds.add(id);
+                        }
+                    }
+                }
+                case CandidatePoolRule.TYPE_DEPT -> {
+                    boolean includeSub = item.isIncludeSubDept();
+                    for (Integer deptId : item.ids()) {
+                        if (deptId == null || deptId <= 0) {
+                            continue;
+                        }
+                        if (includeSub) {
+                            subDeptRoots.add(deptId);
+                        } else {
+                            allOrgIds.add(deptId);
+                        }
+                    }
+                }
+                default -> {
                 }
             }
         }
-        List<Integer> roleIds = parseIntegerIds(rawRoles).stream().distinct().toList();
-        if (!roleIds.isEmpty()) {
-            for (UserSelectorVO u : userService.listUsersByRoleIds(roleIds)) {
-                if (u != null && u.getId() != null) {
-                    merged.putIfAbsent(u.getId(), u);
+    }
+
+    private LinkedHashSet<Integer> evalRuleItem(CandidatePoolRule.RuleItem item,
+                                                Set<Integer> activeUserIds,
+                                                Map<Integer, List<Integer>> roleUserMap,
+                                                Map<Integer, List<Integer>> orgUserMap,
+                                                Map<Integer, List<Integer>> expandedDeptCache) {
+        LinkedHashSet<Integer> matched = new LinkedHashSet<>();
+        if (item == null || item.type() == null || item.ids().isEmpty()) {
+            return matched;
+        }
+        switch (item.type()) {
+            case CandidatePoolRule.TYPE_USER -> {
+                for (Integer id : item.ids()) {
+                    if (id != null && id > 0 && activeUserIds.contains(id)) {
+                        matched.add(id);
+                    }
                 }
             }
-        }
-        List<Integer> deptIds = parseIntegerIds(rawDepts).stream().distinct().toList();
-        if (!deptIds.isEmpty()) {
-            for (UserSelectorVO u : userService.listUsersByOrgIds(deptIds)) {
-                if (u != null && u.getId() != null) {
-                    merged.putIfAbsent(u.getId(), u);
+            case CandidatePoolRule.TYPE_ROLE -> {
+                for (Integer roleId : item.ids()) {
+                    if (roleId != null && roleId > 0) {
+                        matched.addAll(roleUserMap.getOrDefault(roleId, List.of()));
+                    }
                 }
             }
+            case CandidatePoolRule.TYPE_DEPT -> {
+                boolean includeSub = item.isIncludeSubDept();
+                for (Integer deptId : item.ids()) {
+                    if (deptId == null || deptId <= 0) {
+                        continue;
+                    }
+                    if (includeSub) {
+                        for (Integer orgId : expandedDeptCache.getOrDefault(deptId, List.of(deptId))) {
+                            matched.addAll(orgUserMap.getOrDefault(orgId, List.of()));
+                        }
+                    } else {
+                        matched.addAll(orgUserMap.getOrDefault(deptId, List.of()));
+                    }
+                }
+            }
+            default -> {
+            }
         }
-        return new ArrayList<>(merged.values());
+        return matched;
+    }
+
+    private List<UserSelectorVO> loadOrderedUserSelectors(List<Integer> orderedIds) {
+        if (CollectionUtils.isEmpty(orderedIds)) {
+            return List.of();
+        }
+        List<UserSelectorVO> loaded = userService.selectorInitByIds(orderedIds);
+        if (CollectionUtils.isEmpty(loaded)) {
+            return List.of();
+        }
+        Map<Integer, UserSelectorVO> byId = new HashMap<>(loaded.size());
+        for (UserSelectorVO u : loaded) {
+            if (u != null && u.getId() != null) {
+                byId.putIfAbsent(u.getId(), u);
+            }
+        }
+        List<UserSelectorVO> ordered = new ArrayList<>(orderedIds.size());
+        for (Integer id : orderedIds) {
+            UserSelectorVO matched = byId.get(id);
+            if (matched != null) {
+                ordered.add(matched);
+            }
+        }
+        return ordered;
     }
 
     /**
@@ -410,10 +611,7 @@ public class CandidateResolver {
         if (!ctx.isChooseMultiple() && validSelected.size() != 1) {
             throw new BaseBusinessException("节点 [" + nodeLabel + "] 仅允许选择 1 名审批人");
         }
-        Set<Integer> allowedIds = listCandidateUsersWithoutApplicant(ctx).stream()
-                .map(UserSelectorVO::getId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        Set<Integer> allowedIds = new HashSet<>(resolvePoolIds(ctx.candidatePool()));
         for (Integer userId : validSelected) {
             if (!allowedIds.contains(userId)) {
                 throw new BaseBusinessException("节点 [" + nodeLabel + "] 所选审批人不在候选范围内");
@@ -485,24 +683,6 @@ public class CandidateResolver {
                 .filter(StringUtils::hasText)
                 .distinct()
                 .toList();
-    }
-
-    private List<Integer> parseIntegerIds(List<String> rawIds) {
-        if (CollectionUtils.isEmpty(rawIds)) {
-            return List.of();
-        }
-        List<Integer> ids = new ArrayList<>(rawIds.size());
-        for (String raw : rawIds) {
-            if (!StringUtils.hasText(raw)) {
-                continue;
-            }
-            try {
-                ids.add(Integer.valueOf(raw.trim()));
-            } catch (NumberFormatException ignored) {
-                log.warn("忽略非法候选 ID: {}", raw);
-            }
-        }
-        return ids;
     }
 
 }

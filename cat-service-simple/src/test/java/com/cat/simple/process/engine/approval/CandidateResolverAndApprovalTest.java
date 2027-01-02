@@ -8,6 +8,7 @@ import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.enums.ApprovalModeEnum;
 import com.cat.simple.process.enums.AssigneeStrategyEnum;
 import com.cat.simple.process.mapper.ProcessInstanceMapper;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.process.model.vo.NextUserTaskInfoVO;
 import com.cat.simple.system.constant.OrgConstants;
 import com.cat.simple.system.model.vo.UserSelectorVO;
@@ -54,6 +55,8 @@ class CandidateResolverAndApprovalTest {
     private ProcessInstanceMapper processInstanceMapper;
     @Mock
     private UserService userService;
+    @Mock
+    private OrgService orgService;
 
     private CandidateResolver candidateResolver;
     private final ApprovalUserTaskParseHandler parseHandler = new ApprovalUserTaskParseHandler();
@@ -62,7 +65,7 @@ class CandidateResolverAndApprovalTest {
     void setUp() {
         lenient().when(runtimeServiceProvider.getIfAvailable()).thenReturn(runtimeService);
         candidateResolver = new CandidateResolver(
-                repositoryServiceProvider, runtimeServiceProvider, processInstanceMapper, userService);
+                repositoryServiceProvider, runtimeServiceProvider, processInstanceMapper, userService, orgService);
     }
 
     @Test
@@ -108,41 +111,109 @@ class CandidateResolverAndApprovalTest {
     }
 
     @Test
-    @DisplayName("CandidateResolver：candidateUsers 严格按配置 ID 顺序保序展开，并合并角色/机构去重")
-    void listCandidatesPreservesConfiguredUserOrderAndDeduplicates() {
+    @DisplayName("CandidateResolver：策略组交集(含子部门与同维双角色交集)、组间保序并集、1人多部门排除差集与实时预览")
+    void evaluateStrategyGroupsIntersectionSubDeptExcludeAndPreview() {
+        // 组1: 部门 10(含子部门 -> [10, 101]) ∩ 角色 2(主管) ∩ 角色 5(审计)  -> 交集仅命中 [20, 30]
+        // 组2: 指定用户 [50, 20, 40] -> 保序 [50, 20, 40]（20 已在组1出现，锁定组1顺位）
+        // 排除: 部门 99(实习部，含用户 30 — 即使 30 同时隶属部门 101 也必须整人排除) + 用户 40
+        CandidatePoolRule pool = new CandidatePoolRule(
+                List.of(
+                        new CandidatePoolRule.RuleGroup(List.of(
+                                new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_DEPT, List.of(10), true),
+                                new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_ROLE, List.of(2)),
+                                new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_ROLE, List.of(5))
+                        )),
+                        new CandidatePoolRule.RuleGroup(List.of(
+                                new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_USER, List.of(50, 20, 40))
+                        ))
+                ),
+                List.of(
+                        new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_DEPT, List.of(99), false),
+                        new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_USER, List.of(40))
+                )
+        );
         ApprovalContext ctx = new ApprovalContext(
-                AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null,
-                List.of("30", "10", "20"), List.of("2"), List.of(), List.of("3"),
-                null, null, List.of(), null, null, null);
+                AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.SEQUENTIAL_COUNTERSIGN, null,
+                pool, null, null, List.of(), null, null, null);
 
-        // 模拟 SQL IN 查询乱序返回
-        when(userService.selectorInitByIds(List.of(30, 10, 20)))
-                .thenReturn(List.of(selector(10, "u10"), selector(20, "u20"), selector(30, "u30")));
-        when(userService.listUsersByRoleIds(List.of(2)))
-                .thenReturn(List.of(selector(10, "u10"), selector(40, "u40")));
-        when(userService.listUsersByOrgIds(List.of(3)))
-                .thenReturn(List.of(selector(50, "u50")));
+        when(orgService.mapSubTreeOrgIds(any())).thenReturn(Map.of(10, List.of(10, 101)));
+        when(userService.getDisplayNamesByIds(any())).thenReturn(Map.of(50, "u50", 20, "u20", 40, "u40"));
+        when(userService.mapActiveUserIdsByOrgIds(any())).thenReturn(Map.of(
+                10, List.of(10, 20),
+                101, List.of(30),
+                99, List.of(30, 99)
+        ));
+        when(userService.mapActiveUserIdsByRoleIds(any())).thenReturn(Map.of(
+                2, List.of(10, 20, 30),
+                5, List.of(20, 30, 88)
+        ));
+        when(userService.selectorInitByIds(List.of(20, 50)))
+                .thenReturn(List.of(selector(50, "u50"), selector(20, "u20")));
 
+        // 1. listCandidateUsersWithoutApplicant 严格保留「组1(20) → 组2(50)」顺序，30 和 40 被排除
         List<UserSelectorVO> result = candidateResolver.listCandidateUsersWithoutApplicant(ctx);
-        assertEquals(List.of(30, 10, 20, 40, 50),
-                result.stream().map(UserSelectorVO::getId).toList());
+        assertEquals(List.of(20, 50), result.stream().map(UserSelectorVO::getId).toList());
+
+        // 2. previewPool 输出精确统计：total=2, groupCounts=[2, 3], excludedCount=2, truncated=false
+        CandidatePoolPreviewVO preview = candidateResolver.previewPool(pool);
+        assertEquals(2, preview.getTotal());
+        assertEquals(List.of(2, 3), preview.getGroupCounts());
+        assertEquals(2, preview.getExcludedCount());
+        assertFalse(preview.isTruncated());
+        assertEquals(List.of(20, 50), preview.getUsers().stream().map(UserSelectorVO::getId).toList());
+
+        // 3. 超过 50 人时预览自动截断为前 50 人并标记 truncated=true
+        List<Integer> fiftyFive = new ArrayList<>();
+        Map<Integer, String> fiftyFiveNames = new java.util.HashMap<>();
+        List<UserSelectorVO> firstFiftyVos = new ArrayList<>();
+        for (int i = 1; i <= 55; i++) {
+            fiftyFive.add(i);
+            fiftyFiveNames.put(i, "u" + i);
+            if (i <= 50) {
+                firstFiftyVos.add(selector(i, "u" + i));
+            }
+        }
+        when(userService.getDisplayNamesByIds(any())).thenReturn(fiftyFiveNames);
+        when(userService.selectorInitByIds(fiftyFive.subList(0, 50))).thenReturn(firstFiftyVos);
+        CandidatePoolPreviewVO bigPreview = candidateResolver.previewPool(
+                CandidatePoolRule.singleRule(CandidatePoolRule.TYPE_USER, fiftyFive));
+        assertEquals(55, bigPreview.getTotal());
+        assertTrue(bigPreview.isTruncated());
+        assertEquals(50, bigPreview.getUsers().size());
+
+        // 4. CandidatePoolRule 严格解析与结构校验边界（拒绝浮点 ID、非对象输入、超组数上限与非法排除）
+        assertThrows(IllegalArgumentException.class, () -> CandidatePoolRule.parseRawStrict("not-a-json"));
+        assertThrows(IllegalArgumentException.class, () -> CandidatePoolRule.parseRawStrict(
+                Map.of("groups", List.of(Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(10.5))))))));
+        List<CandidatePoolRule.RuleGroup> tooManyGroups = new ArrayList<>();
+        for (int i = 0; i < CandidatePoolRule.MAX_GROUPS + 1; i++) {
+            tooManyGroups.add(new CandidatePoolRule.RuleGroup(
+                    List.of(new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_USER, List.of(1)))));
+        }
+        assertFalse(new CandidatePoolRule(tooManyGroups, List.of()).validateStructure("").isEmpty());
+        assertFalse(new CandidatePoolRule(
+                List.of(new CandidatePoolRule.RuleGroup(List.of(new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_USER, List.of(1))))),
+                List.of(new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_DEPT, List.of(-1))))
+                .validateStructure("").isEmpty());
     }
 
     @Test
     @DisplayName("CandidateResolver：校验 PREV_CHOOSE 单选/多选与候选池越权")
     void validateChooseSingleAndMultiple() {
+        CandidatePoolRule singlePool = new CandidatePoolRule(List.of(
+                new CandidatePoolRule.RuleGroup(List.of(new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_USER, List.of(10)))),
+                new CandidatePoolRule.RuleGroup(List.of(new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_ROLE, List.of(2)))),
+                new CandidatePoolRule.RuleGroup(List.of(new CandidatePoolRule.RuleItem(CandidatePoolRule.TYPE_DEPT, List.of(3))))
+        ), List.of());
         UserTask chooseSingle = userTaskWith("u_choose_single", "prev_choose", "single", null);
-        addExt(chooseSingle, "candidateUsers", "10");
-        addExt(chooseSingle, "candidateRoles", "2");
-        addExt(chooseSingle, "candidateDepts", "3");
+        addExt(chooseSingle, "candidatePool", singlePool.toJson());
 
         UserTask chooseMulti = userTaskWith("u_choose_multi", "prev_choose", "countersign", null);
-        addExt(chooseMulti, "candidateUsers", "10,20");
+        addExt(chooseMulti, "candidatePool", CandidatePoolRule.ofUsers(10, 20).toJson());
 
-        when(userService.selectorInitByIds(List.of(10))).thenReturn(List.of(selector(10, "u10")));
-        when(userService.listUsersByRoleIds(List.of(2))).thenReturn(List.of(selector(10, "u10"), selector(20, "u20")));
-        when(userService.listUsersByOrgIds(List.of(3))).thenReturn(List.of(selector(30, "u30")));
-        when(userService.selectorInitByIds(List.of(10, 20))).thenReturn(List.of(selector(10, "u10"), selector(20, "u20")));
+        when(userService.getDisplayNamesByIds(any())).thenReturn(Map.of(10, "u10", 20, "u20"));
+        when(userService.mapActiveUserIdsByRoleIds(any())).thenReturn(Map.of(2, List.of(10, 20)));
+        when(userService.mapActiveUserIdsByOrgIds(any())).thenReturn(Map.of(3, List.of(30)));
 
         Map<String, Object> vars = candidateResolver.resolveAndValidateChooseVariables(
                 List.of(chooseSingle, chooseMulti),
@@ -170,13 +241,13 @@ class CandidateResolverAndApprovalTest {
     @DisplayName("CandidateResolver：SPECIFIED+SINGLE / PREV_CHOOSE+SINGLE 解析及多实例重选刷新缓存")
     void resolveSingleAssigneeAndMultiChooseReSelection() {
         UserTask specifiedSingle = userTaskWith("u_spec_single", "specified", "single", null);
-        addExt(specifiedSingle, "candidateUsers", "10");
+        addExt(specifiedSingle, "candidatePool", CandidatePoolRule.ofUsers(10).toJson());
 
         UserTask chooseSingle = userTaskWith("u_choose_single", "prev_choose", "single", null);
-        addExt(chooseSingle, "candidateUsers", "10,20");
+        addExt(chooseSingle, "candidatePool", CandidatePoolRule.ofUsers(10, 20).toJson());
 
         UserTask chooseMulti = userTaskWith("u_choose_multi", "prev_choose", "countersign", null);
-        addExt(chooseMulti, "candidateUsers", "10,20,30");
+        addExt(chooseMulti, "candidatePool", CandidatePoolRule.ofUsers(10, 20, 30).toJson());
 
         Process process = new Process();
         process.setId("proc_test");
@@ -190,11 +261,7 @@ class CandidateResolverAndApprovalTest {
         when(repositoryServiceProvider.getIfAvailable()).thenReturn(repositoryService);
         when(repositoryService.getBpmnModel("def-1")).thenReturn(model);
 
-        when(userService.selectorInitByIds(List.of(10))).thenReturn(List.of(selector(10, "u10")));
-        when(userService.selectorInitByIds(List.of(10, 20)))
-                .thenReturn(List.of(selector(10, "u10"), selector(20, "u20")));
-        when(userService.selectorInitByIds(List.of(10, 20, 30)))
-                .thenReturn(List.of(selector(10, "u10"), selector(20, "u20"), selector(30, "u30")));
+        when(userService.getDisplayNamesByIds(any())).thenReturn(Map.of(10, "u10", 20, "u20", 30, "u30"));
 
         DelegateExecution execSpec = mock(DelegateExecution.class);
         when(execSpec.getProcessDefinitionId()).thenReturn("def-1");
@@ -279,13 +346,15 @@ class CandidateResolverAndApprovalTest {
         when(siblingQuery.list()).thenReturn(List.of(sibling));
 
         UserTask ut = userTaskWith("u1", "specified", "sequential_countersign", null);
-        addExt(ut, "candidateUsers", "10,20,30,40");
+        addExt(ut, "candidatePool", CandidatePoolRule.ofUsers(10, 20, 30, 40).toJson());
         addExt(ut, "actionButtons", "pass,transfer,delegate");
         addExt(ut, "transferScope", "specified");
-        addExt(ut, "transferUsers", "10,20,30,40,50");
+        addExt(ut, "transferPool", CandidatePoolRule.ofUsers(10, 20, 30, 40, 50).toJson());
         addExt(ut, "delegateScope", "same_org");
         ApprovalContext ctx = ApprovalContext.from(ut);
 
+        when(userService.getDisplayNamesByIds(any())).thenReturn(Map.of(
+                10, "u10", 20, "u20", 30, "u30", 40, "u40", 50, "u50"));
         when(userService.selectorInitByIds(List.of(10, 20, 30, 40, 50))).thenReturn(List.of(
                 selector(10, "u10"), selector(20, "u20"), selector(30, "u30"),
                 selector(40, "u40"), selector(50, "u50")));
@@ -320,7 +389,7 @@ class CandidateResolverAndApprovalTest {
         ut.getExtensionElements().remove("actionButtons");
         addExt(ut, "actionButtons", "pass,transfer,delegate,copy");
         addExt(ut, "copyScope", "specified");
-        addExt(ut, "copyUsers", "10,20,30,40,50");
+        addExt(ut, "copyPool", CandidatePoolRule.ofUsers(10, 20, 30, 40, 50).toJson());
         ApprovalContext copyCtx = ApprovalContext.from(ut);
         List<UserSelectorVO> copyCandidates = scopeResolver.listActionCandidates(task, copyCtx, "copy", "10");
         assertEquals(List.of(20, 30, 40, 50), copyCandidates.stream().map(UserSelectorVO::getId).toList());
@@ -347,12 +416,12 @@ class CandidateResolverAndApprovalTest {
         ExtensionElement scopeEl = new ExtensionElement();
         scopeEl.setName("copyScope");
         scopeEl.setElementText("specified");
-        ExtensionElement usersEl = new ExtensionElement();
-        usersEl.setName("copyUsers");
-        usersEl.setElementText("10,20,40");
+        ExtensionElement poolEl = new ExtensionElement();
+        poolEl.setName("copyPool");
+        poolEl.setElementText(CandidatePoolRule.ofUsers(10, 20, 40).toJson());
         startEvent.addExtensionElement(allowEl);
         startEvent.addExtensionElement(scopeEl);
-        startEvent.addExtensionElement(usersEl);
+        startEvent.addExtensionElement(poolEl);
         ApprovalContext.StartCopyConfig startCfg = ApprovalContext.StartCopyConfig.from(startEvent);
 
         when(userService.selectorInitByIds(List.of(10, 20, 40)))
@@ -368,7 +437,7 @@ class CandidateResolverAndApprovalTest {
         ut.getExtensionElements().remove("actionButtons");
         addExt(ut, "actionButtons", "pass,transfer,delegate,copy,add_sign");
         addExt(ut, "addSignScope", "specified");
-        addExt(ut, "addSignUsers", "10,20,30,40,50");
+        addExt(ut, "addSignPool", CandidatePoolRule.ofUsers(10, 20, 30, 40, 50).toJson());
         ApprovalContext addSignCtx = ApprovalContext.from(ut);
         List<UserSelectorVO> addSignCands = scopeResolver.listActionCandidates(task, addSignCtx, "add_sign", "10");
         assertEquals(List.of(40), addSignCands.stream().map(UserSelectorVO::getId).toList());
@@ -389,13 +458,14 @@ class CandidateResolverAndApprovalTest {
     void prevChooseMultiPolicyLastAndUnionFlow() {
         UserTask nextLast = userTaskWith("n_last", "prev_choose", "single", null);
         nextLast.setName("总监终审");
-        addExt(nextLast, "candidateUsers", "10,20");
+        addExt(nextLast, "candidatePool", CandidatePoolRule.ofUsers(10, 20).toJson());
 
         UserTask nextUnion = userTaskWith("n_union", "prev_choose", "countersign", null);
         nextUnion.setName("多部门会签");
-        addExt(nextUnion, "candidateUsers", "10,20,30");
+        addExt(nextUnion, "candidatePool", CandidatePoolRule.ofUsers(10, 20, 30).toJson());
         addExt(nextUnion, "chooseMultiPolicy", "union");
 
+        when(userService.getDisplayNamesByIds(any())).thenReturn(Map.of(10, "u10", 20, "u20", 30, "u30"));
         when(userService.selectorInitByIds(List.of(10, 20)))
                 .thenReturn(List.of(selector(10, "u10"), selector(20, "u20")));
         when(userService.selectorInitByIds(List.of(10, 20, 30)))
@@ -457,16 +527,17 @@ class CandidateResolverAndApprovalTest {
     void flowableFacadeBuildsNextUserTaskInfoVoContract() {
         UserTask chooseSingle = userTaskWith("n1", "prev_choose", "single", null);
         chooseSingle.setName("经理单选");
-        addExt(chooseSingle, "candidateUsers", "20,10");
+        addExt(chooseSingle, "candidatePool", CandidatePoolRule.ofUsers(20, 10).toJson());
 
         UserTask chooseMulti = userTaskWith("n2", "prev_choose", "countersign", null);
         chooseMulti.setName("多部门会签");
-        addExt(chooseMulti, "candidateUsers", "30,10");
+        addExt(chooseMulti, "candidatePool", CandidatePoolRule.ofUsers(30, 10).toJson());
 
         UserTask specifiedSingle = userTaskWith("n3", "specified", "single", null);
         specifiedSingle.setName("固定单人");
-        addExt(specifiedSingle, "candidateUsers", "10");
+        addExt(specifiedSingle, "candidatePool", CandidatePoolRule.ofUsers(10).toJson());
 
+        when(userService.getDisplayNamesByIds(any())).thenReturn(Map.of(10, "u10", 20, "u20", 30, "u30"));
         when(userService.selectorInitByIds(List.of(20, 10)))
                 .thenReturn(List.of(selector(10, "u10"), selector(20, "u20")));
         when(userService.selectorInitByIds(List.of(30, 10)))

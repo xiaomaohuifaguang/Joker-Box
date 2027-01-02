@@ -7,6 +7,7 @@ import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.handler.PassTaskHandler;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.bpmn.BpmnModelGetter;
 import com.cat.simple.process.engine.gateway.GatewayConditionEngine;
@@ -241,7 +242,7 @@ class BackEnhancementTest {
         void validatesChooseOnBackStrategyRequired() {
             Task task = mockTask("t-1", "pi-1", "def-1", "u2", "审批");
             ApprovalContext ctx = new ApprovalContext(
-                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, List.of("1"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, CandidatePoolRule.ofUsers(1),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "back"),
                     "prev", null, "auto", "choose_on_back", true, true, List.of(), null, "collapse_all");
             when(flowableFacade.getApprovalContext(task)).thenReturn(ctx);
@@ -300,7 +301,7 @@ class BackEnhancementTest {
             Task b2Task = mockTask("t-b2", "pi-par", "def-par", "b2", "分支B2");
             when(b2Task.getExecutionId()).thenReturn("exec-b2");
             ApprovalContext b2Ctx = new ApprovalContext(
-                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, List.of("1"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, CandidatePoolRule.ofUsers(1),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "back"),
                     "choose", null, "auto", "normal", false, true, List.of(), null, "current_branch_only");
             when(flowableFacade.getApprovalContext(b2Task)).thenReturn(b2Ctx);
@@ -362,7 +363,7 @@ class BackEnhancementTest {
             when(exec.getVariable(ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + "cs1")).thenReturn(3);
 
             CandidateResolver realResolver = new CandidateResolver(
-                    repositoryServiceProvider, runtimeServiceProvider, null, null);
+                    repositoryServiceProvider, runtimeServiceProvider, null, null, null);
             assertThat(realResolver.isCountersignCompleted(exec, 1.0)).isTrue();
             verify(exec).removeVariable(ProcessConstants.VAR_MI_PRE_APPROVED_PREFIX + "cs1");
 
@@ -443,7 +444,7 @@ class BackEnhancementTest {
             doReturn(parallelModel).when(bpmnModelGetter).getBpmnModel("def-par-join");
             Task afterTask = mockTask("t-after", "pi-pj", "def-par-join", "afterJoin", "汇合后审批");
             ApprovalContext afterCtx = new ApprovalContext(
-                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, List.of("1"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.RANDOM, ApprovalModeEnum.SINGLE, null, CandidatePoolRule.ofUsers(1),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "back"),
                     "choose", null, "auto", "normal", false, true, List.of(), null, "collapse_all");
             when(flowableFacade.getApprovalContext(afterTask)).thenReturn(afterCtx);
@@ -614,7 +615,7 @@ class BackEnhancementTest {
             when(mockBackEngine.findPendingDirectReturnFrame(task)).thenReturn(frame);
             when(flowableFacade.isMultiInstance(task)).thenReturn(true);
             ApprovalContext csCtx = new ApprovalContext(
-                    AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null, List.of("10", "20"), List.of(), List.of(), List.of(),
+                    AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null, CandidatePoolRule.ofUsers(10, 20),
                     BigDecimal.ONE, BigDecimal.ONE, List.of("pass"), null, null, null);
             when(flowableFacade.getApprovalContext(task)).thenReturn(csCtx);
             // 2人全票会签，当前已完成0人，本次通过后为1人 < 2 → 不应离开节点

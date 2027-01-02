@@ -5,6 +5,7 @@ import com.cat.simple.form.model.vo.DynamicFormFieldVO;
 import com.cat.simple.form.service.DynamicFormService;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.gateway.GatewayConditionValidator;
 import com.cat.simple.process.enums.ApprovalModeEnum;
@@ -169,7 +170,7 @@ public class ProcessDefinitionValidator {
             String nodeName = nodeNames.getOrDefault(node.getId(), node.getId());
             switch (node.getType()) {
                 case "startEvent" -> {
-                    validateStartCopy(node.getId(), nodeName, data, errors);
+                    validateStartCopy(node.getId(), nodeName, data, errors, warnings);
                     validateNodeFormAndPermissions(
                             node.getId(), nodeName, data, hasGlobalForm, globalFormValid, validFormFieldKeys, errors);
                 }
@@ -230,45 +231,24 @@ public class ProcessDefinitionValidator {
                             + "] 不支持办理模式 [" + mode.getDescription() + "]"));
         }
 
-        // 2. 候选池配置（预留 candidateGroups 未启用前明确报错，避免静默丢失）
-        List<String> groups = splitCsv(asString(data.get(CANDIDATE_GROUPS.getCode())));
-        if (!groups.isEmpty()) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
-                    "节点 [" + nodeName + "] 暂未启用用户组功能，请改用候选用户、角色或部门"));
-        }
-
+        // 2. 候选人策略组校验（统一交并差模型）
         int candidatePoolSize = -1;
         if (strategy != null && strategy.requiresCandidatePool()) {
-            List<String> users = splitCsv(asString(data.get(CANDIDATE_USERS.getCode())));
-            List<String> roles = splitCsv(asString(data.get(CANDIDATE_ROLES.getCode())));
-            List<String> depts = splitCsv(asString(data.get(CANDIDATE_DEPTS.getCode())));
-            if (users.isEmpty() && roles.isEmpty() && depts.isEmpty()) {
-                if (groups.isEmpty()) {
-                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
-                            "节点 [" + nodeName + "] 未配置候选审批人、角色或部门"));
-                }
-            } else if (!allPositiveIntegers(users) || !allPositiveIntegers(roles) || !allPositiveIntegers(depts)) {
-                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
-                        "节点 [" + nodeName + "] 候选审批人/角色/部门 ID 必须为正整数"));
-            } else {
-                ApprovalContext ctx = new ApprovalContext(
-                        strategy, mode, null, users, roles, List.of(), depts,
-                        BigDecimal.ONE, BigDecimal.ONE, List.of(), null, null, null);
-                candidatePoolSize = candidateResolver.listCandidateUsersWithoutApplicant(ctx).size();
-                if (candidatePoolSize == 0) {
-                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
-                            "节点 [" + nodeName + "] 候选配置解析后无有效审批人"));
-                } else if (strategy == AssigneeStrategyEnum.SPECIFIED
+            ValidatedPool validated = validateCandidatePool(
+                    nodeId, nodeName, data, CANDIDATE_POOL.getCode(), "审批候选池", errors, warnings);
+            if (validated != null && !validated.eval().userIds().isEmpty()) {
+                candidatePoolSize = validated.eval().userIds().size();
+                if (strategy == AssigneeStrategyEnum.SPECIFIED
                         && mode == ApprovalModeEnum.SINGLE
                         && candidatePoolSize > 1) {
-                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
-                            "节点 [" + nodeName + "] 单人审批仅允许解析出 1 名办理人，当前候选范围解析出 "
-                                    + candidatePoolSize + " 人，请调整候选范围或切换办理模式"));
+                    errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_POOL.getCode(),
+                            "节点 [" + nodeName + "] 单人审批仅允许解析出 1 名办理人，当前策略组解析出 "
+                                    + candidatePoolSize + " 人，请调整策略组或切换办理模式"));
                 } else if (strategy == AssigneeStrategyEnum.SPECIFIED
                         && mode == ApprovalModeEnum.SEQUENTIAL_COUNTERSIGN
-                        && (!roles.isEmpty() || !depts.isEmpty())) {
-                    warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_USERS.getCode(),
-                            "节点 [" + nodeName + "] 顺序会签配置了角色或部门，组内多人将按用户 ID 顺序依次审批；如需严格指定先后顺序，建议直接指定用户或改用上一节点指定"));
+                        && validated.rule().hasRoleOrDeptRule()) {
+                    warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, CANDIDATE_POOL.getCode(),
+                            "节点 [" + nodeName + "] 顺序会签策略组包含角色或部门条件，同组内多人将按用户 ID 升序审批，多策略组间严格按策略组配置顺序依次审批"));
                 }
             }
         }
@@ -358,26 +338,22 @@ public class ProcessDefinitionValidator {
                     "申请人节点 [" + nodeName + "] 禁止配置转办、委派或加签按钮"));
         }
 
-        // 6.1 转办 / 委派 / 抄送 / 加签选人范围与独立候选池校验（仅开启对应按钮时校验）
+        // 6.1 转办 / 委派 / 抄送 / 加签选人范围与独立策略组校验（仅开启对应按钮时校验）
         if (buttons.contains(ProcessConstants.ACTION_BUTTON_TRANSFER)) {
             validateActionScope(nodeId, nodeName, strategy, data, "转办",
-                    TRANSFER_SCOPE.getCode(), TRANSFER_USERS.getCode(), TRANSFER_ROLES.getCode(),
-                    TRANSFER_GROUPS.getCode(), TRANSFER_DEPTS.getCode(), errors);
+                    TRANSFER_SCOPE.getCode(), TRANSFER_POOL.getCode(), errors, warnings);
         }
         if (buttons.contains(ProcessConstants.ACTION_BUTTON_DELEGATE)) {
             validateActionScope(nodeId, nodeName, strategy, data, "委派",
-                    DELEGATE_SCOPE.getCode(), DELEGATE_USERS.getCode(), DELEGATE_ROLES.getCode(),
-                    DELEGATE_GROUPS.getCode(), DELEGATE_DEPTS.getCode(), errors);
+                    DELEGATE_SCOPE.getCode(), DELEGATE_POOL.getCode(), errors, warnings);
         }
         if (buttons.contains(ProcessConstants.ACTION_BUTTON_COPY)) {
             validateActionScope(nodeId, nodeName, strategy, data, "抄送",
-                    COPY_SCOPE.getCode(), COPY_USERS.getCode(), COPY_ROLES.getCode(),
-                    COPY_GROUPS.getCode(), COPY_DEPTS.getCode(), errors);
+                    COPY_SCOPE.getCode(), COPY_POOL.getCode(), errors, warnings);
         }
         if (buttons.contains(ProcessConstants.ACTION_BUTTON_ADD_SIGN)) {
             validateActionScope(nodeId, nodeName, strategy, data, "加签",
-                    ADD_SIGN_SCOPE.getCode(), ADD_SIGN_USERS.getCode(), ADD_SIGN_ROLES.getCode(),
-                    ADD_SIGN_GROUPS.getCode(), ADD_SIGN_DEPTS.getCode(), errors);
+                    ADD_SIGN_SCOPE.getCode(), ADD_SIGN_POOL.getCode(), errors, warnings);
         }
 
         // 7. 驳回与增强配置校验
@@ -483,15 +459,15 @@ public class ProcessDefinitionValidator {
     private void validateStartCopy(String nodeId,
                                    String nodeName,
                                    Map<String, Object> data,
-                                   List<ProcessValidationIssueVO> errors) {
+                                   List<ProcessValidationIssueVO> errors,
+                                   List<ProcessValidationIssueVO> warnings) {
         Object rawAllowCopy = data.get(ALLOW_COPY.getCode());
         validateFlexibleBooleanField(nodeId, nodeName, ALLOW_COPY.getCode(), "发起抄送开关", rawAllowCopy, errors);
         if (!Boolean.TRUE.equals(ApprovalContext.parseFlexibleBoolean(rawAllowCopy))) {
             return;
         }
         validateActionScope(nodeId, nodeName, null, data, "抄送",
-                COPY_SCOPE.getCode(), COPY_USERS.getCode(), COPY_ROLES.getCode(),
-                COPY_GROUPS.getCode(), COPY_DEPTS.getCode(), errors);
+                COPY_SCOPE.getCode(), COPY_POOL.getCode(), errors, warnings);
     }
 
     private void validateCcNode(String nodeId,
@@ -503,8 +479,7 @@ public class ProcessDefinitionValidator {
             warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, "label",
                     "抄送节点 [" + nodeName + "] 未填写节点名称"));
         }
-        validateSpecifiedUserPool(nodeId, nodeName, data, "抄送节点",
-                CC_USERS.getCode(), CC_ROLES.getCode(), CC_GROUPS.getCode(), CC_DEPTS.getCode(), errors);
+        validateCandidatePool(nodeId, nodeName, data, CC_POOL.getCode(), "抄送节点", errors, warnings);
     }
 
     private void validateActionScope(String nodeId,
@@ -513,11 +488,9 @@ public class ProcessDefinitionValidator {
                                      Map<String, Object> data,
                                      String actionLabel,
                                      String scopeField,
-                                     String usersField,
-                                     String rolesField,
-                                     String groupsField,
-                                     String deptsField,
-                                     List<ProcessValidationIssueVO> errors) {
+                                     String poolField,
+                                     List<ProcessValidationIssueVO> errors,
+                                     List<ProcessValidationIssueVO> warnings) {
         String rawScope = asString(data.get(scopeField));
         TaskAssigneeScopeEnum scope = TaskAssigneeScopeEnum.ALL;
         if (StringUtils.hasText(rawScope)) {
@@ -544,39 +517,63 @@ public class ProcessDefinitionValidator {
         if (scope != TaskAssigneeScopeEnum.SPECIFIED) {
             return;
         }
-        validateSpecifiedUserPool(nodeId, nodeName, data, actionLabel + "指定范围",
-                usersField, rolesField, groupsField, deptsField, errors);
+        validateCandidatePool(nodeId, nodeName, data, poolField, actionLabel + "指定范围", errors, warnings);
     }
 
-    private void validateSpecifiedUserPool(String nodeId,
-                                           String nodeName,
-                                           Map<String, Object> data,
-                                           String poolDesc,
-                                           String usersField,
-                                           String rolesField,
-                                           String groupsField,
-                                           String deptsField,
-                                           List<ProcessValidationIssueVO> errors) {
-        List<String> groups = parseIdList(data.get(groupsField));
-        if (!groups.isEmpty()) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                    "节点 [" + nodeName + "] " + poolDesc + "暂未启用用户组功能，请改用指定用户、角色或部门"));
+    private record ValidatedPool(CandidatePoolRule rule, CandidateResolver.PoolEvaluation eval) {
+    }
+
+    private ValidatedPool validateCandidatePool(String nodeId,
+                                                String nodeName,
+                                                Map<String, Object> data,
+                                                String poolField,
+                                                String poolDesc,
+                                                List<ProcessValidationIssueVO> errors,
+                                                List<ProcessValidationIssueVO> warnings) {
+        Object raw = data.get(poolField);
+        if (raw == null) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField,
+                    "节点 [" + nodeName + "] " + poolDesc + "未配置选人策略组"));
+            return null;
         }
-        List<String> users = parseIdList(data.get(usersField));
-        List<String> roles = parseIdList(data.get(rolesField));
-        List<String> depts = parseIdList(data.get(deptsField));
-        if (users.isEmpty() && roles.isEmpty() && depts.isEmpty()) {
-            if (groups.isEmpty()) {
-                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                        "节点 [" + nodeName + "] " + poolDesc + "必须配置用户、角色或部门"));
+        CandidatePoolRule rule;
+        try {
+            rule = CandidatePoolRule.parseRawStrict(raw);
+        } catch (IllegalArgumentException e) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField,
+                    "节点 [" + nodeName + "] " + poolDesc + "配置格式不合法（请检查策略组结构与正整数 ID）"));
+            return null;
+        }
+        if (rule == null) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField,
+                    "节点 [" + nodeName + "] " + poolDesc + "未配置选人策略组"));
+            return null;
+        }
+        List<String> structuralErrors = rule.validateStructure("节点 [" + nodeName + "] " + poolDesc);
+        if (!structuralErrors.isEmpty()) {
+            for (String msg : structuralErrors) {
+                errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField, msg));
             }
-        } else if (!allPositiveIntegers(users) || !allPositiveIntegers(roles) || !allPositiveIntegers(depts)) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                    "节点 [" + nodeName + "] " + poolDesc + "用户/角色/部门 ID 必须为正整数"));
-        } else if (candidateResolver.resolveCandidatePool(users, roles, depts).isEmpty()) {
-            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, usersField,
-                    "节点 [" + nodeName + "] " + poolDesc + "解析后无有效用户"));
+            return null;
         }
+        CandidateResolver.PoolEvaluation eval = candidateResolver.evaluatePool(rule);
+        if (eval.rawUnionEmpty()) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField,
+                    "节点 [" + nodeName + "] " + poolDesc + "解析后无有效用户"));
+            return new ValidatedPool(rule, eval);
+        }
+        if (eval.userIds().isEmpty()) {
+            errors.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField,
+                    "节点 [" + nodeName + "] " + poolDesc + "经排除条件过滤后无有效用户，请调整策略组或排除规则"));
+            return new ValidatedPool(rule, eval);
+        }
+        for (int i = 0; i < eval.groupCounts().size(); i++) {
+            if (eval.groupCounts().get(i) == 0) {
+                warnings.add(ProcessValidationIssueVO.node(nodeId, nodeName, poolField,
+                        "节点 [" + nodeName + "] " + poolDesc + "策略组 #" + (i + 1) + " 交集结果为空，请检查组合条件"));
+            }
+        }
+        return new ValidatedPool(rule, eval);
     }
 
     private void validateBackTargetCandidate(String nodeId,
@@ -783,15 +780,6 @@ public class ProcessDefinitionValidator {
             }
         }
         return result;
-    }
-
-    private boolean allPositiveIntegers(List<String> items) {
-        for (String item : items) {
-            if (parsePositiveInt(item) == null) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private Integer parsePositiveInt(String text) {

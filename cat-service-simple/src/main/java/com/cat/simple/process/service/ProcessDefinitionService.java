@@ -2,11 +2,13 @@ package com.cat.simple.process.service;
 
 import com.cat.common.model.SelectOption;
 import com.cat.common.model.page.PageResult;
+import com.cat.simple.process.model.dto.CandidatePoolPreviewDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionCreateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionQueryDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionRollbackDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionUpdateDTO;
 import com.cat.simple.process.model.dto.ProcessDefinitionValidateDTO;
+import com.cat.simple.process.model.vo.CandidatePoolPreviewVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionDetailVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVO;
 import com.cat.simple.process.model.vo.ProcessDefinitionVersionVO;
@@ -90,5 +92,10 @@ public interface ProcessDefinitionService {
      * 查询可选的 ServiceTask 委托表达式列表
      */
     List<SelectOption> delegateExpressions();
+
+    /**
+     * 画布选人策略组实时预览（纯静态求值，不排除当前登录人）
+     */
+    CandidatePoolPreviewVO previewCandidatePool(CandidatePoolPreviewDTO dto);
 
 }

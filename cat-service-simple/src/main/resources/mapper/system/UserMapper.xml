@@ -124,6 +124,32 @@
         ORDER BY cou.user_id ASC, cou.org_id ASC
     </select>
 
+    <select id="selectActiveRoleUserPairs" resultType="com.cat.simple.system.model.entity.UserRolePair">
+        SELECT
+            cur.role_id,
+            cur.user_id
+        FROM cat_user_role cur
+        INNER JOIN cat_user cu ON cu.id = cur.user_id AND cu.deleted = '0'
+        WHERE cur.role_id IN
+        <foreach collection="roleIds" item="roleId" open="(" separator="," close=")">
+            #{roleId}
+        </foreach>
+        ORDER BY cur.role_id ASC, cur.user_id ASC
+    </select>
+
+    <select id="selectActiveOrgUserPairs" resultType="com.cat.simple.system.model.entity.UserOrgPair">
+        SELECT
+            cou.org_id,
+            cou.user_id
+        FROM cat_org_user cou
+        INNER JOIN cat_user cu ON cu.id = cou.user_id AND cu.deleted = '0'
+        WHERE cou.org_id IN
+        <foreach collection="orgIds" item="orgId" open="(" separator="," close=")">
+            #{orgId}
+        </foreach>
+        ORDER BY cou.org_id ASC, cou.user_id ASC
+    </select>
+
     <insert id="insertUserAndRole">
         INSERT INTO cat_user_role
         SELECT

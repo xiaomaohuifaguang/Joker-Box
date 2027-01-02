@@ -24,6 +24,7 @@ import com.cat.simple.system.model.entity.RoleDO;
 import com.cat.simple.system.model.entity.UserDO;
 import com.cat.simple.system.model.entity.UserExtendDO;
 import com.cat.simple.system.model.entity.UserOrgPair;
+import com.cat.simple.system.model.entity.UserRolePair;
 import com.cat.simple.system.model.vo.OrgTreeVO;
 import com.cat.simple.system.model.vo.OrgVO;
 import com.cat.simple.system.model.vo.RoleVO;
@@ -343,6 +344,49 @@ public class UserServiceImpl implements UserService {
             return Collections.emptyList();
         }
         return userMapper.selectUsersByOrgIds(orgIds);
+    }
+
+    @Override
+    public Map<Integer, List<Integer>> mapActiveUserIdsByRoleIds(Collection<Integer> roleIds) {
+        return groupActiveUserPairs(roleIds, userMapper::selectActiveRoleUserPairs,
+                UserRolePair::getRoleId, UserRolePair::getUserId);
+    }
+
+    @Override
+    public Map<Integer, List<Integer>> mapActiveUserIdsByOrgIds(Collection<Integer> orgIds) {
+        return groupActiveUserPairs(orgIds, userMapper::selectActiveOrgUserPairs,
+                UserOrgPair::getOrgId, UserOrgPair::getUserId);
+    }
+
+    private static <T> Map<Integer, List<Integer>> groupActiveUserPairs(Collection<Integer> keys,
+                                                                        Function<List<Integer>, List<T>> loader,
+                                                                        Function<T, Integer> keyGetter,
+                                                                        Function<T, Integer> userIdGetter) {
+        if (CollectionUtils.isEmpty(keys)) {
+            return Collections.emptyMap();
+        }
+        List<Integer> uniqueKeys = keys.stream().filter(Objects::nonNull).distinct().toList();
+        if (uniqueKeys.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<T> pairs = loader.apply(uniqueKeys);
+        if (CollectionUtils.isEmpty(pairs)) {
+            return Collections.emptyMap();
+        }
+        Map<Integer, LinkedHashSet<Integer>> grouped = new HashMap<>();
+        for (T pair : pairs) {
+            if (pair == null) {
+                continue;
+            }
+            Integer key = keyGetter.apply(pair);
+            Integer userId = userIdGetter.apply(pair);
+            if (key != null && userId != null) {
+                grouped.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(userId);
+            }
+        }
+        Map<Integer, List<Integer>> result = new HashMap<>(grouped.size());
+        grouped.forEach((k, v) -> result.put(k, new ArrayList<>(v)));
+        return result;
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.cat.simple.process.engine.bpmn;
 import com.cat.common.exception.BaseBusinessException;
 import com.cat.simple.process.constant.ProcessConstants;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.enums.ExtensionElementEnum;
 import com.cat.simple.process.enums.TaskAssigneeScopeEnum;
 import com.cat.simple.process.model.designer.DesignerEdge;
@@ -45,7 +46,8 @@ class BpmnModelBuilderAndValidatorTest {
                 "label", "经理审批",
                 "assigneeStrategy", "specified",
                 "approvalMode", "countersign",
-                "candidateUsers", "2,3",
+                "candidatePool", Map.of("groups", List.of(Map.of("rules", List.of(
+                        Map.of("type", "user", "ids", List.of(2, 3)))))),
                 "passRate", "0.5",
                 "actionButtons", "pass,back,reject",
                 "backType", "prev"
@@ -140,33 +142,54 @@ class BpmnModelBuilderAndValidatorTest {
     }
 
     @Test
-    @DisplayName("ccNode 自动抄送节点与 startEvent/userTask 手动抄送扩展属性完整编译并通过 XML 往返校验")
+    @DisplayName("统一策略组：startEvent / userTask / ccNode 全部 6 处选人池编译并通过 BPMN XML 往返校验")
     void buildAndRoundTripCcNodeAndManualCopyConfig() {
+        Map<String, Object> startCopyPool = Map.of(
+                "groups", List.of(Map.of("rules", List.of(
+                        Map.of("type", "dept", "ids", List.of(10), "includeSubDept", true),
+                        Map.of("type", "role", "ids", List.of(3))
+                ))),
+                "excludes", List.of(Map.of("type", "user", "ids", List.of(99)))
+        );
+        Map<String, Object> userPool = Map.of(
+                "groups", List.of(Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(2, 3)))))
+        );
+        Map<String, Object> addSignPool = Map.of(
+                "groups", List.of(Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(30, 31)))))
+        );
+        Map<String, Object> ccPool = Map.of(
+                "groups", List.of(
+                        Map.of("rules", List.of(Map.of("type", "user", "ids", List.of(20, 21)))),
+                        Map.of("rules", List.of(
+                                Map.of("type", "dept", "ids", List.of(9), "includeSubDept", true),
+                                Map.of("type", "role", "ids", List.of(5))
+                        ))
+                ),
+                "excludes", List.of(Map.of("type", "role", "ids", List.of(8)))
+        );
+
         RawData rawData = new RawData();
         rawData.setNodes(List.of(
                 node("start1", "startEvent", Map.of(
                         "label", "发起",
                         "allowCopy", true,
                         "copyScope", "specified",
-                        "copyUsers", List.of(12, 15),
-                        "copyRoles", "3"
+                        "copyPool", startCopyPool
                 )),
                 node("u1", "userTask", Map.of(
                         "label", "审批",
                         "assigneeStrategy", "prev_choose",
                         "approvalMode", "countersign",
-                        "candidateUsers", "2,3",
+                        "candidatePool", userPool,
                         "actionButtons", "pass,copy,add_sign",
                         "copyScope", "same_org",
                         "addSignScope", "specified",
-                        "addSignUsers", List.of(30, 31),
+                        "addSignPool", addSignPool,
                         "chooseMultiPolicy", "union"
                 )),
                 node("cc1", "ccNode", Map.of(
                         "label", "抄送财务",
-                        "ccUsers", List.of(20, 21),
-                        "ccRoles", List.of(5),
-                        "ccDepts", "9"
+                        "ccPool", ccPool
                 )),
                 node("end1", "endEvent", Map.of("label", "结束"))
         ));
@@ -184,26 +207,31 @@ class BpmnModelBuilderAndValidatorTest {
         ApprovalContext.StartCopyConfig startCopy = ApprovalContext.StartCopyConfig.from(startEvent);
         assertTrue(startCopy.allowCopy());
         assertEquals(TaskAssigneeScopeEnum.SPECIFIED, startCopy.scopeConfig().resolvedScope());
-        assertEquals(List.of("12", "15"), startCopy.scopeConfig().users());
-        assertEquals(List.of("3"), startCopy.scopeConfig().roles());
+        assertEquals(1, startCopy.scopeConfig().pool().groups().size());
+        assertEquals(2, startCopy.scopeConfig().pool().groups().get(0).rules().size());
+        assertTrue(startCopy.scopeConfig().pool().groups().get(0).rules().get(0).isIncludeSubDept());
+        assertEquals(List.of(99), startCopy.scopeConfig().pool().excludes().get(0).ids());
 
         UserTask ut = (UserTask) roundTripped.getMainProcess().getFlowElement("u1");
         ApprovalContext ctx = ApprovalContext.from(ut);
         assertNotNull(ctx);
+        assertEquals(List.of(2, 3), ctx.candidatePool().groups().get(0).rules().get(0).ids());
         assertTrue(ctx.actionButtons().contains(ProcessConstants.ACTION_BUTTON_COPY));
         assertTrue(ctx.actionButtons().contains(ProcessConstants.ACTION_BUTTON_ADD_SIGN));
         assertEquals(TaskAssigneeScopeEnum.SAME_ORG, ctx.copyConfig().resolvedScope());
         assertEquals(TaskAssigneeScopeEnum.SPECIFIED, ctx.addSignConfig().resolvedScope());
-        assertEquals(List.of("30", "31"), ctx.addSignConfig().users());
+        assertEquals(List.of(30, 31), ctx.addSignConfig().pool().groups().get(0).rules().get(0).ids());
         assertTrue(ctx.isChooseMultiUnion());
         assertEquals(List.of("before", "after", "parallel"), ctx.allowedAddSignTypes());
 
         ServiceTask ccTask = (ServiceTask) roundTripped.getMainProcess().getFlowElement("cc1");
         assertEquals(ProcessConstants.SERVICE_TASK_DELEGATE_EXPRESSION, ccTask.getImplementationType());
         assertEquals("${" + ProcessConstants.DELEGATE_PROCESS_CC + "}", ccTask.getImplementation());
-        assertEquals(List.of("20", "21"), ApprovalContext.readExtensionCsv(ccTask, ExtensionElementEnum.CC_USERS));
-        assertEquals(List.of("5"), ApprovalContext.readExtensionCsv(ccTask, ExtensionElementEnum.CC_ROLES));
-        assertEquals(List.of("9"), ApprovalContext.readExtensionCsv(ccTask, ExtensionElementEnum.CC_DEPTS));
+        CandidatePoolRule parsedCcPool = CandidatePoolRule.readFrom(ccTask, ExtensionElementEnum.CC_POOL);
+        assertEquals(2, parsedCcPool.groups().size());
+        assertEquals(List.of(20, 21), parsedCcPool.groups().get(0).rules().get(0).ids());
+        assertTrue(parsedCcPool.groups().get(1).rules().get(0).isIncludeSubDept());
+        assertEquals(List.of(8), parsedCcPool.excludes().get(0).ids());
     }
 
     private DesignerNode node(String id, String type, Map<String, Object> data) {

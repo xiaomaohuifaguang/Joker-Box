@@ -8,6 +8,7 @@ import com.cat.simple.process.engine.FlowableFacade;
 import com.cat.simple.process.engine.action.ProcessActionDispatcher;
 import com.cat.simple.process.engine.approval.AddSignState;
 import com.cat.simple.process.engine.approval.ApprovalContext;
+import com.cat.simple.process.engine.approval.CandidatePoolRule;
 import com.cat.simple.process.engine.approval.CandidateResolver;
 import com.cat.simple.process.engine.back.BackEngine;
 import com.cat.simple.process.engine.guard.ProcessGuard;
@@ -532,7 +533,7 @@ class ProcessInstanceServiceImplTest {
         // 节点仅开启 pass/copy/add_sign（未开启 reject）
         ApprovalContext nodeCtx = new ApprovalContext(
                 AssigneeStrategyEnum.SPECIFIED, ApprovalModeEnum.COUNTERSIGN, null,
-                List.of("10", "20"), List.of(), List.of(), List.of(),
+                CandidatePoolRule.ofUsers(10, 20),
                 BigDecimal.ONE, BigDecimal.ONE, List.of("pass", "copy", "add_sign"), null, null, null);
         when(flowableFacade.getApprovalContext(task)).thenReturn(nodeCtx);
         when(userNameHelper.resolveUserNames(any())).thenReturn(Map.of("8", "发起人", "10", "张三", "20", "李四"));
